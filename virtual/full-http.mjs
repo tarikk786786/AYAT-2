@@ -1,6 +1,7 @@
 import {createServer} from 'node:http';
 import {readFileSync} from 'node:fs';
 import {MAX_WAV_BYTES} from './local-voice.mjs';
+import {capabilitySummary} from './capability-packs.mjs';
 import {expect} from './reference.mjs';
 const utf8=new TextDecoder('utf-8',{fatal:true});
 const assets={'/':'app.html','/app.css':'app.css','/app.mjs':'app.mjs','/projection.mjs':'projection.mjs','/mic-capture.mjs':'mic-capture.mjs','/capture-worklet.mjs':'capture-worklet.mjs','/voice-conversation.mjs':'voice-conversation.mjs','/recovery-crypto.mjs':'recovery-crypto.mjs'};
@@ -40,6 +41,10 @@ export function virtualServer(engine,{bootstrap=null,jsonReaderLimit=8,bodyTimeo
     return json(res,200,{...engine.overview(token),applicationMode:!!bootstrap})
    }
    if(req.method==='GET'&&url.pathname==='/api/workspace/export')return json(res,200,engine.exportWorkspace(token));
+   if(req.method==='GET'&&url.pathname==='/api/capabilities'){
+    engine.auth(token,['owner','viewer']);
+    return json(res,200,capabilitySummary({emergencyStopped:engine.meta('stop')==='1'}));
+   }
    if(req.method==='GET'&&url.pathname==='/api/voice/sample'){
     engine.auth(token,['owner']);engine.active();
     const wav=readFileSync(new URL('../fixtures/voice/english_slt_diagnostic.wav',import.meta.url));

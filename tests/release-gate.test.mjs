@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,mkdirSync,writeFileSync,readFileSync,symlinkSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {POLICY,PASS,hash,cycleCount,sourceFingerprint,verifyStructuredRun,verifyLedgerOutput,checkLatest,requiredTests,testFiles} from '../scripts/gate-policy.mjs';
 
@@ -76,6 +76,6 @@ test('G11 required inventory and discovery preserve all 65 previous distinct cas
 });
 test('G12 actual structured reporter reports skipped case as non-passing release evidence',t=>{
  const p=isolated(t),fixture=join(p,'skip.test.mjs');writeFileSync(fixture,"import {test} from 'node:test';test('skip', {skip:true},()=>{});");
- const env={...process.env};delete env.NODE_TEST_CONTEXT;delete env.NODE_OPTIONS;const r=spawnSync(process.execPath,['--test','--test-reporter='+join(root,'scripts','gate-reporter.mjs'),fixture],{cwd:p,env,encoding:'utf8',timeout:5000});
+ const env={...process.env};delete env.NODE_TEST_CONTEXT;delete env.NODE_OPTIONS;const r=spawnSync(process.execPath,['--test','--test-reporter='+pathToFileURL(join(root,'scripts','gate-reporter.mjs')).href,fixture],{cwd:p,env,encoding:'utf8',timeout:5000});
  assert.equal(r.status,0);assert.throws(()=>verifyStructuredRun(r.stdout,[{name:'skip',file:'skip.test.mjs'}]),/failed, skipped/);
 });
