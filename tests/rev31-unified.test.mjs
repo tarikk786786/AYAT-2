@@ -18,7 +18,7 @@ function findPython(){
  ].filter(Boolean);
  for(const c of candidates){
   if(c.includes('\\')||c.includes('/')){if(existsSync(c))return c;continue}
-  const r=spawnSync(c,['-c','import sys; print(sys.executable)'],{encoding:'utf8',timeout:5000,windowsHide:true});
+  const r=spawnSync(c,['-c','import os,sys; print(os.path.realpath(sys.executable))'],{encoding:'utf8',timeout:5000,windowsHide:true});
   if(r.status===0&&r.stdout.trim())return r.stdout.trim();
  }
  throw Error('Python 3 executable required for ayat.worker.v1 test');
@@ -95,7 +95,7 @@ test('Rev31 encrypted legacy migration strips secrets and rolls back determinist
    oauth_token:'tok-secret',
    note_with_key:'AIzaSyABCDEFGHIJKLMNOPQRSTUVWXYZ123456',
   },
-  notes:[{id:'n1',text:'Assalamu alaikum — नमस्ते — اسلام علیکم'}],
+  notes:[{id:'n1',text:'Assalamu alaikum â€” à¤¨à¤®à¤¸à¥à¤¤à¥‡ â€” Ø§Ø³Ù„Ø§Ù… Ø¹Ù„ÛŒÚ©Ù…'}],
   routines:[{id:'r1',name:'Morning check-in'}],
  };
  const s=sanitizeLegacyExport(legacy);
@@ -136,7 +136,7 @@ test('Rev31 voice routing blocks missing female voice and supports bounded Bluet
  assert.equal(bt.onDisconnect('A2DP_DROP').state,'BLOCKED_DEVICE_LOST');
  assert.equal(bt.onRecovered().state,'SELECTED');
 
- const chunks=splitSpeechChunks('Assalamu alaikum! यह एक टेस्ट वाक्य है। How are you today Tarik? 😊',30);
+ const chunks=splitSpeechChunks('Assalamu alaikum! à¤¯à¤¹ à¤à¤• à¤Ÿà¥‡à¤¸à¥à¤Ÿ à¤µà¤¾à¤•à¥à¤¯ à¤¹à¥ˆà¥¤ How are you today Tarik? ðŸ˜Š',30);
  assert.ok(chunks.length>=2);
  for(const c of chunks)assert.ok(!/[\uD800-\uDBFF]$/.test(c));
 });
