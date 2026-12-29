@@ -417,3 +417,19 @@ test('Rev28 reactor shows actual owner audio activity and neutralizes on Stop, v
  await $('disconnect').click();assert.equal($('reactor').attrs['data-mode'],'offline');
  const css=readFileSync(new URL('../virtual/app.css',import.meta.url),'utf8');assert.match(css,/prefers-reduced-motion:reduce\)\{\.orb \*\{animation:none!important;transition:none!important/);assert.match(css,/body\[data-reduce-motion="true"\] \.orb \*/);
 });
+
+test('Rev29 owner UI pairs actual local adapter, refreshes proof and revokes, viewer sees no grant',async t=>{
+ const {createDeviceClient}=await import('../virtual/device-client.mjs');
+ const f=await mounted(t),client=createDeviceClient();await f.nav('Control');
+ const field=label=>tree(f.$('surface')).find(n=>n.attrs['aria-label']===label);
+ for(const [label,value] of [['Local adapter label','Test local device'],['Local adapter public key',client.publicKey]]){const input=field(label);assert.ok(input);input.value=value;input.oninput()}
+ await f.click('Pair local read-only adapter');
+ assert.match(f.$('surface').textContent,/AWAITING_KEY_PROOF/);
+ const grant=JSON.parse(field('Local device pairing grant').value);
+ f.l.deviceStatus(client.status(grant,1));await f.refresh();
+ assert.match(f.$('surface').textContent,/KEY_VERIFIED/);
+ await f.click('Revoke local adapter');assert.equal(field('Local device pairing grant'),undefined);
+ assert.match(f.$('surface').textContent,/No active local adapter sessions/);
+ await f.connect(f.viewer);await f.nav('Control');
+ assert.equal(field('Local adapter public key'),undefined);assert.doesNotMatch(f.$('surface').textContent,/Test local device/);
+});

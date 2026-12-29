@@ -1,12 +1,26 @@
 import {createServer} from 'node:http';
 import {readFileSync} from 'node:fs';
 import {MAX_WAV_BYTES} from './local-voice.mjs';
+import {expect} from './reference.mjs';
 const utf8=new TextDecoder('utf-8',{fatal:true});
 const assets={'/':'app.html','/app.css':'app.css','/app.mjs':'app.mjs','/projection.mjs':'projection.mjs','/mic-capture.mjs':'mic-capture.mjs','/capture-worklet.mjs':'capture-worklet.mjs','/voice-conversation.mjs':'voice-conversation.mjs'};
-const json=(res,status,body)=>{if(res.destroyed||res.writableEnded)return;res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(body))};
-export function virtualServer(engine,{bootstrap=null}={}){
- let pendingVoiceReaders=0;
- return createServer({requestTimeout:15000,headersTimeout:10000,maxHeaderSize:8192,keepAliveTimeout:2000},async(req,res)=>{
+const json=(res,status,body)=>{if(res.destroyed||res.writableEnded)return;if(res.req&&!res.req.complete)res.setHeader('Connection','close');res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(body))};
+// Each body reader has an absolute deadline, independent of data trickle or socket timeout.
+async function readBody(req,res,limit,timeoutMs){
+ const chunks=[];let size=0;
+ const timer=setTimeout(()=>{json(res,408,{error:'request body deadline exceeded'});req.destroy()},timeoutMs);
+ try{
+  for await(const chunk of req.iterator({destroyOnReturn:false})){
+   size+=chunk.length;expect(size<=limit,413,'payload too large');chunks.push(chunk)
+  }
+  expect(req.complete&&!req.aborted&&!res.destroyed&&!res.writableEnded,409,'request cancelled');
+  return Buffer.concat(chunks,size)
+ }finally{clearTimeout(timer)}
+}
+export function virtualServer(engine,{bootstrap=null,jsonReaderLimit=8,bodyTimeoutMs=10000}={}){
+ expect(Number.isInteger(jsonReaderLimit)&&jsonReaderLimit>=1&&jsonReaderLimit<=16&&Number.isInteger(bodyTimeoutMs)&&bodyTimeoutMs>=100&&bodyTimeoutMs<=10000,400,'invalid ingress limits');
+ let pendingVoiceReaders=0,pendingJsonReaders=0,pendingPublicReaders=0,pendingDeviceReaders=0;
+ const server=createServer({requestTimeout:15000,headersTimeout:10000,connectionsCheckingInterval:1000,maxHeaderSize:8192,keepAliveTimeout:2000},async(req,res)=>{
   try{
    const host=req.headers.host??'',token=req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
    if(host!=='127.0.0.1:'+req.socket.localPort)return json(res,403,{error:'exact loopback host required'});
@@ -35,6 +49,16 @@ export function virtualServer(engine,{bootstrap=null}={}){
     const cursor=url.searchParams.get('cursor');if(cursor===null||!/^\d+$/.test(cursor))return json(res,400,{error:'cursor required'});
     return json(res,200,engine.changes(token,url.searchParams.get('stream'),Number(cursor)));
    }
+   // No body, no admission slot: Stop remains available when JSON readers are occupied.
+   if(req.method==='POST'&&url.pathname==='/api/control/stop'){
+    engine.auth(token,['owner']);
+    if(req.headers['transfer-encoding']||Number(req.headers['content-length']??0)!==0)return json(res,400,{error:'empty emergency stop body required'});
+    const id=req.headers['x-ayat-request-id'];
+    if(typeof id!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(id))return json(res,400,{error:'valid request ID required'});
+    const result=engine.command(token,id,'stop');
+    if(engine.meta('stop')!=='1')return json(res,409,{error:'stale stop request ID; use a new ID'});
+    return json(res,200,result)
+   }
    if(req.method==='POST'&&url.pathname==='/api/voice/transcribe'){
     engine.auth(token,['owner']);engine.active();
     if(req.headers['x-ayat-audio-fence']!==undefined&&req.headers['x-ayat-audio-fence']!==engine.audioFence('owner'))return json(res,409,{error:'voice turn cancelled; audio fence changed'});
@@ -59,9 +83,14 @@ export function virtualServer(engine,{bootstrap=null}={}){
      return json(res,200,await engine.recognizeFile(token,id,language,Buffer.concat(chunks),disconnect.signal))
     }finally{clearTimeout(timeout);res.removeListener('close',abort);engine.releaseVoiceUpload(slot);pendingVoiceReaders--}
    }
-   if(req.method==='POST'&&['/api/command','/api/seed','/api/inference','/api/workspace/import','/api/voice/synthesize','/api/browser/frame','/api/mcp/discover','/api/mcp/stage','/api/mcp/confirm','/api/mcp/discard','/api/router/models','/api/router/connect','/api/router/disconnect','/api/session/bootstrap','/api/browser/tabs','/api/browser/configure','/api/browser/disconnect','/api/mcp/configure','/api/mcp/disconnect','/api/voice/voices'].includes(url.pathname)){
+   if(req.method==='POST'&&['/api/command','/api/seed','/api/inference','/api/workspace/import','/api/voice/synthesize','/api/browser/frame','/api/mcp/discover','/api/mcp/stage','/api/mcp/confirm','/api/mcp/discard','/api/router/models','/api/router/connect','/api/router/disconnect','/api/session/bootstrap','/api/browser/tabs','/api/browser/configure','/api/browser/disconnect','/api/mcp/configure','/api/mcp/disconnect','/api/voice/voices','/api/device/pair','/api/device/revoke','/api/device/status'].includes(url.pathname)){
     if(String(req.headers['content-type']).split(';')[0].trim().toLowerCase()!=='application/json')return json(res,415,{error:'JSON required'});
-    const limit=url.pathname==='/api/workspace/import'?128*1024:16000;
+    const bootstrapRequest=url.pathname==='/api/session/bootstrap',deviceRequest=url.pathname==='/api/device/status',publicRequest=bootstrapRequest||deviceRequest;
+    if(deviceRequest){if(req.headers.authorization||req.headers['x-ayat-device-protocol']!=='ayat.device.v1')return json(res,403,{error:'device protocol required'})}
+    else if(bootstrapRequest){if(!bootstrap||req.headers['x-ayat-desktop-launch']!=='one-time')return json(res,403,{error:'desktop launch authorization unavailable'})}
+    else engine.auth(token,url.pathname==='/api/command'?['owner','agent']:['owner']);
+    if(['/api/device/pair','/api/device/revoke'].includes(url.pathname)&&req.headers['x-ayat-device-consent']!=='local-status-only')return json(res,403,{error:'explicit device scope consent required'});
+    const limit=deviceRequest||url.pathname.startsWith('/api/device/')?1024:url.pathname==='/api/workspace/import'?128*1024:16000;
     const speechGeneration=engine.sttGeneration,speechEpoch=engine.meta('epoch'),audioFence=req.headers['x-ayat-audio-fence'];
     if(url.pathname.startsWith('/api/router/')){
      engine.auth(token,['owner']);if(req.headers['x-ayat-router-consent']!=='owner-loopback')return json(res,403,{error:'explicit router setup consent required'});
@@ -89,10 +118,17 @@ export function virtualServer(engine,{bootstrap=null}={}){
     }
     if(url.pathname==='/api/workspace/import')engine.auth(token,['owner']);
     if(Number(req.headers['content-length']??0)>limit)return json(res,413,{error:'payload too large'});
-    let size=0;const chunks=[];for await(const c of req){size+=c.length;if(size>limit)return json(res,413,{error:'payload too large'});chunks.push(c)}
-    if(res.destroyed||req.aborted)return;
-    let a;try{a=JSON.parse(utf8.decode(Buffer.concat(chunks)))}catch{return json(res,400,{error:'invalid JSON'})}
+    if(deviceRequest?pendingDeviceReaders>=2:bootstrapRequest?pendingPublicReaders>=2:pendingJsonReaders>=jsonReaderLimit)return json(res,429,{error:'too many pending request bodies'});
+    if(deviceRequest)pendingDeviceReaders++;else if(bootstrapRequest)pendingPublicReaders++;else pendingJsonReaders++;
+    let bytes;try{bytes=await readBody(req,res,limit,bodyTimeoutMs)}finally{if(deviceRequest)pendingDeviceReaders--;else if(bootstrapRequest)pendingPublicReaders--;else pendingJsonReaders--}
+    if(res.destroyed||req.aborted||res.writableEnded)return;
+    if(speechEpoch!==engine.meta('epoch'))return json(res,409,{error:'request cancelled; controller epoch changed'});
+    if(!publicRequest)engine.auth(token,url.pathname==='/api/command'?['owner','agent']:['owner']);
+    let a;try{a=JSON.parse(utf8.decode(bytes))}catch{return json(res,400,{error:'invalid JSON'})}
     if(!a||typeof a!=='object'||Array.isArray(a))return json(res,400,{error:'object required'});
+    if(deviceRequest)return json(res,200,engine.deviceStatus(a));
+    if(url.pathname==='/api/device/pair')return json(res,200,engine.pairDevice(token,a));
+    if(url.pathname==='/api/device/revoke')return json(res,200,engine.revokeDevice(token,a));
     if(['/api/browser/tabs','/api/browser/configure','/api/browser/disconnect','/api/mcp/configure','/api/mcp/disconnect'].includes(url.pathname)){
      if(speechEpoch!==engine.meta('epoch'))return json(res,409,{error:'setup cancelled'});
      if(url.pathname.endsWith('/disconnect')){if(Object.keys(a).length)return json(res,400,{error:'empty disconnect body required'});return json(res,200,url.pathname.startsWith('/api/mcp')?engine.disconnectMcp(token):engine.disconnectBrowser(token))}
@@ -178,6 +214,9 @@ export function virtualServer(engine,{bootstrap=null}={}){
    }
    return json(res,404,{error:'unknown route'})
   }catch(e){const code=Number.isInteger(e.code)&&e.code>=400&&e.code<=599?e.code:500;return json(res,code,{error:code===500?'virtual internal error':e.message})}
- })
+ });
+ // Do not send 100 Continue before authorization or allocate a body reader for an Expect request.
+ server.on('checkContinue',(req,res)=>{res.setHeader('Connection','close');json(res,417,{error:'Expect not supported; submit a bounded request'})});
+ return server
 }
 export async function listen(server){await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)});return 'http://127.0.0.1:'+server.address().port}

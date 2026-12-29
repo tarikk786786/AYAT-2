@@ -8,10 +8,11 @@ import {join,resolve} from 'node:path';
 import {createServer} from 'node:http';
 import {VirtualEngine} from '../virtual/engine.mjs';
 import {virtualServer,listen} from '../virtual/full-http.mjs';
+import {createDeviceClient} from '../virtual/device-client.mjs';
 import {bootstrapGrant} from '../virtual/desktop-launch.mjs';
 import {voiceConfig} from '../virtual/local-voice.mjs';
 import {synthesisConfig} from '../virtual/local-synthesis.mjs';
-const [binary,output,decoder,weights,syntheticWav,mode,vadModel]=process.argv.slice(2),conversationProbe=mode==='--conversation-probe',speech=decoder&&weights&&syntheticWav?voiceConfig(resolve(decoder),resolve(weights),{vadModel:vadModel?resolve(vadModel):null}):null;if(!binary){console.error('Usage: node installer/probe-browser.mjs CHROME_HEADLESS_SHELL [SCREENSHOT_DIRECTORY]');process.exit(1)}
+const [binary,output,decoder,weights,syntheticWav,mode,vadModel]=process.argv.slice(2),mediaOnly=decoder==='--media-only',mediaWav=mediaOnly?weights:syntheticWav,conversationProbe=mode==='--conversation-probe',speech=!mediaOnly&&decoder&&weights&&syntheticWav?voiceConfig(resolve(decoder),resolve(weights),{vadModel:vadModel?resolve(vadModel):null}):null;if(!binary){console.error('Usage: node installer/probe-browser.mjs CHROME_HEADLESS_SHELL [SCREENSHOT_DIRECTORY]');process.exit(1)}
 const dir=mkdtempSync(join(tmpdir(),'ayat-chrome-local-'));let e,server,chrome,fixture,ws,seq=0,micResult=null,conversationResult=null,synthesisCalls=0;const pending=new Map(),errors=[],requests=[];
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const wait=async(fn,label,timeout=15000)=>{const until=Date.now()+timeout;while(Date.now()<until){try{const x=await fn();if(x)return x}catch{}await sleep(100)}throw Error('Timed out: '+label)};
@@ -43,7 +44,7 @@ try{
  }:undefined;
  e=new VirtualEngine(':memory:',':memory:',Date.now,null,speech,undefined,ttsConfig,ttsFixture);const owner=e.issue(),grant=bootstrapGrant(owner);
  server=virtualServer(e,{bootstrap:grant});const url=await listen(server);
- chrome=spawn(resolve(binary),['--headless','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+join(dir,'profile'),'--window-size=1440,900','--disable-background-networking','--disable-gpu','--no-first-run',...(speech?['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--use-file-for-fake-audio-capture='+resolve(syntheticWav)]:[]),'about:blank'],{stdio:['ignore','ignore','pipe'],shell:false});
+ chrome=spawn(resolve(binary),['--headless','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+join(dir,'profile'),'--window-size=1440,900','--disable-background-networking','--disable-gpu','--no-first-run',...(mediaWav?['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--use-file-for-fake-audio-capture='+resolve(mediaWav)]:[]),'about:blank'],{stdio:['ignore','ignore','pipe'],shell:false});
  let startup='';chrome.stderr.on('data',b=>{if(startup.length<512000)startup+=b.toString()});
  const browserPort=await wait(()=>Number(startup.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1])||false,'actual Chromium launch');
  const base='http://127.0.0.1:'+browserPort;const page=await(await fetch(base+'/json/new?'+encodeURIComponent(url+'/#launch='+grant.code),{method:'PUT'})).json(),preview=await(await fetch(base+'/json/new?'+encodeURIComponent(fixtureURL+'/preview'),{method:'PUT'})).json();
@@ -57,13 +58,23 @@ try{
  await wait(()=>ev('getComputedStyle(document.querySelector(".ring-a")).animationName==="none"'),'reactor reduced motion');
  await dev('Emulation.setEmulatedMedia',{features:[]});
  if(!await nav('Control'))throw Error('Control navigation missing');
+ const adapter=createDeviceClient();
+ await wait(()=>set('Local adapter label','Browser smoke adapter'),'adapter label');
+ await wait(()=>set('Local adapter public key',adapter.publicKey),'adapter public key');
+ await click('Pair local read-only adapter');
+ const deviceGrant=await wait(()=>ev(`document.querySelector('[aria-label="Local device pairing grant"]')?.value`),'pairing grant');
+ const proof=await fetch(url+'/api/device/status',{method:'POST',headers:{'Content-Type':'application/json','X-AYAT-Device-Protocol':'ayat.device.v1'},body:JSON.stringify(adapter.status(JSON.parse(deviceGrant),1))});
+ if(!proof.ok||(await proof.json()).state!=='LOCAL_STAGING_READY')throw Error('Local adapter signature failed');
+ await wait(()=>bodyHas('KEY_VERIFIED'),'actual browser key verification state');await save('ayat-real-device-hub.png');
+ await click('Revoke local adapter');await wait(()=>bodyHas('No active local adapter sessions.'),'local adapter revocation');
+
  await wait(()=>set('Local router port',String(fixture.address().port)),'router port');await wait(()=>set('Router client key',key),'router key');
  await click('Discover router models');await wait(()=>set('Router model',alias),'discovered model');await set('Approve online forwarding and zero-cost route',true);await click('Connect selected model');
  await wait(()=>bodyHas('Test connected model'),'router connected');await click('Test connected model');
  await wait(()=>bodyHas('AYAT real browser smoke response'),'actual browser -> router fixture response');
  const desktop=await metrics();desktop.composerBottom=await ev('Math.round(document.querySelector(".composer").getBoundingClientRect().bottom)');if(desktop.composerBottom>desktop.height)throw Error('Primary composer below desktop fold');if(desktop.scrollWidth>desktop.width+2||desktop.bodyWidth>desktop.width+2)throw Error('Desktop page horizontal overflow');
  await save('ayat-real-core.png');
- if(speech){
+ if(mediaWav){
   const timerReceiver=await ev(`(()=>{try{const x={schedule:setTimeout,unschedule:clearTimeout};x.unschedule(x.schedule(()=>{},100));return 'OK'}catch(e){return e.name+': '+e.message}})()`);
   console.error('Native timer receiver probe: '+timerReceiver);
   const admission=await ev(`(async()=>{try{const s=await navigator.mediaDevices.getUserMedia({audio:true,video:false});const t=s.getAudioTracks()[0];const settings=t?.getSettings();s.getTracks().forEach(t=>t.stop());return {ok:!!t,sampleRate:settings?.sampleRate,channels:settings?.channelCount}}catch(e){return {ok:false,error:e.name}}})()`);
@@ -80,11 +91,17 @@ try{
   await sleep(3100);await click('Finish recording');
   await wait(()=>click('Play recorded clip'),'start real recorded-clip browser audio');
   await wait(()=>bodyHas('Local clip playback: PLAYBACK_STARTED'),'native browser audio playback');await click('Stop recorded clip');
+  if(speech){
   await wait(()=>click('Transcribe selected WAV'),'send explicitly consented browser recording');
   await wait(()=>ev(`!!document.querySelector('[aria-label="Review speech transcript"]')?.value?.trim()`),'actual decoder transcript review',45000);
   const chars=await ev(`document.querySelector('[aria-label="Review speech transcript"]').value.length`);
   if(requests.length!==1)throw Error('Microphone input automatically reached model');
   micResult={state:'ACTUAL_BROWSER_FILE_BACKED_VIRTUAL_MIC_TO_REAL_STT',transcriptCharacters:chars,physicalDevice:false,nativePlaybackStarted:true,nativeMeterStartedAndMuted:true,notForwardedBeforeReview:true};
+  }else{
+   if(requests.length!==1)throw Error('Microphone input automatically reached model');
+   if(!await ev(`[...document.querySelectorAll('button')].some(x=>x.textContent==='Transcribe selected WAV'&&x.disabled)`))throw Error('Speech decoder should be disabled');
+   micResult={state:'ACTUAL_BROWSER_FILE_BACKED_MIC_AND_PLAYBACK',physicalDevice:false,decoderConfigured:false,nativePlaybackStarted:true,nativeMeterStartedAndMuted:true,notForwardedBeforeReview:true}
+  }
   await click('Discard voice input');
   if(conversationProbe){
    await click('Refresh microphone devices');
@@ -113,7 +130,7 @@ try{
  const mobile=await metrics();mobile.composerTop=await ev('Math.round(document.querySelector(".composer").getBoundingClientRect().top)');if(mobile.composerTop>mobile.height-100)throw Error('Primary composer not visible in narrow view');await save('ayat-real-narrow.png');
  if(mobile.scrollWidth>mobile.width+2||mobile.bodyWidth>mobile.width+2)throw Error('Narrow page horizontal overflow: '+JSON.stringify(mobile));
  if(errors.length)throw Error('JavaScript exceptions in actual browser');
- console.log(JSON.stringify({state:'ACTUAL_CHROMIUM_UI_AND_LIVE_CDP_CAPTURE',browser:browserVersion.product,temporaryProfile:true,reactorMotion:true,reactorReducedMotion:true,vadConfigured:!!speech?.vadModel,ownerBootstrap:true,routerProtocolFixture:true,routerRequests:requests.length,desktop,mobile,image,privacyClear:true,microphone:micResult,conversation:conversationResult,jsExceptions:errors.length,productionCertified:false},null,2))
+ console.log(JSON.stringify({state:'ACTUAL_CHROMIUM_UI_AND_LIVE_CDP_CAPTURE',browser:browserVersion.product,temporaryProfile:true,reactorMotion:true,reactorReducedMotion:true,vadConfigured:!!speech?.vadModel,ownerBootstrap:true,actualDeviceKeyProofAndRevocation:true,routerProtocolFixture:true,routerRequests:requests.length,desktop,mobile,image,privacyClear:true,microphone:micResult,conversation:conversationResult,jsExceptions:errors.length,productionCertified:false},null,2))
 }catch(err){
  console.error('Browser diagnostic blocked: '+err.message);
  if(ws?.readyState===WebSocket.OPEN){try{

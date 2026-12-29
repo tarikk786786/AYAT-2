@@ -11,6 +11,7 @@ import {mcpConfig,discoverMcp,callMcp,callArguments} from './local-mcp.mjs';
 import {browserConfig,captureBrowser,listPreviewTabs} from './local-browser.mjs';
 import {synthesisConfig,synthesize,listFemaleVoices} from './local-synthesis.mjs';
 import {voiceConfig,transcribe} from './local-voice.mjs';
+import {DeviceHub,hiddenDeviceHub} from './device-hub.mjs';
 import {recoveryDocument,validateRecovery} from './workspace-recovery.mjs';
 export const workflows=JSON.parse(readFileSync(new URL('../catalog/rev10-workflows.json',import.meta.url),'utf8')).workflows;
 const types=['note','goal','artifact','schedule','connector','device','candidate','workflow','task','chat','reminder'];
@@ -25,7 +26,7 @@ export class VirtualEngine extends Lab{
   const tts=synthesis?synthesisConfig(synthesis.binary,{timeoutMs:synthesis.timeoutMs}):null;
   const browserChecked=browserAdapter?browserConfig(browserAdapter.port,browserAdapter.target,{timeoutMs:browserAdapter.timeoutMs}):null;
   const mcpChecked=mcpAdapter?mcpConfig(mcpAdapter.binary,mcpAdapter.entry,mcpAdapter.protocol,{timeoutMs:mcpAdapter.timeoutMs,readOnlyTool:mcpAdapter.readOnlyTool}):null;
-  super(path,clock);this.mcpAdapter=mcpChecked;this.mcpJob=null;this.mcpStage=null;this.mcpIds=new Set();this.mcpState=mcpChecked?'CONFIGURED_UNVERIFIED':'DISABLED';this.browserAdapter=browserChecked;this.browserRunner=browserRunner;this.frameJob=null;this.frameLast=-Infinity;this.frameObservedEpoch=null;this.ttsConfig=tts;this.ttsRunner=synthesisRunner;this.ttsState=tts?'CONFIGURED_UNVERIFIED':'DISABLED';this.ttsJob=null;this.ttsIds=new Set();this.sttConfig=speech;this.sttRunner=voiceRunner;this.sttState=speech?'CONFIGURED_UNVERIFIED':'DISABLED';this.sttJob=null;this.voiceUpload=null;this.sttGeneration=0;this.sttIds=new Set();this.inferenceConfig=checked;this.inferenceState=checked?'CONFIGURED_UNVERIFIED':'DISABLED';this.inferenceJob=null;this.inferenceIds=new Set();this.routerJob=null;this.routerStage=null;this.routerExpiry=null;this.routerPrincipal=null;this.closed=false;this.provider=new DatabaseSync(providerPath);
+  super(path,clock);this.deviceHub=new DeviceHub(clock,(state,id)=>this.emit('pair.changed',{kind:'LOCAL_KEY_PROOF_V1',state,adapterId:id,productionCertified:false}));this.mcpAdapter=mcpChecked;this.mcpJob=null;this.mcpStage=null;this.mcpIds=new Set();this.mcpState=mcpChecked?'CONFIGURED_UNVERIFIED':'DISABLED';this.browserAdapter=browserChecked;this.browserRunner=browserRunner;this.frameJob=null;this.frameLast=-Infinity;this.frameObservedEpoch=null;this.ttsConfig=tts;this.ttsRunner=synthesisRunner;this.ttsState=tts?'CONFIGURED_UNVERIFIED':'DISABLED';this.ttsJob=null;this.ttsIds=new Set();this.sttConfig=speech;this.sttRunner=voiceRunner;this.sttState=speech?'CONFIGURED_UNVERIFIED':'DISABLED';this.sttJob=null;this.voiceUpload=null;this.sttGeneration=0;this.sttIds=new Set();this.inferenceConfig=checked;this.inferenceState=checked?'CONFIGURED_UNVERIFIED':'DISABLED';this.inferenceJob=null;this.inferenceIds=new Set();this.routerJob=null;this.routerStage=null;this.routerExpiry=null;this.routerPrincipal=null;this.closed=false;this.provider=new DatabaseSync(providerPath);
   this.provider.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY,hash TEXT NOT NULL,receipt TEXT NOT NULL)');
   this.db.exec('CREATE TABLE IF NOT EXISTS objects(type TEXT NOT NULL,id TEXT NOT NULL,version INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(type,id)); CREATE TABLE IF NOT EXISTS tombstones(type TEXT NOT NULL,id TEXT NOT NULL,version INTEGER NOT NULL,PRIMARY KEY(type,id));');
   // Persist only the privacy fence; ephemeral lease ownership/epoch rotates on restart.
@@ -46,8 +47,8 @@ export class VirtualEngine extends Lab{
   // Any prepared dispatch surviving a crash is ambiguous, never automatically retried.
   this.tx(()=>{for(const e of this.db.prepare("SELECT id FROM effects WHERE state='DISPATCHED'").all()){this.db.prepare("UPDATE effects SET state='UNKNOWN' WHERE id=?").run(e.id);this.emit('effect.changed',{effectId:e.id,state:'UNKNOWN',reason:'restart reconciliation required'});this.effectTask(e.id,'UNKNOWN')}});
  }
- close(){this.closed=true;this.voiceUpload=null;this.clearRouterStage();this.routerJob?.controller.abort();if(this.inferenceConfig?.mode==='online-router')this.inferenceConfig=null;this.mcpJob?.controller.abort();this.frameJob?.controller.abort();this.ttsJob?.controller.abort();this.sttJob?.controller.abort();this.inferenceJob?.controller.abort();this.provider.close();super.close()}
- revoke(token){const p=this.tokens.get(token);if(p&&(this.routerStage?.principal===p.id||this.routerJob?.principal===p.id||this.routerPrincipal===p.id))this.clearRouter('CANCELLED_REVOKED');if(p&&this.inferenceJob?.principal===p.id)this.cancelInference('CANCELLED_REVOKED');if(p&&(this.sttJob?.principal===p.id||this.voiceUpload?.principal===p.id))this.cancelStt('CANCELLED_REVOKED');if(p&&this.ttsJob?.principal===p.id)this.cancelTts('CANCELLED_REVOKED');if(p&&this.frameJob?.principal===p.id)this.cancelFrame();if(p&&(this.mcpJob?.principal===p.id||this.mcpStage?.principal===p.id))this.cancelMcp('CANCELLED_REVOKED');super.revoke(token)}
+ close(){this.closed=true;this.deviceHub.clear();this.voiceUpload=null;this.clearRouterStage();this.routerJob?.controller.abort();if(this.inferenceConfig?.mode==='online-router')this.inferenceConfig=null;this.mcpJob?.controller.abort();this.frameJob?.controller.abort();this.ttsJob?.controller.abort();this.sttJob?.controller.abort();this.inferenceJob?.controller.abort();this.provider.close();super.close()}
+ revoke(token){const p=this.tokens.get(token);if(p?.role==='owner')this.deviceHub.revokeOwner(p.id);if(p&&(this.routerStage?.principal===p.id||this.routerJob?.principal===p.id||this.routerPrincipal===p.id))this.clearRouter('CANCELLED_REVOKED');if(p&&this.inferenceJob?.principal===p.id)this.cancelInference('CANCELLED_REVOKED');if(p&&(this.sttJob?.principal===p.id||this.voiceUpload?.principal===p.id))this.cancelStt('CANCELLED_REVOKED');if(p&&this.ttsJob?.principal===p.id)this.cancelTts('CANCELLED_REVOKED');if(p&&this.frameJob?.principal===p.id)this.cancelFrame();if(p&&(this.mcpJob?.principal===p.id||this.mcpStage?.principal===p.id))this.cancelMcp('CANCELLED_REVOKED');super.revoke(token)}
  computeState(role='owner'){
   if(role!=='owner')return 'OWNER_ONLY';
   return this.voiceUpload?'VOICE_UPLOAD':this.sttJob?'RECOGNIZING':this.inferenceJob?'THINKING':this.ttsJob?'VOICE_OUTPUT_OR_INVENTORY':this.mcpJob?'MCP_WORK':this.routerJob?'ROUTER_DISCOVERY':'IDLE'
@@ -290,7 +291,7 @@ export class VirtualEngine extends Lab{
    return this.apply(p,op,args)
   }
   if(op==='dispatch')return this.dispatchIndependent(token,id,args);
-  const result=super.command(token,id,op,args);if(['take','release','privacy','stop'].includes(op))this.cancelFrame();if(op==='stop'&&this.meta('stop')==='1'){this.cancelInference('CANCELLED_STOP');this.cancelStt('CANCELLED_STOP');this.cancelTts('CANCELLED_STOP');this.cancelMcp('CANCELLED_STOP');this.clearRouter('CANCELLED_STOP')}if(op==='privacy'&&this.browser.privacy)this.cancelMcp('CANCELLED_PRIVACY');if(op==='voiceMute'){this.clearRouterStage();this.routerJob?.controller.abort();this.cancelStt('CANCELLED_MUTED');this.cancelTts('CANCELLED_MUTED');if(this.inferenceJob?.audioFence!==undefined)this.cancelInference('CANCELLED_MUTED')}return result
+  const result=super.command(token,id,op,args);if(['take','release','privacy','stop'].includes(op))this.cancelFrame();if(op==='stop'&&this.meta('stop')==='1'){this.deviceHub.clear();this.cancelInference('CANCELLED_STOP');this.cancelStt('CANCELLED_STOP');this.cancelTts('CANCELLED_STOP');this.cancelMcp('CANCELLED_STOP');this.clearRouter('CANCELLED_STOP')}if(op==='privacy'&&this.browser.privacy)this.cancelMcp('CANCELLED_PRIVACY');if(op==='voiceMute'){this.clearRouterStage();this.routerJob?.controller.abort();this.cancelStt('CANCELLED_MUTED');this.cancelTts('CANCELLED_MUTED');if(this.inferenceJob?.audioFence!==undefined)this.cancelInference('CANCELLED_MUTED')}return result
  }
  apply(p,op,a){
   const owner=()=>expect(p.role==='owner',403,'owner required');
@@ -471,11 +472,15 @@ export class VirtualEngine extends Lab{
    const result={state:'VERIFIED',receipt};this.db.prepare('INSERT INTO commands VALUES(?,?,?,?)').run(id,p.id,h,JSON.stringify(result));return result;
   })
  }
+ pairDevice(token,a){const p=this.auth(token,['owner']);this.active();return this.deviceHub.pair(p.id,a)}
+ revokeDevice(token,a){const p=this.auth(token,['owner']);return this.deviceHub.revoke(p.id,a)}
+ deviceStatus(a){this.active();return this.deviceHub.status(a)}
+ deviceView(p){return p.role==='owner'?this.deviceHub.view(p.id):hiddenDeviceHub()}
  audioFence(role){return this.meta('epoch')+':'+(role==='owner'?this.sttGeneration:0)}
  overviewIfChanged(token,stream,cursor){
   const principal=this.auth(token,['owner','viewer']),current=this.streamId(principal);
   const n=this.db.prepare("SELECT COUNT(*) AS n FROM events WHERE (?='owner' OR visibility='paired')").get(principal.role).n;
-  if(stream===current&&cursor===n)return {unchanged:true,stream:current,highWater:n,fixture:true,stopped:this.meta('stop')!=='0',audioFence:this.audioFence(principal.role),compute:this.computeState(principal.role),liveBrowser:this.browserStatus(principal)};
+  if(stream===current&&cursor===n)return {unchanged:true,stream:current,highWater:n,fixture:true,stopped:this.meta('stop')!=='0',audioFence:this.audioFence(principal.role),compute:this.computeState(principal.role),deviceHub:this.deviceView(principal),liveBrowser:this.browserStatus(principal)};
   return this.overview(token)
  }
  overview(token){const snap=this.snapshot(token),automation=this.automationSetting(),role=this.auth(token,['owner','viewer']).role;
@@ -483,5 +488,5 @@ export class VirtualEngine extends Lab{
   if(role==='owner')for(const r of this.db.prepare("SELECT k,v,version FROM settings WHERE k IN ('appearance.theme','appearance.reduced_motion')").all()){
    if(r.k==='appearance.theme'){appearance.theme=decode(r.v);appearance.themeVersion=r.version}else{appearance.reducedMotion=decode(r.v);appearance.motionVersion=r.version}
   }
-  return {...snap,appearance,audioFence:this.audioFence(role),compute:this.computeState(role),liveBrowser:this.browserStatus(this.auth(token,['owner','viewer'])),localMcp:this.mcpStatus(role),inference:this.inferenceStatus(role),fileSpeech:this.sttStatus(role),femaleSpeech:this.ttsStatus(role),stopped:this.meta('stop')!=='0',voice:{state:this.meta('voiceFixtureState'),capture:false,playback:false,realSTT:false,realTTS:false,fixture:true},effects,automationPaused:automation.paused,automationVersion:automation.version,objects:this.objects(token),workflowCatalog:workflows.map(w=>({id:w.id,name:w.name,gate:w.gate,effect:w.effect})),role:this.auth(token,['owner','viewer']).role,mode:'VIRTUAL_ONLY'}}
+  return {...snap,appearance,audioFence:this.audioFence(role),compute:this.computeState(role),deviceHub:this.deviceView(this.auth(token,['owner','viewer'])),liveBrowser:this.browserStatus(this.auth(token,['owner','viewer'])),localMcp:this.mcpStatus(role),inference:this.inferenceStatus(role),fileSpeech:this.sttStatus(role),femaleSpeech:this.ttsStatus(role),stopped:this.meta('stop')!=='0',voice:{state:this.meta('voiceFixtureState'),capture:false,playback:false,realSTT:false,realTTS:false,fixture:true},effects,automationPaused:automation.paused,automationVersion:automation.version,objects:this.objects(token),workflowCatalog:workflows.map(w=>({id:w.id,name:w.name,gate:w.gate,effect:w.effect})),role:this.auth(token,['owner','viewer']).role,mode:'VIRTUAL_ONLY'}}
 }

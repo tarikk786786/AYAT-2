@@ -1608,6 +1608,58 @@
     {
       "file": "tests/ui.test.mjs",
       "name": "Rev28 reactor shows actual owner audio activity and neutralizes on Stop, viewer, disconnect and reduced motion"
+    },
+    {
+      "file": "tests/rev29-ingress.test.mjs",
+      "name": "Rev29 incomplete unauthorized JSON is rejected before body completion"
+    },
+    {
+      "file": "tests/rev29-ingress.test.mjs",
+      "name": "Rev29 stale general command cannot cross Stop and Resume"
+    },
+    {
+      "file": "tests/rev29-ingress.test.mjs",
+      "name": "Rev29 slow seed cannot cross Stop and Resume"
+    },
+    {
+      "file": "tests/rev29-ingress.test.mjs",
+      "name": "Rev29 saturated JSON body readers still allow dedicated owner emergency stop"
+    },
+    {
+      "file": "tests/rev29-ingress.test.mjs",
+      "name": "Rev29 absolute body deadline releases a reader without waiting for inactivity"
+    },
+    {
+      "file": "tests/rev29-device.test.mjs",
+      "name": "Rev29 real HTTP device proof rejects wrong key, replay and out-of-order counters"
+    },
+    {
+      "file": "tests/rev29-device.test.mjs",
+      "name": "Rev29 device pairing and revocation require exact owner, consent and canonical data"
+    },
+    {
+      "file": "tests/rev29-device.test.mjs",
+      "name": "Rev29 device grants expire, Stop clears them, owner token revocation clears them"
+    },
+    {
+      "file": "tests/rev29-device.test.mjs",
+      "name": "Rev29 device capacity is bounded, isolated from private data and reflected in conditional overview"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev29 owner UI pairs actual local adapter, refreshes proof and revokes, viewer sees no grant"
+    },
+    {
+      "file": "tests/rev29-ingress.test.mjs",
+      "name": "Rev29 old emergency stop receipt cannot report stopped after Resume"
+    },
+    {
+      "file": "tests/rev29-ingress.test.mjs",
+      "name": "Rev29 body completion rechecks revoked owner authorization"
+    },
+    {
+      "file": "tests/bundled-application.test.mjs",
+      "name": "Rev29 installer retains Rev28 and refuses replacement of a different Rev29 bundle"
     }
   ]
 }

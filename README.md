@@ -1,7 +1,11 @@
-# AYAT-Next — Rev28 (lightweight reactor and speech detection candidate)
+# AYAT-Next — Rev29 (controller reliability and local device SDK candidate)
 An executable, offline integration project based on the exact Rev10 OpenClaw foundation and Rev12 contract laboratory. **This is a virtual edition, not the actual Windows AI assistant.** It deliberately disables live OpenClaw startup and real provider/connector actions. Rev14 adds explicitly requested browser-local microphone measurement and retained diagnostic WAV playback; neither is continuous voice or actual AI. No model download, account credentials, paid service, or npm installation is needed for the default virtual edition. Optional voice/model integrations require separately installed local resources.
 
 
+
+## Rev29 — bounded requests and a real local device foundation
+
+See [Rev29 evolution and acceptance delta](docs/REV29_EVOLUTION.md). Request bodies are authenticated and bounded, delayed commands cannot cross Stop/Resume, and the dedicated Stop route bypasses JSON reader saturation. The Control workspace now supports ephemeral, Ed25519-proven read-only local adapters, with actual key proof status and revocation. No additional runtime dependencies, remote device transport, offline chat model or production certification.
 
 ## Rev28 — verified tool selection and speech detection
 
