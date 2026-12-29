@@ -1,0 +1,184 @@
+✖ R01 global automation pause blocks due and manual workflow runs until explicit resume (9.293096ms)
+✖ R02 malformed effect IDs and missing object targets are rejected as validation errors (2.139367ms)
+✔ R03 external workflow cannot create an effect ID impossible to dispatch (1.996251ms)
+✖ R04 disabled workflow cannot dispatch previously approved linked effect (3.133326ms)
+✖ R05 ambiguous fixture dispatch with confirmed independent receipt reconciles without restart (3.056039ms)
+✖ R06 ambiguous pre-provider dispatch stays unknown without restart or blind retry (1.296736ms)
+✖ R07 private browser lease remains blocked across clean reopen, new owner can explicitly release (5.82852ms)
+✖ R08 delta rejects changed payload with same sequence and event ID, duplicate ID on new sequence, and wrong envelope label (2.751089ms)
+✖ R09 actual HTTP rejects wrong port in Host, absolute-form request target, and JSON lookalike media type (33.708979ms)
+✖ R10 actual HTTP preserves non-ASCII content split across transport chunks (30.445316ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 1
+ℹ fail 9
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 320.117239
+
+✖ failing tests:
+
+test at tests/recheck.test.mjs:24:1
+✖ R01 global automation pause blocks due and manual workflow runs until explicit resume (9.293096ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  1 !== 0
+  
+      at TestContext.<anonymous> (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/tests/recheck.test.mjs:29:18)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.start (node:internal/test_runner/test:1292:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck.test.mjs:35:1
+✖ R02 malformed effect IDs and missing object targets are rejected as validation errors (2.139367ms)
+  AssertionError [ERR_ASSERTION]: Missing expected exception.
+      at TestContext.<anonymous> (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/tests/recheck.test.mjs:37:9)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: { code: 400 },
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at tests/recheck.test.mjs:48:1
+✖ R04 disabled workflow cannot dispatch previously approved linked effect (3.133326ms)
+  AssertionError [ERR_ASSERTION]: Missing expected exception.
+      at TestContext.<anonymous> (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/tests/recheck.test.mjs:52:9)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: { code: 409 },
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at tests/recheck.test.mjs:55:1
+✖ R05 ambiguous fixture dispatch with confirmed independent receipt reconciles without restart (3.056039ms)
+  Error: not unknown
+      at fail (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/virtual/reference.mjs:6:56)
+      at expect (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/virtual/reference.mjs:7:48)
+      at VirtualEngine.apply (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/virtual/engine.mjs:39:48)
+      at file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/virtual/reference.mjs:58:22
+      at VirtualEngine.tx (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/virtual/reference.mjs:27:52)
+      at VirtualEngine.command (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/virtual/reference.mjs:55:15)
+      at VirtualEngine.command (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/virtual/engine.mjs:34:16)
+      at Object.c (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/tests/recheck.test.mjs:13:62)
+      at TestContext.<anonymous> (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/tests/recheck.test.mjs:57:17)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14) {
+    code: 409
+  }
+
+test at tests/recheck.test.mjs:60:1
+✖ R06 ambiguous pre-provider dispatch stays unknown without restart or blind retry (1.296736ms)
+  Error: not unknown
+      at fail (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/virtual/reference.mjs:6:56)
+      at expect (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/virtual/reference.mjs:7:48)
+      at VirtualEngine.apply (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/virtual/engine.mjs:39:48)
+      at file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/virtual/reference.mjs:58:22
+      at VirtualEngine.tx (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/virtual/reference.mjs:27:52)
+      at VirtualEngine.command (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/virtual/reference.mjs:55:15)
+      at VirtualEngine.command (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/virtual/engine.mjs:34:16)
+      at Object.c (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/tests/recheck.test.mjs:13:62)
+      at TestContext.<anonymous> (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/tests/recheck.test.mjs:62:17)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14) {
+    code: 409
+  }
+
+test at tests/recheck.test.mjs:65:1
+✖ R07 private browser lease remains blocked across clean reopen, new owner can explicitly release (5.82852ms)
+  AssertionError [ERR_ASSERTION]: Missing expected exception.
+      at TestContext.<anonymous> (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/tests/recheck.test.mjs:69:9)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: { code: 403 },
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at tests/recheck.test.mjs:73:1
+✖ R08 delta rejects changed payload with same sequence and event ID, duplicate ID on new sequence, and wrong envelope label (2.751089ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  true !== false
+  
+      at TestContext.<anonymous> (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/tests/recheck.test.mjs:77:9)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck.test.mjs:81:1
+✖ R09 actual HTTP rejects wrong port in Host, absolute-form request target, and JSON lookalike media type (33.708979ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  200 !== 403
+  
+      at TestContext.<anonymous> (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/tests/recheck.test.mjs:83:9)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 200,
+    expected: 403,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/recheck.test.mjs:88:1
+✖ R10 actual HTTP preserves non-ASCII content split across transport chunks (30.445316ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + '���िंदी اردو 🌙'
+  - 'हिंदी اردو 🌙'
+  
+      at TestContext.<anonymous> (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/tests/recheck.test.mjs:93:36)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '���िंदी اردو 🌙',
+    expected: 'हिंदी اردو 🌙',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

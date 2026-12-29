@@ -1,0 +1,27 @@
+{
+  "name": "ayat-main",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "AYAT functionality-first assistant built around a single OpenClaw Gateway",
+  "engines": {
+    "node": ">=24.24.0"
+  },
+  "scripts": {
+    "ayat": "node src/cli.mjs",
+    "test": "node --test test/foundation.test.mjs virtual/test.mjs tests/*.test.mjs",
+    "start": "node virtual/main.mjs",
+    "doctor": "node src/cli.mjs doctor",
+    "virtual": "node virtual/main.mjs",
+    "verify": "node scripts/verify.mjs",
+    "release:virtual": "node scripts/release-gate.mjs run",
+    "release:check": "node scripts/release-gate.mjs check",
+    "release:production": "node scripts/release-gate.mjs production",
+    "voice:probe": "node scripts/voice-probe.mjs",
+    "host:doctor": "node scripts/host-doctor.mjs",
+    "host:matrix": "node scripts/host-matrix.mjs"
+  },
+  "dependencies": {
+    "openclaw": "2026.12.22"
+  }
+}

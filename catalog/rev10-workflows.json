@@ -1,0 +1,277 @@
+{
+  "schema_version": 1,
+  "status": "DESIGN_ONLY_DISABLED",
+  "rules": {
+    "scheduler": "OpenClaw native scheduler for assistant jobs; supervisor only for health/release actions",
+    "transport": "validated scoped Gateway/IPC contracts, not arbitrary peer-to-peer commands",
+    "delivery": "at-least-once internal; external effects reconciled, not universal exactly-once",
+    "max_causal_depth": 8,
+    "max_read_retries": 2,
+    "max_effect_retries_without_reconciliation": 0,
+    "all_workflows_enabled_by_default": false
+  },
+  "workflows": [
+    {
+      "id": "W01",
+      "name": "Morning briefing",
+      "gate": "M07",
+      "trigger": "approved schedule",
+      "components": [
+        "core",
+        "memory",
+        "connect",
+        "awareness",
+        "voice",
+        "security"
+      ],
+      "effect": "READ_NOTIFY",
+      "approval": "standing opt-in and scope",
+      "receipt": "source-time evidence + local notification ID",
+      "failure": "label stale/missing source; skip if quiet",
+      "test": "X07",
+      "optional_components": [
+        "devices"
+      ],
+      "followup_tests": [
+        "X21"
+      ]
+    },
+    {
+      "id": "W02",
+      "name": "Commute / road change",
+      "gate": "M07",
+      "trigger": "approved route watch or schedule",
+      "components": [
+        "core",
+        "awareness",
+        "connect",
+        "security",
+        "voice"
+      ],
+      "effect": "READ_NOTIFY",
+      "approval": "route/location scope; draft only unless separate send",
+      "receipt": "source, coverage, observed time, route and dedupe",
+      "failure": "no live data means unknown; no unsafe reroute claim",
+      "test": "X08"
+    },
+    {
+      "id": "W03",
+      "name": "Local news and official safety alerts",
+      "gate": "M07",
+      "trigger": "source.observed",
+      "components": [
+        "awareness",
+        "core",
+        "security",
+        "voice"
+      ],
+      "effect": "READ_NOTIFY",
+      "approval": "scope and verified-source alert policy",
+      "receipt": "official source, expiry, geo precision, delivery ID",
+      "failure": "rumor quarantined; never claim universal coverage",
+      "test": "X08",
+      "optional_components": [
+        "remote"
+      ],
+      "followup_tests": [
+        "X22"
+      ]
+    },
+    {
+      "id": "W04",
+      "name": "Nearby offers and relevant deals",
+      "gate": "M07",
+      "trigger": "source.observed",
+      "components": [
+        "awareness",
+        "connect",
+        "core",
+        "security",
+        "voice"
+      ],
+      "effect": "READ_NOTIFY",
+      "approval": "interest/location opt-in; purchasing separate",
+      "receipt": "merchant source, branch, terms, expiry",
+      "failure": "expire or label unverified; no purchase",
+      "test": "X18"
+    },
+    {
+      "id": "W05",
+      "name": "Social trend research to draft/publish",
+      "gate": "M07",
+      "trigger": "approved schedule or request",
+      "components": [
+        "awareness",
+        "connect",
+        "tools",
+        "core",
+        "security"
+      ],
+      "effect": "EXTERNAL_WRITE",
+      "approval": "exact account, content, version and publish time or scoped rule",
+      "receipt": "actual platform post ID/readback",
+      "failure": "draft, reauth, or unknown and reconcile; no double post",
+      "test": "X19"
+    },
+    {
+      "id": "W06",
+      "name": "Inbox to reply",
+      "gate": "M06",
+      "trigger": "connector.inbox_message or explicit request",
+      "components": [
+        "connect",
+        "memory",
+        "core",
+        "security",
+        "voice"
+      ],
+      "effect": "EXTERNAL_WRITE",
+      "approval": "exact account/recipient/message hash and expiry",
+      "receipt": "provider accepted ID + readback status; don't equate accepted with human read",
+      "failure": "hold draft or reconcile unknown; no retry without proof",
+      "test": "X06"
+    },
+    {
+      "id": "W07",
+      "name": "Learn and productive work",
+      "gate": "M04",
+      "trigger": "approved review schedule or explicit owner request",
+      "components": [
+        "memory",
+        "models",
+        "core",
+        "voice",
+        "security"
+      ],
+      "effect": "LOCAL_REVERSIBLE",
+      "approval": "owner goal; preferences, quiet time and bounded record update",
+      "receipt": "session, actual answer/progress record",
+      "failure": "pause, offer smaller exercise; owner chooses",
+      "test": "X17"
+    },
+    {
+      "id": "W08",
+      "name": "Deep research / software task",
+      "gate": "M06",
+      "trigger": "owner request or approved job",
+      "components": [
+        "core",
+        "models",
+        "tools",
+        "connect",
+        "memory",
+        "security"
+      ],
+      "effect": "LOCAL_REVERSIBLE",
+      "approval": "sandbox worktree; approval for external push/deploy separately",
+      "receipt": "artifact hash, source list, test results and scoped diff",
+      "failure": "report incomplete; no automatic merge",
+      "test": "X20"
+    },
+    {
+      "id": "W09",
+      "name": "Room greeting and smart scene",
+      "gate": "M08",
+      "trigger": "presence.observed",
+      "components": [
+        "awareness",
+        "devices",
+        "core",
+        "security",
+        "voice"
+      ],
+      "effect": "LOCAL_REVERSIBLE",
+      "approval": "consented presence, permitted low-risk scene only",
+      "receipt": "debounced presence + readback; no inferred identity",
+      "failure": "generic greeting or silence; never repeat actuation",
+      "test": "X09"
+    },
+    {
+      "id": "W10",
+      "name": "Phone/watch handoff",
+      "gate": "M09",
+      "trigger": "remote.resume_requested from authenticated paired device",
+      "components": [
+        "remote",
+        "core",
+        "memory",
+        "security",
+        "devices",
+        "voice"
+      ],
+      "effect": "READ_NOTIFY",
+      "approval": "authenticated device scope, active session and revocation check",
+      "receipt": "paired session/resume sequence",
+      "failure": "limited offline mode, reconcile stale drafts",
+      "test": "X10"
+    },
+    {
+      "id": "W11",
+      "name": "Detect and recover",
+      "gate": "M10",
+      "trigger": "health.changed or incident.changed",
+      "components": [
+        "security",
+        "evolution",
+        "core",
+        "models",
+        "voice",
+        "connect"
+      ],
+      "effect": "LOCAL_REVERSIBLE",
+      "approval": "bounded pre-authorized operational R0-R2 recovery",
+      "receipt": "incident, attempt, post-check and result",
+      "failure": "quarantine, safe mode or approved restore; never retry unknown effect",
+      "test": "X11"
+    },
+    {
+      "id": "W12",
+      "name": "Research upgrade and fix",
+      "gate": "M10",
+      "trigger": "approved schedule or incident.changed",
+      "components": [
+        "evolution",
+        "security",
+        "tools",
+        "connect",
+        "core"
+      ],
+      "effect": "PROTECTED_CHANGE",
+      "approval": "stage only; exact owner-signed production release is separate",
+      "receipt": "candidate digest, test comparison, signature, migration and rollback proof",
+      "failure": "reject candidate, preserve current approved release",
+      "test": "X15"
+    },
+    {
+      "id": "W13",
+      "name": "Local fallback and resume",
+      "gate": "M02",
+      "trigger": "route.changed",
+      "components": [
+        "models",
+        "core",
+        "security"
+      ],
+      "effect": "READ_NOTIFY",
+      "approval": "existing eligible model/account and local pack only",
+      "receipt": "effective route, reason, cost and availability",
+      "failure": "visible limitation; no cloud effect reissue",
+      "test": "R09-03"
+    },
+    {
+      "id": "W14",
+      "name": "Owner emergency stop",
+      "gate": "M01",
+      "trigger": "authenticated owner stop",
+      "components": [
+        "security",
+        "core"
+      ],
+      "effect": "STOP",
+      "approval": "owner emergency control independent of model",
+      "receipt": "pause epoch, cancelled/pending/committed/unknown tasks",
+      "failure": "independent supervisor freezes new effects, safe mode",
+      "test": "X16"
+    }
+  ]
+}

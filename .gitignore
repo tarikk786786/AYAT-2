@@ -1,0 +1,16 @@
+node_modules/
+.ayat-state/
+.env
+.env.*
+*.log
+*.zip
+coverage/
+dist/
+
+.ayat-virtual/
+
+# Generated release-gate evidence (included in delivered verification ZIP, not Git)
+/docs/gate/
+
+# Generated repeat logs; retained in the verification archive only
+/docs/repeat/

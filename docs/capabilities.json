@@ -1,0 +1,31 @@
+{
+  "edition": "Main / functionality first",
+  "version": "0.1.0",
+  "statusMeaning": {
+    "verified": "The specified bounded test passed in the build environment.",
+    "partial": "Code or configuration is present, but full acceptance has not passed.",
+    "pending": "Not implemented or not connected; no claim of working functionality."
+  },
+  "capabilities": [
+    {"id":"core","name":"Single OpenClaw runtime and isolated state","status":"verified","evidence":"Pinned real package, CLI version, config validation, reinitialization tests"},
+    {"id":"gateway","name":"Gateway and Control UI","status":"partial","evidence":"HTTP listener reached; worker socket permission error blocked stable Gateway; Windows end-to-end test required"},
+    {"id":"cloud-chat","name":"Authorized free-first model and actual conversation","status":"pending","evidence":"No provider credential or model configured; chat fails closed"},
+    {"id":"memory","name":"Persistent native memory, optional MemOS enhancement","status":"partial","evidence":"Workspace memory template and OpenClaw state initialized; semantic recall and restart persistence not tested"},
+    {"id":"persona","name":"Hindi/Urdu/Hinglish/English culturally familiar persona","status":"partial","evidence":"SOUL and USER templates present; live conversation evaluation pending"},
+    {"id":"voice","name":"Realtime Indian female conversation, wake word and barge-in","status":"pending","evidence":"Talk and microphone/STT/TTS integration, hardware and voice evaluation pending"},
+    {"id":"vision","name":"Camera and screen assistance","status":"pending","evidence":"No sensor permission or visual model configured"},
+    {"id":"channels","name":"WhatsApp, mail, social accounts, calendar and calling","status":"pending","evidence":"No accounts connected; each connector must be authorized and verified"},
+    {"id":"tools","name":"Browser, desktop, MCP, file and development tools","status":"pending","evidence":"Minimal initial tool policy; enable each scope and enforce approvals before live use"},
+    {"id":"research","name":"Deep research and source verification","status":"partial","evidence":"Research skill template present; live search and report verification pending"},
+    {"id":"learning","name":"Personal teaching, active recall and FSRS","status":"partial","evidence":"Learning skill template present; exercises, revision persistence and scheduler pending"},
+    {"id":"growth","name":"Goals, productivity and personal growth","status":"partial","evidence":"Growth skill template present; goals and activity integrations pending"},
+    {"id":"ambient","name":"Smartwatch, room presence and greetings","status":"pending","evidence":"Ambient skill template present; no hardware, events or identity claims connected"},
+    {"id":"automation","name":"Scheduled standing orders and task recovery","status":"pending","evidence":"Proactive jobs disabled until owner approval and live testing"},
+    {"id":"offline","name":"Limited offline LLM, multilingual voice, vision and memory","status":"pending","evidence":"Native local-provider integration not configured; no model downloaded"},
+    {"id":"security","name":"Owner approval and signed production release control","status":"partial","evidence":"Loopback token, local state, minimal tools and policy guidance tested; OS ACLs, signed updates, independent approval and sandbox pending"},
+    {"id":"evolution","name":"Research, evaluate, stage and improve updates","status":"partial","evidence":"Evolution skill template present; staging, rollback and signature enforcement pending"},
+    {"id":"native-ui","name":"Custom Windows dashboard with device and capability management","status":"pending","evidence":"Official Control UI path selected; custom Windows app and actual animations pending"},
+    {"id":"distribution","name":"Windows startup, installer, paired phone and TV","status":"pending","evidence":"No Windows hardware testing or installer built"},
+    {"id":"optimization","name":"Lightweight edition and parity verification","status":"pending","evidence":"Intentionally deferred until full Main Edition passes acceptance"}
+  ]
+}

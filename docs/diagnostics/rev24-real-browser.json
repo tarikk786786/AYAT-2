@@ -1,0 +1,42 @@
+{
+  "state": "ACTUAL_CHROMIUM_UI_AND_LIVE_CDP_CAPTURE",
+  "browser": "Chrome for Testing headless, temporary profile",
+  "ownerBootstrap": true,
+  "routerProtocolFixture": true,
+  "routerRequests": 1,
+  "desktop": {
+    "width": 1440,
+    "height": 900,
+    "scrollWidth": 1425,
+    "bodyWidth": 1425,
+    "composerBottom": 686
+  },
+  "mobile": {
+    "width": 390,
+    "height": 844,
+    "scrollWidth": 375,
+    "bodyWidth": 375,
+    "composerTop": 487
+  },
+  "image": {
+    "workspace": [
+      960,
+      540
+    ],
+    "pulse": [
+      960,
+      540
+    ]
+  },
+  "privacyClear": true,
+  "microphone": {
+    "state": "ACTUAL_BROWSER_FILE_BACKED_VIRTUAL_MIC_TO_REAL_STT",
+    "transcriptCharacters": 49,
+    "physicalDevice": false,
+    "nativePlaybackStarted": true,
+    "nativeMeterStartedAndMuted": true,
+    "notForwardedBeforeReview": true
+  },
+  "jsExceptions": 0,
+  "productionCertified": false
+}

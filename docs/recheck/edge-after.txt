@@ -1,0 +1,41 @@
+✖ R01 global automation pause blocks due and manual workflow runs until explicit resume (10.629817ms)
+✔ R02 malformed effect IDs and missing object targets are rejected as validation errors (1.455875ms)
+✔ R03 external workflow cannot create an effect ID impossible to dispatch (1.740634ms)
+✔ R04 disabled workflow cannot dispatch previously approved linked effect (3.649113ms)
+✔ R05 ambiguous fixture dispatch with confirmed independent receipt reconciles without restart (4.061193ms)
+✔ R06 ambiguous pre-provider dispatch stays unknown without restart or blind retry (1.683188ms)
+✔ R07 private browser lease remains blocked across clean reopen, new owner can explicitly release (4.333484ms)
+✔ R08 delta rejects changed payload with same sequence and event ID, duplicate ID on new sequence, and wrong envelope label (2.733592ms)
+✔ R09 actual HTTP rejects wrong port in Host, absolute-form request target, and JSON lookalike media type (43.648593ms)
+✔ R10 actual HTTP preserves non-ASCII content split across transport chunks (29.330183ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 9
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 284.748861
+
+✖ failing tests:
+
+test at tests/recheck.test.mjs:24:1
+✖ R01 global automation pause blocks due and manual workflow runs until explicit resume (10.629817ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + undefined
+  - true
+  
+      at TestContext.<anonymous> (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/tests/recheck.test.mjs:31:9)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.start (node:internal/test_runner/test:1292:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

@@ -1,0 +1,59 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> ayat-main@0.1.0 test
+> node --test test/foundation.test.mjs virtual/test.mjs tests/*.test.mjs
+
+✔ initialization creates unique local token and one agent (40.173081ms)
+✔ reinitialization never overwrites owner edits or rotates token (39.215988ms)
+✔ isolated config rejects remote binding, wrong port, extra brain, weak token (12.721511ms)
+✔ telemetry and unauthorized automatic upgrades are off (9.319795ms)
+✔ private runtime paths override inherited OpenClaw configuration (14.970565ms)
+✔ unconfigured model is not presented as ready (15.032074ms)
+✔ doctor never prints gateway token (16.639204ms)
+✔ workspace includes core persona and five skills (17.779794ms)
+✔ M00 baseline strict virtual config candidate accepts exact one and denies all live CLI entry paths (4.674915ms)
+✔ M01 eight historical config guard gaps denied and manifest drift rejected (10.836039ms)
+✔ M02/M03 deterministic multilingual sample message, no model or PCM claim (7.675216ms)
+✔ M04 actual fixture memory correction, CAS, deletion, no viewer leak, tombstone version fencing (2.907282ms)
+✔ M05 local tool registry denies arbitrary op and actual recipients, validates malformed request (1.712551ms)
+✔ M06 all 14 workflow definitions exercise disabled guard and explicit fixture runs (16.40319ms)
+✔ M06 workflow approval and independent fixture receipt completes original task (2.938508ms)
+✔ M06 actual separate SQLite journal and fixture provider: process-like restart after provider commit (6.524562ms)
+✔ M06 crash after journal prepare before fixture provider commit remains unknown without resend (3.418522ms)
+✔ M06 connections and artifacts fixture only; unsupported real connector denied (1.539731ms)
+✔ M07 source coverage honest, M08/09 pairing only fixture, revocation and visibility (4.0445ms)
+✔ M10 Doctor stages diagnosis only; M11/L01 release not certified (1.467612ms)
+✔ HTTP: real local frontend assets, owner/viewer scope, malformed and origins, shared projection (60.194802ms)
+✔ M06 workflow task tracks unknown -> verified across actual independent fixture commit restart (3.911845ms)
+✔ concurrent HTTP commands with same expected version cannot both commit (7.088904ms)
+✔ stress: 300 ordered fixture events, paginated deltas converge with duplicate replay (58.098013ms)
+✔ M00 baseline contract: fixture version, scope and source labeled (4.724159ms)
+✔ M01 auth rejects unknown token and viewer command (1.674363ms)
+✔ M01 exact effect approval binds target/body digest, cost and scope (2.662923ms)
+✔ M01 owner-only approval and idempotent command replay (2.07034ms)
+✔ M01 stop fences old approvals after restart/resume and expiry (6.704488ms)
+✔ M01 unknown receipt must reconcile without duplicate fake effect (2.659639ms)
+✔ M01 SQLite durability across reopen; cursor and receipt retained (3.993398ms)
+✔ M02 model fixture shows BLOCKED, not real model readiness (1.105896ms)
+✔ M03 two frontend clients agree; no PCM capture asserted (1.447181ms)
+✔ M03 duplicate delta ignored, gap detected atomically, resnapshot converges (2.456382ms)
+✔ M03 typed settings validate CAS and role; readback same event (1.166638ms)
+✔ M04 owner memory/goal projections omitted from paired viewer (1.574292ms)
+✔ M05 unregistered command, event and sensitive payload rejected (0.828648ms)
+✔ M06 browser takeover excludes second owner and agent; private frame/epoch (1.967565ms)
+✔ M06 connector and workflow states remain needs-auth/disabled (1.1345ms)
+✔ M07 stale/unknown source visible as such, no invented local data (0.986116ms)
+✔ M08 device fixture unpaired, no fake control (1.382403ms)
+✔ M09 revoked peer cannot read; wrong stream/cursor demands new snapshot (1.414211ms)
+✔ M10 release and incident fixture blocked; arbitrary self-update denied (1.198737ms)
+✔ M11/L01 no certification by fixture; no release or optimization action (0.770892ms)
+✔ cross phase: command -> SQLite -> actual local HTTP -> same two UI reducers (63.52383ms)
+✔ M06/M09 revocation and stop rotate browser lease; private capture stays blocked (1.317765ms)
+ℹ tests 46
+ℹ suites 0
+ℹ pass 46
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 364.340486

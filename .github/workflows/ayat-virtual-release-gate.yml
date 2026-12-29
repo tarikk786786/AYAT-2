@@ -1,0 +1,32 @@
+name: AYAT virtual release gate
+on:
+  pull_request:
+  push:
+  merge_group:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  virtual-gate:
+    name: AYAT virtual gate (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.24.0'
+      - name: Run bounded gate (no npm install or external providers)
+        run: node scripts/release-gate.mjs run 5
+      - name: Verify source-bound evidence
+        run: node scripts/release-gate.mjs check
+      - name: Retain virtual evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ayat-virtual-gate-evidence
+          path: docs/gate/
+          if-no-files-found: error
+          retention-days: 14
