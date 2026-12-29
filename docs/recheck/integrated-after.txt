@@ -1,0 +1,95 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> ayat-main@0.1.0 test
+> node --test test/foundation.test.mjs virtual/test.mjs tests/*.test.mjs
+
+✔ initialization creates unique local token and one agent (199.734237ms)
+✔ reinitialization never overwrites owner edits or rotates token (47.055448ms)
+✔ isolated config rejects remote binding, wrong port, extra brain, weak token (17.45538ms)
+✔ telemetry and unauthorized automatic upgrades are off (10.717159ms)
+✔ private runtime paths override inherited OpenClaw configuration (16.825389ms)
+✔ unconfigured model is not presented as ready (42.528365ms)
+✔ doctor never prints gateway token (35.590121ms)
+✔ workspace includes core persona and five skills (33.505228ms)
+✔ actual subprocess launcher: clean stop, same virtual session reopen, reject concurrent owner (473.176724ms)
+✖ R01 global automation pause blocks due and manual workflow runs until explicit resume (12.042757ms)
+✔ R02 malformed effect IDs and missing object targets are rejected as validation errors (2.151034ms)
+✔ R03 external workflow cannot create an effect ID impossible to dispatch (2.053826ms)
+✔ R04 disabled workflow cannot dispatch previously approved linked effect (4.425312ms)
+✔ R05 ambiguous fixture dispatch with confirmed independent receipt reconciles without restart (18.864928ms)
+✔ R06 ambiguous pre-provider dispatch stays unknown without restart or blind retry (3.013534ms)
+✔ R07 private browser lease remains blocked across clean reopen, new owner can explicitly release (6.834095ms)
+✔ R08 delta rejects changed payload with same sequence and event ID, duplicate ID on new sequence, and wrong envelope label (3.368769ms)
+✔ R09 actual HTTP rejects wrong port in Host, absolute-form request target, and JSON lookalike media type (124.901105ms)
+✔ R10 actual HTTP preserves non-ASCII content split across transport chunks (30.373807ms)
+✔ UI mock DOM + real HTTP: six routes, virtual command, note, connector, mini, viewer privacy (124.422653ms)
+✔ M00 baseline strict virtual config candidate accepts exact one and denies all live CLI entry paths (14.638944ms)
+✔ M01 eight historical config guard gaps denied and manifest drift rejected (14.274613ms)
+✔ M02/M03 deterministic multilingual sample message, no model or PCM claim (10.049663ms)
+✔ M04 actual fixture memory correction, CAS, deletion, no viewer leak, tombstone version fencing (3.507068ms)
+✔ M05 local tool registry denies arbitrary op and actual recipients, validates malformed request (2.147398ms)
+✔ M06 all 14 workflow definitions exercise disabled guard and explicit fixture runs (20.410285ms)
+✔ M06 workflow approval and independent fixture receipt completes original task (3.141016ms)
+✔ M06 actual separate SQLite journal and fixture provider: process-like restart after provider commit (7.566198ms)
+✔ M06 crash after journal prepare before fixture provider commit remains unknown without resend (4.296218ms)
+✔ M06 connections and artifacts fixture only; unsupported real connector denied (1.569567ms)
+✔ M07 source coverage honest, M08/09 pairing only fixture, revocation and visibility (2.925792ms)
+✔ M10 Doctor stages diagnosis only; M11/L01 release not certified (1.328864ms)
+✔ HTTP: real local frontend assets, owner/viewer scope, malformed and origins, shared projection (83.168315ms)
+✔ M06 workflow task tracks unknown -> verified across actual independent fixture commit restart (7.815103ms)
+✔ concurrent HTTP commands with same expected version cannot both commit (12.743265ms)
+✔ stress: 300 ordered fixture events, paginated deltas converge with duplicate replay (103.049461ms)
+✔ virtual scheduler runs opted-in due tasks once, skips catch-up storms, stops and blocks disabled workflow (3.114166ms)
+✔ M00 baseline contract: fixture version, scope and source labeled (4.865555ms)
+✔ M01 auth rejects unknown token and viewer command (1.490857ms)
+✔ M01 exact effect approval binds target/body digest, cost and scope (3.287246ms)
+✔ M01 owner-only approval and idempotent command replay (2.815726ms)
+✔ M01 stop fences old approvals after restart/resume and expiry (6.759683ms)
+✔ M01 unknown receipt must reconcile without duplicate fake effect (2.085094ms)
+✔ M01 SQLite durability across reopen; cursor and receipt retained (5.755247ms)
+✔ M02 model fixture shows BLOCKED, not real model readiness (1.421904ms)
+✔ M03 two frontend clients agree; no PCM capture asserted (2.188249ms)
+✔ M03 duplicate delta ignored, gap detected atomically, resnapshot converges (4.506846ms)
+✔ M03 typed settings validate CAS and role; readback same event (2.039666ms)
+✔ M04 owner memory/goal projections omitted from paired viewer (2.48011ms)
+✔ M05 unregistered command, event and sensitive payload rejected (1.172468ms)
+✔ M06 browser takeover excludes second owner and agent; private frame/epoch (2.337013ms)
+✔ M06 connector and workflow states remain needs-auth/disabled (1.672682ms)
+✔ M07 stale/unknown source visible as such, no invented local data (1.501774ms)
+✔ M08 device fixture unpaired, no fake control (1.57845ms)
+✔ M09 revoked peer cannot read; wrong stream/cursor demands new snapshot (5.29255ms)
+✔ M10 release and incident fixture blocked; arbitrary self-update denied (1.897962ms)
+✔ M11/L01 no certification by fixture; no release or optimization action (1.091235ms)
+✔ cross phase: command -> SQLite -> actual local HTTP -> same two UI reducers (82.938193ms)
+✔ M06/M09 revocation and stop rotate browser lease; private capture stays blocked (2.118715ms)
+ℹ tests 59
+ℹ suites 0
+ℹ pass 58
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 711.242035
+
+✖ failing tests:
+
+test at tests/recheck.test.mjs:24:1
+✖ R01 global automation pause blocks due and manual workflow runs until explicit resume (12.042757ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + undefined
+  - true
+  
+      at TestContext.<anonymous> (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/tests/recheck.test.mjs:31:9)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.start (node:internal/test_runner/test:1292:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

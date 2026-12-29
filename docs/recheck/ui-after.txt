@@ -1,0 +1,12 @@
+✔ UI mock DOM + real HTTP: six routes, virtual command, note, connector, mini, viewer privacy (113.810068ms)
+✔ R11 UI drafts survive new background events and are cleared on role switch (25.775169ms)
+✔ R12 UI pause control is owner-only, reflects durable state and disables workflow execution (32.000445ms)
+✔ R13 UI shows exact fixture effect details and can reconcile ambiguous result; viewer never sees effect content (33.179992ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 413.355377

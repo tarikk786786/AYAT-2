@@ -1,0 +1,16 @@
+{
+  "scope": "synthetic Linux local fixture only",
+  "node": "v24.24.0",
+  "records": 1000,
+  "writeTotalMs": 162.66,
+  "writeP95Ms": 0.34,
+  "snapshotRequests": 20,
+  "snapshotResponseBytes": 473018,
+  "snapshotMedianMs": 25.43,
+  "snapshotP95Ms": 52.02,
+  "replayPages": 10,
+  "replayMs": 127.67,
+  "peakProcessRSSMiB": 132.85,
+  "journalAndWalBytes": 4775560,
+  "viewerRecords": 0
+}

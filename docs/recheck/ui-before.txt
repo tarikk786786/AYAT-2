@@ -1,0 +1,68 @@
+✔ UI mock DOM + real HTTP: six routes, virtual command, note, connector, mini, viewer privacy (90.369459ms)
+✖ R11 UI drafts survive new background events and are cleared on role switch (14.25266ms)
+✖ R12 UI pause control is owner-only, reflects durable state and disables workflow execution (16.04602ms)
+✖ R13 UI shows exact fixture effect details and can reconcile ambiguous result; viewer never sees effect content (18.217266ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 1
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 342.891044
+
+✖ failing tests:
+
+test at tests/ui.test.mjs:55:1
+✖ R11 UI drafts survive new background events and are cleared on role switch (14.25266ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + ''
+  - 'unsaved Hindi हिंदी'
+  
+      at TestContext.<anonymous> (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/tests/ui.test.mjs:57:67)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '',
+    expected: 'unsaved Hindi हिंदी',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/ui.test.mjs:63:1
+✖ R12 UI pause control is owner-only, reflects durable state and disables workflow execution (16.04602ms)
+  AssertionError [ERR_ASSERTION]: Pause automations missing
+      at Object.click (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/tests/ui.test.mjs:47:68)
+      at TestContext.<anonymous> (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/tests/ui.test.mjs:65:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/ui.test.mjs:70:1
+✖ R13 UI shows exact fixture effect details and can reconcile ambiguous result; viewer never sees effect content (18.217266ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /test@example.invalid/. Input:
+  
+  'Simulate connection, workflows, settings and Doctor without accessing real services. One backend Virtual local engine only; actual OpenClaw start and model are disabled. gmail NOT_CONNECTED · no actual account Simulate connect Disconnect fixture whatsapp NOT_CONNECTED · no actual account Simulate connect Disconnect fixture instagram NOT_CONNECTED · no actual account Simulate connect Disconnect fixture calendar NOT_CONNECTED · no actual account Simulate connect Disconnect fixture github NOT_CONNECTED · no actual account Simulate connect Disconnect fixture mcp NOT_CONNECTED · no actual account Simulate connect Disconnect fixture phone UNPAIRED · no actual device Simulate pair Unpair tv UNPAIRED · no actual device Simulate pair Unpair watch UNPAIRED · no actual device Simulate pair Unpair camera UNPAIRED · no actual device Simulate pair Unpair microphone UNPAIRED · no actual device Simulate pair Unpair W01 · Morning briefing DISABLED · READ_NOTIFY Enable fixture Run fixture Schedule in 10s W02 · Commute / road change DISABLED · READ_NOTIFY Enable fixture Run fixture Schedule in 10s W03 · Local news and official safety alerts DISABLED · READ_NOTIFY Enable fixture Run fixture Schedule in 10s W04 · Nearby offers and relevant deals DISABLED · READ_NOTIFY Enable fixture Run fixture Schedule in 10s W05 · Social trend research to draft/publish DISABLED · EXTERNAL_WRITE Enable fixture Run fixture Schedule in 10s W06 · Inbox to reply DISABLED · EXTERNAL_WRITE Enable fixture Run fixture Schedule in 10s W07 · Learn and productive work DISABLED · LOCAL_REVERSIBLE Enable fixture Run fixture Schedule in 10s W08 · Deep research / software task DISABLED · LOCAL_REVERSIBLE Enable fixture Run fixture Schedule in 10s W09 · Room greeting and smart scene DISABLED · LOCAL_REVERSIBLE Enable fixture Run fixture Schedule in 10s W10 · Phone/watch handoff DISABLED · READ_NOTIFY Enable fixture Run fixture Schedule in 10s W11 · Detect and recover DISABLED · LOCAL_REVERSIBLE Enable fixture Run fixture Schedule in 10s W12 · Research upgrade and fix DISABLED · PROTECTED_CHANGE Enable fixture Run fixture Schedule in 10s W13 · Local fallback and resume DISABLED · READ_NOTIFY Enable fixture Run fixture Schedule in 10s W14 · Owner emergency stop DISABLED · STOP Enable fixture Run fixture Schedule in 10s Fixture approval e Approve exact sample Doctor / upgrades Stage diagnostic candidate; no production code or settings written. Stage virtual diagnosis Resume fixture'
+  
+      at TestContext.<anonymous> (file:///workspace/scratch/b44e024986e5/clean/AYAT_Virtual_Main_Rev13/tests/ui.test.mjs:72:50)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Simulate connection, workflows, settings and Doctor without accessing real services. One backend Virtual local engine only; actual OpenClaw start and model are disabled. gmail NOT_CONNECTED · no actual account Simulate connect Disconnect fixture whatsapp NOT_CONNECTED · no actual account Simulate connect Disconnect fixture instagram NOT_CONNECTED · no actual account Simulate connect Disconnect fixture calendar NOT_CONNECTED · no actual account Simulate connect Disconnect fixture github NOT_CONNECTED · no actual account Simulate connect Disconnect fixture mcp NOT_CONNECTED · no actual account Simulate connect Disconnect fixture phone UNPAIRED · no actual device Simulate pair Unpair tv UNPAIRED · no actual device Simulate pair Unpair watch UNPAIRED · no actual device Simulate pair Unpair camera UNPAIRED · no actual device Simulate pair Unpair microphone UNPAIRED · no actual device Simulate pair Unpair W01 · Morning briefing DISABLED · READ_NOTIFY Enable fixture Run fixture Schedule in 10s W02 · Commute / road change DISABLED · READ_NOTIFY Enable fixture Run fixture Schedule in 10s W03 · Local news and official safety alerts DISABLED · READ_NOTIFY Enable fixture Run fixture Schedule in 10s W04 · Nearby offers and relevant deals DISABLED · READ_NOTIFY Enable fixture Run fixture Schedule in 10s W05 · Social trend research to draft/publish DISABLED · EXTERNAL_WRITE Enable fixture Run fixture Schedule in 10s W06 · Inbox to reply DISABLED · EXTERNAL_WRITE Enable fixture Run fixture Schedule in 10s W07 · Learn and productive work DISABLED · LOCAL_REVERSIBLE Enable fixture Run fixture Schedule in 10s W08 · Deep research / software task DISABLED · LOCAL_REVERSIBLE Enable fixture Run fixture Schedule in 10s W09 · Room greeting and smart scene DISABLED · LOCAL_REVERSIBLE Enable fixture Run fixture Schedule in 10s W10 · Phone/watch handoff DISABLED · READ_NOTIFY Enable fixture Run fixture Schedule in 10s W11 · Detect and recover DISABLED · LOCAL_REVERSIBLE Enable fixture Run fixture Schedule in 10s W12 · Research upgrade and fix DISABLED · PROTECTED_CHANGE Enable fixture Run fixture Schedule in 10s W13 · Local fallback and resume DISABLED · READ_NOTIFY Enable fixture Run fixture Schedule in 10s W14 · Owner emergency stop DISABLED · STOP Enable fixture Run fixture Schedule in 10s Fixture approval e Approve exact sample Doctor / upgrades Stage diagnostic candidate; no production code or settings written. Stage virtual diagnosis Resume fixture',
+    expected: /test@example.invalid/,
+    operator: 'match',
+    diff: 'simple'
+  }

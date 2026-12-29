@@ -1,0 +1,1709 @@
+{
+  "policy": "AYAT-VIRTUAL-GATE-1",
+  "cases": [
+    {
+      "file": "test/foundation.test.mjs",
+      "name": "initialization creates unique local token and one agent"
+    },
+    {
+      "file": "test/foundation.test.mjs",
+      "name": "reinitialization never overwrites owner edits or rotates token"
+    },
+    {
+      "file": "test/foundation.test.mjs",
+      "name": "isolated config rejects remote binding, wrong port, extra brain, weak token"
+    },
+    {
+      "file": "test/foundation.test.mjs",
+      "name": "telemetry and unauthorized automatic upgrades are off"
+    },
+    {
+      "file": "test/foundation.test.mjs",
+      "name": "private runtime paths override inherited OpenClaw configuration"
+    },
+    {
+      "file": "test/foundation.test.mjs",
+      "name": "unconfigured model is not presented as ready"
+    },
+    {
+      "file": "test/foundation.test.mjs",
+      "name": "doctor never prints gateway token"
+    },
+    {
+      "file": "test/foundation.test.mjs",
+      "name": "workspace includes core persona and five skills"
+    },
+    {
+      "file": "tests/launcher.test.mjs",
+      "name": "actual subprocess launcher: clean stop, same virtual session reopen, reject concurrent owner"
+    },
+    {
+      "file": "tests/launcher.test.mjs",
+      "name": "R16 actual SIGKILL after independent fixture provider commit: restart, privacy fence, reconcile without duplicate"
+    },
+    {
+      "file": "tests/recheck.test.mjs",
+      "name": "R01 global automation pause blocks due and manual workflow runs until explicit resume"
+    },
+    {
+      "file": "tests/recheck.test.mjs",
+      "name": "R02 malformed effect IDs and missing object targets are rejected as validation errors"
+    },
+    {
+      "file": "tests/recheck.test.mjs",
+      "name": "R03 external workflow cannot create an effect ID impossible to dispatch"
+    },
+    {
+      "file": "tests/recheck.test.mjs",
+      "name": "R04 disabled workflow cannot dispatch previously approved linked effect"
+    },
+    {
+      "file": "tests/recheck.test.mjs",
+      "name": "R05 ambiguous fixture dispatch with confirmed independent receipt reconciles without restart"
+    },
+    {
+      "file": "tests/recheck.test.mjs",
+      "name": "R06 ambiguous pre-provider dispatch stays unknown without restart or blind retry"
+    },
+    {
+      "file": "tests/recheck.test.mjs",
+      "name": "R07 private browser lease remains blocked across clean reopen, new owner can explicitly release"
+    },
+    {
+      "file": "tests/recheck.test.mjs",
+      "name": "R08 delta rejects changed payload with same sequence and event ID, duplicate ID on new sequence, and wrong envelope label"
+    },
+    {
+      "file": "tests/recheck.test.mjs",
+      "name": "R09 actual HTTP rejects wrong port in Host, absolute-form request target, and JSON lookalike media type"
+    },
+    {
+      "file": "tests/recheck.test.mjs",
+      "name": "R10 actual HTTP preserves non-ASCII content split across transport chunks"
+    },
+    {
+      "file": "tests/recheck.test.mjs",
+      "name": "R14 disabled workflow invalidates old proposal even after re-enable, pause fences linked dispatch"
+    },
+    {
+      "file": "tests/recheck.test.mjs",
+      "name": "R15 malformed UTF-8, oversized fixed and chunked JSON, viewer writes fail closed without mutations"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "UI mock DOM + real HTTP: six routes, virtual command, note, connector, mini, viewer privacy"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "R11 UI drafts survive new background events and are cleared on role switch"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "R12 UI pause control is owner-only, reflects durable state and disables workflow execution"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "R13 UI shows exact fixture effect details and can reconcile ambiguous result; viewer never sees effect content"
+    },
+    {
+      "file": "tests/virtual.test.mjs",
+      "name": "M00 baseline strict virtual config candidate accepts exact one and denies all live CLI entry paths"
+    },
+    {
+      "file": "tests/virtual.test.mjs",
+      "name": "M01 eight historical config guard gaps denied and manifest drift rejected"
+    },
+    {
+      "file": "tests/virtual.test.mjs",
+      "name": "M02/M03 deterministic multilingual sample message, no model or PCM claim"
+    },
+    {
+      "file": "tests/virtual.test.mjs",
+      "name": "M04 actual fixture memory correction, CAS, deletion, no viewer leak, tombstone version fencing"
+    },
+    {
+      "file": "tests/virtual.test.mjs",
+      "name": "M05 local tool registry denies arbitrary op and actual recipients, validates malformed request"
+    },
+    {
+      "file": "tests/virtual.test.mjs",
+      "name": "M06 all 14 workflow definitions exercise disabled guard and explicit fixture runs"
+    },
+    {
+      "file": "tests/virtual.test.mjs",
+      "name": "M06 workflow approval and independent fixture receipt completes original task"
+    },
+    {
+      "file": "tests/virtual.test.mjs",
+      "name": "M06 actual separate SQLite journal and fixture provider: process-like restart after provider commit"
+    },
+    {
+      "file": "tests/virtual.test.mjs",
+      "name": "M06 crash after journal prepare before fixture provider commit remains unknown without resend"
+    },
+    {
+      "file": "tests/virtual.test.mjs",
+      "name": "M06 connections and artifacts fixture only; unsupported real connector denied"
+    },
+    {
+      "file": "tests/virtual.test.mjs",
+      "name": "M07 source coverage honest, M08/09 pairing only fixture, revocation and visibility"
+    },
+    {
+      "file": "tests/virtual.test.mjs",
+      "name": "M10 Doctor stages diagnosis only; M11/L01 release not certified"
+    },
+    {
+      "file": "tests/virtual.test.mjs",
+      "name": "HTTP: real local frontend assets, owner/viewer scope, malformed and origins, shared projection"
+    },
+    {
+      "file": "tests/virtual.test.mjs",
+      "name": "M06 workflow task tracks unknown -> verified across actual independent fixture commit restart"
+    },
+    {
+      "file": "tests/virtual.test.mjs",
+      "name": "concurrent HTTP commands with same expected version cannot both commit"
+    },
+    {
+      "file": "tests/virtual.test.mjs",
+      "name": "stress: 300 ordered fixture events, paginated deltas converge with duplicate replay"
+    },
+    {
+      "file": "tests/virtual.test.mjs",
+      "name": "virtual scheduler runs opted-in due tasks once, skips catch-up storms, stops and blocks disabled workflow"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "M00 baseline contract: fixture version, scope and source labeled"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "M01 auth rejects unknown token and viewer command"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "M01 exact effect approval binds target/body digest, cost and scope"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "M01 owner-only approval and idempotent command replay"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "M01 stop fences old approvals after restart/resume and expiry"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "M01 unknown receipt must reconcile without duplicate fake effect"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "M01 SQLite durability across reopen; cursor and receipt retained"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "M02 model fixture shows BLOCKED, not real model readiness"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "M03 two frontend clients agree; no PCM capture asserted"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "M03 duplicate delta ignored, gap detected atomically, resnapshot converges"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "M03 typed settings validate CAS and role; readback same event"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "M04 owner memory/goal projections omitted from paired viewer"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "M05 unregistered command, event and sensitive payload rejected"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "M06 browser takeover excludes second owner and agent; private frame/epoch"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "M06 connector and workflow states remain needs-auth/disabled"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "M07 stale/unknown source visible as such, no invented local data"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "M08 device fixture unpaired, no fake control"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "M09 revoked peer cannot read; wrong stream/cursor demands new snapshot"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "M10 release and incident fixture blocked; arbitrary self-update denied"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "M11/L01 no certification by fixture; no release or optimization action"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "cross phase: command -> SQLite -> actual local HTTP -> same two UI reducers"
+    },
+    {
+      "file": "virtual/test.mjs",
+      "name": "M06/M09 revocation and stop rotate browser lease; private capture stays blocked"
+    },
+    {
+      "file": "tests/release-gate.test.mjs",
+      "name": "G01 exact inventory passes structured reporter; an additional passing case is accepted"
+    },
+    {
+      "file": "tests/release-gate.test.mjs",
+      "name": "G02 skipped, TODO, cancelled, failed and invalid summary each block the gate"
+    },
+    {
+      "file": "tests/release-gate.test.mjs",
+      "name": "G03 absent required test cannot be replaced by another passing test of equal count"
+    },
+    {
+      "file": "tests/release-gate.test.mjs",
+      "name": "G04 duplicated results, truncated or multiple summaries and malformed JSON fail closed"
+    },
+    {
+      "file": "tests/release-gate.test.mjs",
+      "name": "G05 release requires 5\u201310 cycles; invalid values fail without bypass"
+    },
+    {
+      "file": "tests/release-gate.test.mjs",
+      "name": "G06 source digest changes for edited, new or removed source; evidence directory does not pollute digest"
+    },
+    {
+      "file": "tests/release-gate.test.mjs",
+      "name": "G07 source symlink blocks fingerprinting on Linux"
+    },
+    {
+      "file": "tests/release-gate.test.mjs",
+      "name": "G08 ledger proof requires exact mutation summary and matching digest; production promotion rejected"
+    },
+    {
+      "file": "tests/release-gate.test.mjs",
+      "name": "G09 active or blocked latest attempt cannot reuse an earlier success"
+    },
+    {
+      "file": "tests/release-gate.test.mjs",
+      "name": "G10 real production command is blocked, including when given extra flags"
+    },
+    {
+      "file": "tests/release-gate.test.mjs",
+      "name": "G11 required inventory and discovery preserve all 65 previous distinct cases"
+    },
+    {
+      "file": "tests/release-gate.test.mjs",
+      "name": "G12 actual structured reporter reports skipped case as non-passing release evidence"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "V26 UI voice controls drive actual local journal, display mute and disable viewer writes"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V01 PCM WAV signed 16-bit roundtrip and 20ms frame sizing"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V02 WAV malformed headers, wrong format/rate/channels, truncated sizes and trailing data denied"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V03 RMS, echo correlation, and clipping-aware signed sample values are finite"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V04 default muted, no auto capture, and exact fixture wake consent including Hindi and Urdu"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V05 silence, low noise and short impulse do not start recording; sustained onset does"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V06 end-of-utterance debounce and maximum recording duration are bounded"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V07 all four labelled language paths exercise complete pipeline and return to listening"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V08 reject empty, low-confidence, nonfixture or invalid-language transcription"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V09 keep Hindi/Urdu/Hinglish/English routing labels without silently changing language"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V10 stale or duplicate transcript/model/synthesis callbacks cannot advance new generation"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V11 silent, malformed and oversized TTS PCM cannot be queued"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V12 PCM playback dequeue preserves sample count, pads final partial frame and restores listening"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V13 correlated and attenuated speaker echo does not interrupt, even over prolonged frames"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V14 true independent synthetic barge-in fences old playback in exactly three 20ms frames"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V15 speech after interruption begins new fixture response and returns to listening"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V16 mute clears playback, response and transcript immediately; no auto re-arm"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V17 STT/model/TTS failure explicitly returns to listening, no fake speech emitted"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V18 STT, model, synthesis and playback deadlines expire; stale completions ignored"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V19 simulated device loss is fail-closed muted and requires explicit new start"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V20 malformed PCM frames and invalid scenario cannot mutate pipeline"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V21 actual unified engine voice journal has truthful labels, no transcript or PCM exposure, viewer denied"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V22 duplicate voice command is idempotent and separate runs uniquely correlated"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V23 global Stop blocks scenarios; Resume does not automatically re-arm"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V24 actual SQLite reopen never restores listening state; historical voice events remain"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V25 voice command over actual HTTP returns journal readback; unauthorized commands denied"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V27 conversational 180ms internal pause must not end a recording"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V28 actual offline SLT speech waveform no longer terminates before final speech energy"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V29 actual speech PCM queue, correlated echo and independent interruption use same playback path"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V30 actual speech with moderate attenuation and deterministic low noise remains one energy segment"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V31 actual segmented PCM includes bounded pre-roll, spoken frames and end silence"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V32 utterance PCM is cleared after labelled transcription, timeout, mute and restart"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V33 interruption capture contains independent onset, not the correlated playback reference"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V34 bounded PCM buffer cannot grow beyond 15 seconds of fixture recording"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V35 short delayed attenuated playback echo must not trigger barge-in"
+    },
+    {
+      "file": "tests/voice.test.mjs",
+      "name": "V36 late provider error in wrong phase cannot change completed or newer active turn"
+    },
+    {
+      "file": "tests/workflow-pipelines.test.mjs",
+      "name": "P01 scheduled pipeline: Morning briefing"
+    },
+    {
+      "file": "tests/workflow-pipelines.test.mjs",
+      "name": "P02 scheduled pipeline: Commute / road change"
+    },
+    {
+      "file": "tests/workflow-pipelines.test.mjs",
+      "name": "P03 scheduled pipeline: Local news and official safety alerts"
+    },
+    {
+      "file": "tests/workflow-pipelines.test.mjs",
+      "name": "P04 scheduled pipeline: Nearby offers and relevant deals"
+    },
+    {
+      "file": "tests/workflow-pipelines.test.mjs",
+      "name": "P05 scheduled pipeline: Social trend research to draft/publish"
+    },
+    {
+      "file": "tests/workflow-pipelines.test.mjs",
+      "name": "P06 scheduled pipeline: Inbox to reply"
+    },
+    {
+      "file": "tests/workflow-pipelines.test.mjs",
+      "name": "P07 scheduled pipeline: Learn and productive work"
+    },
+    {
+      "file": "tests/workflow-pipelines.test.mjs",
+      "name": "P08 scheduled pipeline: Deep research / software task"
+    },
+    {
+      "file": "tests/workflow-pipelines.test.mjs",
+      "name": "P09 scheduled pipeline: Room greeting and smart scene"
+    },
+    {
+      "file": "tests/workflow-pipelines.test.mjs",
+      "name": "P10 scheduled pipeline: Phone/watch handoff"
+    },
+    {
+      "file": "tests/workflow-pipelines.test.mjs",
+      "name": "P11 scheduled pipeline: Detect and recover"
+    },
+    {
+      "file": "tests/workflow-pipelines.test.mjs",
+      "name": "P12 scheduled pipeline: Research upgrade and fix"
+    },
+    {
+      "file": "tests/workflow-pipelines.test.mjs",
+      "name": "P13 scheduled pipeline: Local fallback and resume"
+    },
+    {
+      "file": "tests/workflow-pipelines.test.mjs",
+      "name": "P14 scheduled pipeline: Owner emergency stop"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "host subprocess excludes tokens and inherited Node configuration"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "host subprocess passes metacharacters literally without executing shell"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "host subprocess times out blocked execution"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "host subprocess limits stdout and stderr capture"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "host subprocess reports missing binary without shell fallback"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "host subprocess rejects invalid process bounds and NUL arguments"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "private temporary directory removed on success and error"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "host input validation accepts regular explicit bounded file and rejects relative UNC or wrong extension"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "host empty file and symlink input are rejected"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "PCM diagnostic measures silence without pretending speech"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "PCM diagnostic measures energetic segment and clipping correctly"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "PCM diagnostic rejects invalid or oversized buffers"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "WER normalization preserves Unicode Hindi Urdu and Hinglish words"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "WER handles insertions deletions substitutions and empty reference"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "whisper command uses language mapping bounded CPU and no GPU"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "STT absent binary or weight remains explicitly blocked"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "audio normalization reports absent FFmpeg rather than fake PCM"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "female voice selection refuses wrong locale male disabled and unknown Hinglish"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "capture requires consent and cannot open Linux audio devices"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "capture argument bounds reject multiple inputs and malformed duration"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "host CLI rejects unknown duplicate inconsistent and unauthorized flags"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "host health allows only exact numeric loopback resource"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "actual loopback health 200 is reachable only never model or policy ready"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "host health redirect never follows target"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "host health rejects oversized response and does not retain body"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "host health reports non-2xx and bounded timeout accurately"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "acceptance register retains all exact criteria 107 and never promotes production"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "acceptance workflows retain all fourteen exact approval failure receipt and disable criteria"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "generated host matrix is exact and every phase gate remains unverified"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "reference accuracy cannot compare unrelated retained fixture"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "whisper decoding disables temperature retries and suppresses non-speech tokens"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "silence and near-silence never enter the recognition decoder"
+    },
+    {
+      "file": "tests/host.test.mjs",
+      "name": "host matrix generator retains original gate dependencies unchanged"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "local arithmetic respects precedence signs decimals and parentheses"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "local arithmetic rejects executable syntax nonfinite overflow and deep expressions"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "local command parser denies arbitrary shell and malformed reminder"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "real local arithmetic query returns result without model or external provider"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "local note search matches Unicode normalized text and does not leak to viewer or agent"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "reminder is due once at exact time and remains private"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "pause stop and explicit resume fence reminder scheduling and delivery"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "reminder cancel checks version and cannot resurrect terminal state"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "real SQLite reminder survives close reopen and fires once after overdue resume"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "preview tokenizes only safe text block types and retains malicious markup as text"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "conditional overview returns small unchanged receipt without retransmitting history"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "conditional overview validates role stream cursor and revoked token"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "real English diagnostic WAV response requires owner and active session"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "mic meter starts only on explicit call measures PCM RMS and stops tracks"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "mic permission resolving after mute releases late tracks without starting context"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "mic permission denial or device disconnect visibly blocks and releases resources"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "mic context resume failure closes stream and context"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "diagnostic sample playback releases object URL and audio on stop and end"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "late diagnostic sample after stop is never played"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "sample playback failure does not falsely report speaking and releases URL"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "repeat read-only note query after deletion never returns cached deleted content"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "cancel reminder malformed ID returns validation error"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "mic diagnostic automatically releases tracks after sixty seconds"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "new local workspace UI executes actual arithmetic and scheduled reminder through HTTP"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "new live preview updates safe text immediately and persists artifact server-side"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "appearance setting actually changes theme and motion attributes and clears on viewer switch"
+    },
+    {
+      "file": "tests/launcher.test.mjs",
+      "name": "actual local workspace process: arithmetic search reminder persistence and stop sample fence"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "inference configuration rejects remote URL malformed alias ports and timeout"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "launch options default disabled and require explicit local inference every launch"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "inference request contains only text and static instruction, no tools or context"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "decoder rejects malformed JSON wrong alias multiple choices nontext calls and unknown finish"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "actual loopback transport sends exact path and only bounded entered multilingual text"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "local inference default disabled refuses input before network"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "inference owner only, viewer and agent blocked before endpoint call"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "inference success emits state only and stores neither input nor response"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "backend rejects same inference request ID after completion instead of automatic retry"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "inference redirect fails without following location"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "inference rate limit does not retry or fall back"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "inference HTTP failure does not disclose provider error body"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "inference rejects wrong media type and oversized chunked output"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "inference timeout emits blocked state and never retries"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "inference connection refusal is explicit failure and no fallback"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "single in-flight inference, global Stop cancels, resume cannot resurrect output"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "token revocation fences pending inference output"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "inference explicit abort before dispatch does not contact endpoint"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "HTTP inference route refuses extra fields and returns endpoint text without logging it"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "HTTP client disconnect aborts in-flight local response and state is truthful"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "configured local endpoint is not restored automatically after restart"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "restart marks interrupted inference journal explicitly cancelled without restoring route"
+    },
+    {
+      "file": "tests/recovery.test.mjs",
+      "name": "recovery export contains only local notes goals artifacts not chat or reminders"
+    },
+    {
+      "file": "tests/recovery.test.mjs",
+      "name": "recovery checksum and schema reject altered text, extra fields and active effect type"
+    },
+    {
+      "file": "tests/recovery.test.mjs",
+      "name": "recovery bounded record count bytes and Unicode"
+    },
+    {
+      "file": "tests/recovery.test.mjs",
+      "name": "recovery import atomically creates distinct copies, duplicate request returns same IDs"
+    },
+    {
+      "file": "tests/recovery.test.mjs",
+      "name": "recovery malformed second record cannot partially restore or emit events"
+    },
+    {
+      "file": "tests/recovery.test.mjs",
+      "name": "recovery owner only, global stop denies import, no effects or jobs restored"
+    },
+    {
+      "file": "tests/recovery.test.mjs",
+      "name": "recovery rejects oversized export instead of partial data"
+    },
+    {
+      "file": "tests/recovery.test.mjs",
+      "name": "real HTTP recovery export import route requires owner and handles larger bounded payload"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "UI recovery export and restore through actual HTTP creates copies and clears owner data on viewer switch"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "UI explicit /ask receives marked local endpoint response and viewer sees no private reply"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "UI pending local response is cancelled on role switch and cannot leak into viewer"
+    },
+    {
+      "file": "tests/launcher.test.mjs",
+      "name": "actual subprocess local inference opt-in route and recovery restart retain no model authorization"
+    },
+    {
+      "file": "tests/launcher.test.mjs",
+      "name": "actual local workspace process enables speech only by launch flag, wrong decoder fails closed and restart disables it"
+    },
+    {
+      "file": "tests/local-synthesis.test.mjs",
+      "name": "local synthesis requires exact local voice locale and bounded plain text"
+    },
+    {
+      "file": "tests/local-synthesis.test.mjs",
+      "name": "actual synthesis file transport with spawned deterministic fixture rewrites bounded WAV and cleans directory"
+    },
+    {
+      "file": "tests/local-synthesis.test.mjs",
+      "name": "synthesis rejects wrong gender and locale, missing metadata, silence and malformed waveform"
+    },
+    {
+      "file": "tests/local-synthesis.test.mjs",
+      "name": "synthesis decoder failure has no wrong-voice fallback or provider-exception disclosure"
+    },
+    {
+      "file": "tests/local-synthesis.test.mjs",
+      "name": "synthesis HTTP denies disabled, viewer, missing consent and extra request properties"
+    },
+    {
+      "file": "tests/local-synthesis.test.mjs",
+      "name": "synthesis HTTP exact female metadata and audio returned without text or waveform in events"
+    },
+    {
+      "file": "tests/local-synthesis.test.mjs",
+      "name": "synthesis mutual compute exclusion, mute cancellation and temporary file cleanup"
+    },
+    {
+      "file": "tests/local-synthesis.test.mjs",
+      "name": "synthesis disconnect cancels active process and no late WAV is exposed"
+    },
+    {
+      "file": "tests/local-synthesis.test.mjs",
+      "name": "synthesis Stop and token revoke do not allow stale audio output"
+    },
+    {
+      "file": "tests/local-synthesis.test.mjs",
+      "name": "synthesis restart never restores voice permission and records previously interrupted generation"
+    },
+    {
+      "file": "tests/local-synthesis.test.mjs",
+      "name": "non-Windows native SAPI launch is fail-closed; Windows source contains exact female check"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "voice launch is disabled by default and requires explicit trusted absolute files"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "strict speech file admission rejects silence, truncated, oversized, wrong locale, 30-second audio"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "decoder transcript requires valid bounded Unicode and rejects unsafe controls"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "actual child runner uses no shell or inherited credential environment"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "actual child runner checks nonzero failure, timeout, abort and output overflow"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "actual file staging and spawned deterministic decoder fixture produce review and remove temp files"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "empty, oversized and missing decoder output fail with no leaked private audio"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "decoder output symlink is rejected and temporary staging removed"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "file STT disabled and unauthorized requests never invoke decoder"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "file STT HTTP requires consent, valid locale, WAV media type, bounded input and owner"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "local STT HTTP owner review is private; no audio or transcript in journal, viewer or command cache"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "owner reviews actual HTTP decoder response and explicitly hands corrected text to same controller inference"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "single compute admission rejects concurrent speech and text; Stop cancels and resume never resurrects"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "owner mute and token revocation both cancel local speech work and clean staging"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "HTTP client disconnect cancels decoder and never returns stale private transcript"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "slow upload cancelled by global Stop-resume before complete cannot start decoder"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "restart records cancelled interrupted STT but never restores decoder configuration"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "speech file UI explicitly selects WAV, reviews and corrects text, then sends only reviewed text via real HTTP"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "speech file UI clears selected file, transcript and stale callbacks when leaving Core or switching user"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "female local voice UI playback fixture selects exact locale, plays bounded WAV and releases URL on mini screen"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "remote Stop then Resume between polls still clears old local voice transcript and input"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "remote voice mute between polls releases prepared browser speaker playback"
+    },
+    {
+      "file": "tests/browser-preview.test.mjs",
+      "name": "CDP configuration restricts explicit numeric loopback target and viewport bounds"
+    },
+    {
+      "file": "tests/browser-preview.test.mjs",
+      "name": "JPEG screenshot decoding validates base64 size signature and dimensions"
+    },
+    {
+      "file": "tests/browser-preview.test.mjs",
+      "name": "real WebSocket CDP transport only asks viewport and bounded screenshot, no JS or navigation"
+    },
+    {
+      "file": "tests/browser-preview.test.mjs",
+      "name": "real CDP WebSocket malformed screenshot and timeout fail closed"
+    },
+    {
+      "file": "tests/browser-preview.test.mjs",
+      "name": "real WebSocket cancellation stops pending screenshot"
+    },
+    {
+      "file": "tests/browser-preview.test.mjs",
+      "name": "browser HTTP denies default, viewer, missing consent, stale lease and private mode before CDP"
+    },
+    {
+      "file": "tests/browser-preview.test.mjs",
+      "name": "authorized browser frame through actual HTTP and WS, no pixels in SQLite journal; rate and expiry fences"
+    },
+    {
+      "file": "tests/browser-preview.test.mjs",
+      "name": "privacy change during browser request cancels frame before it reaches owner"
+    },
+    {
+      "file": "tests/browser-preview.test.mjs",
+      "name": "browser lease expiry during pending response fences it and new session never restores lease"
+    },
+    {
+      "file": "tests/browser-preview.test.mjs",
+      "name": "CDP WebSocket redirect is not followed to a different endpoint"
+    },
+    {
+      "file": "tests/browser-preview.test.mjs",
+      "name": "browser response arriving after lease expiry is denied even if the screenshot bytes are valid"
+    },
+    {
+      "file": "tests/launcher.test.mjs",
+      "name": "actual Rev17 process launches owner MCP discovery and browser option and restart disables both adapters"
+    },
+    {
+      "file": "tests/mcp-discovery.test.mjs",
+      "name": "MCP configuration requires trusted absolute files and one pinned explicit protocol"
+    },
+    {
+      "file": "tests/mcp-discovery.test.mjs",
+      "name": "MCP tool discovery schema rejects invalid names, duplicates, missing schemas and cursors"
+    },
+    {
+      "file": "tests/mcp-discovery.test.mjs",
+      "name": "actual MCP stdio child legacy initialize and paginated discovery, no tool invocation"
+    },
+    {
+      "file": "tests/mcp-discovery.test.mjs",
+      "name": "actual MCP stdio child modern discovery and per-request metadata, no legacy handshake or invocation"
+    },
+    {
+      "file": "tests/mcp-discovery.test.mjs",
+      "name": "MCP rejects incompatible version instead of silent downgrade"
+    },
+    {
+      "file": "tests/mcp-discovery.test.mjs",
+      "name": "MCP rejects server-initiated sampling request, never answers it"
+    },
+    {
+      "file": "tests/mcp-discovery.test.mjs",
+      "name": "MCP rejects pagination loop and partial oversized inventory"
+    },
+    {
+      "file": "tests/mcp-discovery.test.mjs",
+      "name": "MCP malformed output, stderr flood and timeout do not leak server details"
+    },
+    {
+      "file": "tests/mcp-discovery.test.mjs",
+      "name": "MCP child does not inherit owner credential variable"
+    },
+    {
+      "file": "tests/mcp-discovery.test.mjs",
+      "name": "MCP HTTP denies default, viewer, missing consent and extra tool-call fields"
+    },
+    {
+      "file": "tests/mcp-discovery.test.mjs",
+      "name": "MCP actual subprocess plus actual HTTP discovery, private names not persisted or delivered to viewer"
+    },
+    {
+      "file": "tests/mcp-discovery.test.mjs",
+      "name": "MCP Stop and token revocation cancel real child and never replay"
+    },
+    {
+      "file": "tests/mcp-discovery.test.mjs",
+      "name": "MCP HTTP disconnect cancels child and releases shared compute slot"
+    },
+    {
+      "file": "tests/mic-capture.test.mjs",
+      "name": "browser PCM encoding resamples 48 kHz and 8 kHz to real 16k mono WAV"
+    },
+    {
+      "file": "tests/mic-capture.test.mjs",
+      "name": "recording WAV encoder blocks silence, invalid numbers, undersized and over-duration clips"
+    },
+    {
+      "file": "tests/mic-capture.test.mjs",
+      "name": "actual worklet source batches mono audio and outputs only zeros, never microphone monitoring"
+    },
+    {
+      "file": "tests/mic-capture.test.mjs",
+      "name": "browser recording explicit start then manual finish returns local clip and releases stream/context"
+    },
+    {
+      "file": "tests/mic-capture.test.mjs",
+      "name": "energy endpoint finishes after speech-energy followed by quiet and no automatic upload"
+    },
+    {
+      "file": "tests/mic-capture.test.mjs",
+      "name": "recording duration watchdog releases resources and handles invalid short clip"
+    },
+    {
+      "file": "tests/mic-capture.test.mjs",
+      "name": "late microphone grant after discard stops tracks, never initializes recording"
+    },
+    {
+      "file": "tests/mic-capture.test.mjs",
+      "name": "microphone loss, denied permission and malformed worklet messages fail closed"
+    },
+    {
+      "file": "tests/mic-capture.test.mjs",
+      "name": "cancelled capture discards recorded samples and ignores stale worklet callback"
+    },
+    {
+      "file": "tests/mic-capture.test.mjs",
+      "name": "actual local server serves AudioWorklet asset and restricts frontend image source to local blobs"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "recorded browser mic clip remains local until explicit transcribe click then review through HTTP"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "local MCP UI lists only discovered metadata and clears private list on navigation and viewer scope"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "browser preview UI shows returned pixels in Pulse and mini screen then remote privacy clears object URL"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "browser preview UI updates expired lease on unchanged journal poll and disables stale Start control"
+    },
+    {
+      "file": "tests/launcher.test.mjs",
+      "name": "Rev18 actual launch enables one reviewed MCP call, restart removes approval and opt-in"
+    },
+    {
+      "file": "tests/mcp-call.test.mjs",
+      "name": "Rev18 explicit scalar MCP arguments reject unsafe keys nested values and oversize"
+    },
+    {
+      "file": "tests/mcp-call.test.mjs",
+      "name": "Rev18 real legacy and modern MCP subprocess executes only exact allowlisted calculator"
+    },
+    {
+      "file": "tests/mcp-call.test.mjs",
+      "name": "Rev18 MCP server schema rejects missing unknown out-of-range fractional and wrong typed args"
+    },
+    {
+      "file": "tests/mcp-call.test.mjs",
+      "name": "Rev18 MCP refuses tool metadata without explicit non-destructive and read-only hints"
+    },
+    {
+      "file": "tests/mcp-call.test.mjs",
+      "name": "Rev18 MCP one-time confirmation binds owner ID exact hash and expiration; no replay"
+    },
+    {
+      "file": "tests/mcp-call.test.mjs",
+      "name": "Rev18 MCP approval is discarded on stop resume privacy revoke and explicit discard"
+    },
+    {
+      "file": "tests/mcp-call.test.mjs",
+      "name": "Rev18 MCP HTTP requires owner consent review then exact confirmation and retains no arguments or result"
+    },
+    {
+      "file": "tests/mcp-call.test.mjs",
+      "name": "Rev18 MCP failure after dispatch is unknown and no replay or private response leakage"
+    },
+    {
+      "file": "tests/mcp-call.test.mjs",
+      "name": "Rev18 owner cancellation while local MCP call runs consumes approval and releases compute slot"
+    },
+    {
+      "file": "tests/mcp-call.test.mjs",
+      "name": "Rev18 competing exact confirmation requests execute only once"
+    },
+    {
+      "file": "tests/mcp-call.test.mjs",
+      "name": "Rev18 MCP tool schema rejects open additional properties before dispatch"
+    },
+    {
+      "file": "tests/mcp-call.test.mjs",
+      "name": "Rev18 discovery-only configuration does not permit any staged call"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev18 MCP UI shows exact staged arguments, owner confirmation, unverified result and clears on navigation"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "Rev22 voice-bound inference rejects stale audio fence before contacting local endpoint"
+    },
+    {
+      "file": "tests/local-inference.test.mjs",
+      "name": "Rev22 remote voice mute cancels a pending voice-bound inference before reply"
+    },
+    {
+      "file": "tests/local-synthesis.test.mjs",
+      "name": "Rev22 stale conversation audio fence rejects delayed speech synthesis before dispatch"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "Rev22 stale browser audio fence rejects delayed transcription before decoder launch"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "Rev22 stalled microphone meter startup times out and releases late stream"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "Rev22 stalled playback startup aborts fetch and never plays a delayed result"
+    },
+    {
+      "file": "tests/local-workspace.test.mjs",
+      "name": "Rev22 missing playback-ended callback releases audio and object URL at watchdog deadline"
+    },
+    {
+      "file": "tests/mic-capture.test.mjs",
+      "name": "Rev22 microphone permission or AudioContext initialization has a bounded startup and releases late tracks"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev19 independent microphone recording and local playback with no local STT configured"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev20 integrated voice conversation through local HTTP and mock physical devices, interrupt then role fence"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev21 voice-only configuration preserves reviewed speech while conversational model remains explicitly disabled"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev22 real HTTP voice conversation remote mute cancels thinking and no speech or microphone restart occurs before polling"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev20 conversation sequential recognition model speech and automatic relisten with bounded previous turn"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev20 manual interruption stops output before reopening microphone"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev20 stop fences pending recognition and prevents model or speaker dispatch"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev20 missing adapters never open microphone and speaker errors stop session without retry"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev20 device loss, silence and global timer stop without reopening microphone"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev20 eight turns maximum and no automatic restart"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev20 exact Urdu locale is required; no silent Hindi or English fallback"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev22 lost readiness during recognition releases the entire conversation instead of hanging"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev22 long multilingual transcript remains complete even with previous quoted conversation context"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev22 expired or lost readiness after microphone startup closes capture immediately"
+    },
+    {
+      "file": "tests/voice-setup-policy.test.mjs",
+      "name": "Rev21 voice installer manifest contains only Node, Whisper, and recognition weights \u2014 no text LLM"
+    },
+    {
+      "file": "tests/voice-setup-policy.test.mjs",
+      "name": "Rev21 Windows voice setup and default launcher never provision or start a conversational model"
+    },
+    {
+      "file": "tests/application.test.mjs",
+      "name": "Rev23 online route is explicitly discovered and selected; plain text only follows exact loopback transport"
+    },
+    {
+      "file": "tests/application.test.mjs",
+      "name": "Rev23 router setup requires owner explicit consent valid loopback port and key; no unauthorized request"
+    },
+    {
+      "file": "tests/application.test.mjs",
+      "name": "Rev23 wrong router key is rejected without leaking provider body or activating inference"
+    },
+    {
+      "file": "tests/application.test.mjs",
+      "name": "Rev23 router catalog is principal-bound, expiring and one-time; stale approval cannot connect"
+    },
+    {
+      "file": "tests/application.test.mjs",
+      "name": "Rev23 disconnect and global Stop remove configured router and never silently fall back"
+    },
+    {
+      "file": "tests/application.test.mjs",
+      "name": "Rev23 pending online reply is cancelled by disconnect, no stale response or automatic retry"
+    },
+    {
+      "file": "tests/application.test.mjs",
+      "name": "Rev23 router redirects and model tool responses are blocked, no credentials or retry to another host"
+    },
+    {
+      "file": "tests/application.test.mjs",
+      "name": "Rev23 owner desktop launch code is one-time, exact and time limited; no URL token reuse"
+    },
+    {
+      "file": "tests/application.test.mjs",
+      "name": "Rev23 desktop workspace marker reuses its private session; browser app open uses argument array and isolated profile"
+    },
+    {
+      "file": "tests/application.test.mjs",
+      "name": "Rev23 browser UI setup discovers selected local page and requires explicit lease for real frame route"
+    },
+    {
+      "file": "tests/application.test.mjs",
+      "name": "Rev23 dynamic MCP setup uses existing trusted stdio fixture, no subprocess until discovery"
+    },
+    {
+      "file": "tests/launcher.test.mjs",
+      "name": "Rev23 actual desktop subprocess preserves notes across normal relaunch and rotates owner token"
+    },
+    {
+      "file": "tests/local-synthesis.test.mjs",
+      "name": "Rev23 exact named female selection refuses mismatched voice metadata without fallback"
+    },
+    {
+      "file": "tests/local-synthesis.test.mjs",
+      "name": "Rev23 voice inventory HTTP owner consent validates female locale and no journal identity storage"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev23 Control model setup discovers exact router model then ordinary Core chat uses online transport"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev23 UI enumerates installed female voice fixture and explicitly selects exact name for playback"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev23 online selected router connects microphone STT to text-only completion and female playback then manual interrupt"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev23 browser UI finds page tab, connects, shows actual returned JPEG fixture in workspace and Pulse"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev23 desktop app with no model never silently substitutes fixture chat; local commands still work"
+    },
+    {
+      "file": "tests/bundled-application.test.mjs",
+      "name": "Rev24 runtime pins contain actual publisher-derived Windows CPU files, one STT weight and notices only"
+    },
+    {
+      "file": "tests/bundled-application.test.mjs",
+      "name": "Rev24 runtime verification admits exact fixture, rejects changed equal-length bytes and extra files"
+    },
+    {
+      "file": "tests/bundled-application.test.mjs",
+      "name": "Rev24 runtime verification rejects missing model, duplicate case, traversal and linked payload"
+    },
+    {
+      "file": "tests/bundled-application.test.mjs",
+      "name": "Rev24 staged installation copies only package files, reuses equal version, preserves existing projects and private workspace"
+    },
+    {
+      "file": "tests/bundled-application.test.mjs",
+      "name": "Rev24 failed stage is never committed and existing unrelated app data is not deleted"
+    },
+    {
+      "file": "tests/bundled-application.test.mjs",
+      "name": "Rev24 installed launcher always passes exact bundled speech paths and separate data cwd; text mode never starts an offline model"
+    },
+    {
+      "file": "tests/bundled-application.test.mjs",
+      "name": "Rev24 complete Windows package launches bundled Node directly and installs normal-user version only with explicit confirmation"
+    },
+    {
+      "file": "tests/bundled-application.test.mjs",
+      "name": "Rev24 separately bundled router has fixed publisher executable, exact checksum validation and an independent owner launch"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev24 application setup exposes only an exact numeric loopback router dashboard and disables invalid port links"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev24 connected model has an explicit non-private online health test through the same selected route"
+    },
+    {
+      "file": "tests/browser-native-timers.test.mjs",
+      "name": "Rev24 browser-native microphone capture permission and recording timers never use an illegal Window receiver"
+    },
+    {
+      "file": "tests/browser-native-timers.test.mjs",
+      "name": "Rev24 browser-native continuous conversation session starts and cancels Window-bound timeout safely"
+    },
+    {
+      "file": "tests/browser-native-timers.test.mjs",
+      "name": "Rev24 browser-native speech playback preparation timers and mute cancellation bind Window correctly"
+    },
+    {
+      "file": "tests/browser-native-timers.test.mjs",
+      "name": "Rev24 browser-native real microphone meter schedule and stop bind Window interval methods"
+    },
+    {
+      "file": "tests/bundled-application.test.mjs",
+      "name": "Rev25 installer preserves Rev24 and stages the repaired revision separately"
+    },
+    {
+      "file": "tests/mic-capture.test.mjs",
+      "name": "Rev25 hands-free capture never submits quiet background noise as a speech turn"
+    },
+    {
+      "file": "tests/mic-capture.test.mjs",
+      "name": "Rev25 hands-free capture keeps a real utterance and rejects an isolated click"
+    },
+    {
+      "file": "tests/mic-capture.test.mjs",
+      "name": "Rev25 mic errors expose a bounded actionable permission or device reason"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev25 explicit microphone device selection is shared by meter and capture without silent fallback"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev25 female voice preflight blocks known missing locale but keeps explicit text-only voice turn available"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev25 speaker output selection routes diagnostic playback and blocks unavailable sink instead of playing default"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev25 quiet listening windows rearm boundedly with no recognition or model call"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev25 interrupt during pending recognition restarts listening and discards stale text"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev25 interrupt during pending model or synthesis aborts old turn and resumes microphone"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev25 decoder non-speech placeholder never reaches the selected model"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev25 explicit speech-to-text conversation mode remains usable without female synthesis"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev25 conversation card tests explicitly chosen female voice without opening microphone or sending text to model"
+    },
+    {
+      "file": "tests/bundled-application.test.mjs",
+      "name": "Rev26 installer keeps both earlier revisions untouched and reuses only the exact new revision"
+    },
+    {
+      "file": "tests/mic-capture.test.mjs",
+      "name": "Rev26 short renewed speech after a near-endpoint pause resets the silence countdown"
+    },
+    {
+      "file": "tests/rev26-reliability.test.mjs",
+      "name": "Rev26 router discovery excludes every competing local compute stage"
+    },
+    {
+      "file": "tests/rev26-reliability.test.mjs",
+      "name": "Rev26 a partial HTTP speech upload reserves the unified compute slot before decoding"
+    },
+    {
+      "file": "tests/rev26-reliability.test.mjs",
+      "name": "Rev26 Stop and resume release a pending upload without letting old cleanup release a newer upload"
+    },
+    {
+      "file": "tests/rev26-reliability.test.mjs",
+      "name": "Rev26 revoking a partial upload owner frees the compute slot and denies the old body"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev26 UI reports live owner-only controller pipeline even without a journal event"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev26 voice errors give actionable bounded reasons and never retry a failed turn"
+    },
+    {
+      "file": "tests/bundled-application.test.mjs",
+      "name": "Rev27 versioned installer preserves every previous revision and the Check command returns the diagnostic result"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "Rev27 cancelling one HTTP recognition leaves the owner-wide audio fence intact while mute still rotates it"
+    },
+    {
+      "file": "tests/rev26-reliability.test.mjs",
+      "name": "Rev27 incomplete text HTTP request cannot start inference across Stop and Resume"
+    },
+    {
+      "file": "tests/speech-check.test.mjs",
+      "name": "Rev27 deep speech check uses the real local adapters with matching fixture results and reports no private media or text"
+    },
+    {
+      "file": "tests/speech-check.test.mjs",
+      "name": "Rev27 deep speech check distinguishes wrong reference, missing exact locale, timeout and never falls back"
+    },
+    {
+      "file": "tests/speech-check.test.mjs",
+      "name": "Rev27 explicit Check command runs deeper speech diagnostics but normal startup does not run them"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev27 real HTTP recognition interruption settles before listening and the next voice turn succeeds"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev27 voice output distinguishes a busy controller from a missing voice and from timeout"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev27 processing interruption waits for confirmed controller settlement before reopening the microphone"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev27 Stop and lost settlement do not restart microphone or retry the interrupted turn"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "Rev28 explicit owner VAD accepts only bounded local bin and rejects duplicate or standalone flags"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "Rev28 verified VAD configuration traverses the one HTTP controller without exposing model paths or bypassing consent"
+    },
+    {
+      "file": "tests/bundled-application.test.mjs",
+      "name": "Rev28 model allowance permits only the declared Silero VAD and its notice alongside multilingual STT"
+    },
+    {
+      "file": "tests/bundled-application.test.mjs",
+      "name": "Rev28 installs separately and keeps the prior release intact"
+    },
+    {
+      "file": "tests/speech-check.test.mjs",
+      "name": "Rev28 retained diagnostic rejects the old unrelated reference instead of reporting a false match"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev28 reactor shows actual owner audio activity and neutralizes on Stop, viewer, disconnect and reduced motion"
+    },
+    {
+      "file": "tests/rev29-ingress.test.mjs",
+      "name": "Rev29 incomplete unauthorized JSON is rejected before body completion"
+    },
+    {
+      "file": "tests/rev29-ingress.test.mjs",
+      "name": "Rev29 stale general command cannot cross Stop and Resume"
+    },
+    {
+      "file": "tests/rev29-ingress.test.mjs",
+      "name": "Rev29 slow seed cannot cross Stop and Resume"
+    },
+    {
+      "file": "tests/rev29-ingress.test.mjs",
+      "name": "Rev29 saturated JSON body readers still allow dedicated owner emergency stop"
+    },
+    {
+      "file": "tests/rev29-ingress.test.mjs",
+      "name": "Rev29 absolute body deadline releases a reader without waiting for inactivity"
+    },
+    {
+      "file": "tests/rev29-device.test.mjs",
+      "name": "Rev29 real HTTP device proof rejects wrong key, replay and out-of-order counters"
+    },
+    {
+      "file": "tests/rev29-device.test.mjs",
+      "name": "Rev29 device pairing and revocation require exact owner, consent and canonical data"
+    },
+    {
+      "file": "tests/rev29-device.test.mjs",
+      "name": "Rev29 device grants expire, Stop clears them, owner token revocation clears them"
+    },
+    {
+      "file": "tests/rev29-device.test.mjs",
+      "name": "Rev29 device capacity is bounded, isolated from private data and reflected in conditional overview"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev29 owner UI pairs actual local adapter, refreshes proof and revokes, viewer sees no grant"
+    },
+    {
+      "file": "tests/rev29-ingress.test.mjs",
+      "name": "Rev29 old emergency stop receipt cannot report stopped after Resume"
+    },
+    {
+      "file": "tests/rev29-ingress.test.mjs",
+      "name": "Rev29 body completion rechecks revoked owner authorization"
+    },
+    {
+      "file": "tests/bundled-application.test.mjs",
+      "name": "Rev29 installer retains Rev28 and refuses replacement of a different Rev29 bundle"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev30 voice keeps the selected language persona and never splits a surrogate pair at the speech boundary"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev30 encrypted recovery UI round trip and viewer isolation"
+    },
+    {
+      "file": "tests/rev30-recovery-crypto.test.mjs",
+      "name": "Rev30 authenticated recovery round trips Unicode and uses fresh salt and nonce"
+    },
+    {
+      "file": "tests/rev30-recovery-crypto.test.mjs",
+      "name": "Rev30 encrypted recovery rejects wrong passphrase, tampered ciphertext and metadata"
+    },
+    {
+      "file": "tests/rev30-recovery-crypto.test.mjs",
+      "name": "Rev30 encrypted recovery rejects short passphrases and oversized snapshots"
+    },
+    {
+      "file": "tests/rev30-security.test.mjs",
+      "name": "Rev30 default package graph excludes quarantined runtime"
+    },
+    {
+      "file": "tests/rev30-security.test.mjs",
+      "name": "Rev30 direct legacy helper cannot execute an installed runtime"
+    },
+    {
+      "file": "tests/rev30-security.test.mjs",
+      "name": "Rev30 device proof and grant expire even after wall clock rollback"
+    },
+    {
+      "file": "tests/rev30-security.test.mjs",
+      "name": "Rev30 recovery import rejects a stale fence after Stop and Resume"
+    },
+    {
+      "file": "tests/bundled-application.test.mjs",
+      "name": "Rev30 installer preserves Rev29 and rejects replacement of Rev30"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev30 leaving Nexus fences a delayed encrypted export"
+    }
+  ]
+}

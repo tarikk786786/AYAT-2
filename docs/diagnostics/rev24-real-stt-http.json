@@ -1,0 +1,18 @@
+{
+  "state": "REAL_DECODER_HTTP_TRANSCRIPT_OBSERVED",
+  "platform": "linux",
+  "locale": "en-IN",
+  "elapsedMs": 4039,
+  "metrics": {
+    "referenceWords": 8,
+    "observedWords": 8,
+    "editDistance": 1,
+    "wer": 0.13,
+    "note": "normalized word edit distance; script/transliteration and semantic accuracy require review"
+  },
+  "viewerDenied": true,
+  "consentRequired": true,
+  "transcriptRetained": false,
+  "physicalMic": false,
+  "productionCertified": false
+}

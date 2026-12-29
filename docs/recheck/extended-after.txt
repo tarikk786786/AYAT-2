@@ -1,0 +1,22 @@
+✔ actual subprocess launcher: clean stop, same virtual session reopen, reject concurrent owner (493.795738ms)
+✔ R16 actual SIGKILL after independent fixture provider commit: restart, privacy fence, reconcile without duplicate (301.617064ms)
+✔ R01 global automation pause blocks due and manual workflow runs until explicit resume (18.663617ms)
+✔ R02 malformed effect IDs and missing object targets are rejected as validation errors (2.921251ms)
+✔ R03 external workflow cannot create an effect ID impossible to dispatch (4.118134ms)
+✔ R04 disabled workflow cannot dispatch previously approved linked effect (3.991234ms)
+✔ R05 ambiguous fixture dispatch with confirmed independent receipt reconciles without restart (4.987415ms)
+✔ R06 ambiguous pre-provider dispatch stays unknown without restart or blind retry (3.445151ms)
+✔ R07 private browser lease remains blocked across clean reopen, new owner can explicitly release (6.505987ms)
+✔ R08 delta rejects changed payload with same sequence and event ID, duplicate ID on new sequence, and wrong envelope label (3.944723ms)
+✔ R09 actual HTTP rejects wrong port in Host, absolute-form request target, and JSON lookalike media type (61.257449ms)
+✔ R10 actual HTTP preserves non-ASCII content split across transport chunks (30.537006ms)
+✔ R14 disabled workflow invalidates old proposal even after re-enable, pause fences linked dispatch (2.859608ms)
+✔ R15 malformed UTF-8, oversized fixed and chunked JSON, viewer writes fail closed without mutations (68.724599ms)
+ℹ tests 14
+ℹ suites 0
+ℹ pass 14
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 968.764694
