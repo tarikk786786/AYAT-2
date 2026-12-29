@@ -38,7 +38,9 @@ export function validatePinSet(m){
   const path=f.path.toLowerCase();need(!seen.has(path),'Duplicate runtime path');seen.add(path)
  }
  need(seen.has('node/node.exe')&&seen.has('whisper/whisper-cli.exe')&&seen.has('models/ggml-base.bin'),'Missing mandatory speech runtime');
- need([...seen].filter(p=>p.startsWith('models/')).join('')==='models/ggml-base.bin','Unexpected model weight');
+ const vad='models/ggml-silero-v6.2.0.bin';
+ need([...seen].filter(p=>p.startsWith('models/')).every(p=>p==='models/ggml-base.bin'||p===vad),'Unexpected model weight');
+ need(seen.has(vad)===(m.vadModel===vad)&&(!seen.has(vad)||seen.has('licenses/silero-license.txt')),'Missing or undeclared VAD model or license');
  return m.files
 }
 export async function verifyRuntime(dir,m=pins){
@@ -81,7 +83,7 @@ export function ensureDirectory(path){
  return path
 }
 export async function installBundle(source,base,verify=verifyPackage,version='Rev24'){
- need(['Rev24','Rev25','Rev26','Rev27'].includes(version),'Unsupported installation version');
+ need(['Rev24','Rev25','Rev26','Rev27','Rev28'].includes(version),'Unsupported installation version');
  source=resolve(source);base=resolve(base);
  need(!same(source,base)&&!within(source,base),'Choose an installation directory outside the extracted bundle');
  const receipt=await verify(source);
@@ -104,8 +106,8 @@ export async function installBundle(source,base,verify=verifyPackage,version='Re
  }catch(e){rmSync(stage,{recursive:true,force:true});throw e}
 }
 export function launchPlan(folder,workspace,systemRoot,{textOnly=false}={}){
- const n=join(folder,'runtime','node','node.exe'),app=join(folder,'app','virtual','main.mjs'),w=join(folder,'runtime','whisper','whisper-cli.exe'),m=join(folder,'runtime','models','ggml-base.bin'),ps=join(systemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
- return {command:n,args:[app,'--desktop',...(textOnly?[]:['--owner-local-stt',w,m,'--owner-windows-tts',ps])],cwd:workspace,whisper:w,powershell:ps}
+ const n=join(folder,'runtime','node','node.exe'),app=join(folder,'app','virtual','main.mjs'),w=join(folder,'runtime','whisper','whisper-cli.exe'),m=join(folder,'runtime','models','ggml-base.bin'),vad=join(folder,'runtime','models','ggml-silero-v6.2.0.bin'),ps=join(systemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+ return {command:n,args:[app,'--desktop',...(textOnly?[]:['--owner-local-stt',w,m,'--owner-local-vad',vad,'--owner-windows-tts',ps])],cwd:workspace,whisper:w,vad,powershell:ps}
 }
 function windowsRoots(){
  need(process.platform==='win32'&&process.arch==='x64','This package targets Windows 11 x64. Use verify-package to inspect it on other platforms.');
@@ -128,10 +130,10 @@ async function hostCheck(folder,roots,{textOnly=false,deep=false}={}){
  if(textOnly)return plan;
  const w=runBounded(plan.whisper,['--help'],{cwd:dirname(plan.whisper),timeout:10000,maxBuffer:131072});
  need(w.ok&&/whisper|usage/i.test(w.stdout+w.stderr),'Speech decoder cannot start. Check the Microsoft Visual C++ x64 runtime and Windows security policy. No automatic download. Start-AYAT-Text.cmd is available.');
- console.log('Whisper CPU decoder: actual executable started. STT weight checksum verified.');
+ console.log('Whisper CPU decoder: actual executable started. STT and Silero VAD weight checksums verified.');
  if(deep){
   console.log('Running optional local file speech diagnostics. No microphone, playback or online service.');
-  const report=await localSpeechCheck({voice:voiceConfig(plan.whisper,join(folder,'runtime','models','ggml-base.bin'),{timeoutMs:60000}),tts:synthesisConfig(plan.powershell,{timeoutMs:15000})});
+  const report=await localSpeechCheck({voice:voiceConfig(plan.whisper,join(folder,'runtime','models','ggml-base.bin'),{timeoutMs:60000,vadModel:plan.vad}),tts:synthesisConfig(plan.powershell,{timeoutMs:15000})});
   console.log(JSON.stringify(report,null,2));
   console.log('Actual physical mic, speaker, other recognition languages and provider conversations require in-app owner checks.');
   if(report.state!=='LOCAL_FILE_DIAGNOSTICS_OBSERVED')process.exitCode=2;
@@ -173,9 +175,9 @@ async function cli(){
   await new Promise((ok,no)=>{child.once('spawn',ok);child.once('error',no)});child.unref();return
  }
  if(mode==='install'){
-  const r=await installBundle(root,join(roots.owner,'Apps'),verifyPackage,'Rev27');
-  console.log(r.reused?'Verified the existing Rev27 installation.':'Installed '+r.path+' without touching existing projects.');
-  try{console.log(callSetup(r.path,roots.ps,'Shortcut',['-LaunchPath',join(r.path,'Start-AYAT.cmd'),'-Version','Rev27']))}
+  const r=await installBundle(root,join(roots.owner,'Apps'),verifyPackage,'Rev28');
+  console.log(r.reused?'Verified the existing Rev28 installation.':'Installed '+r.path+' without touching existing projects.');
+  try{console.log(callSetup(r.path,roots.ps,'Shortcut',['-LaunchPath',join(r.path,'Start-AYAT.cmd'),'-Version','Rev28']))}
   catch(e){console.warn('Start menu shortcut not created. Run Start-AYAT.cmd inside '+r.path+'. '+e.message)}
   await start(r.path,roots);return
  }

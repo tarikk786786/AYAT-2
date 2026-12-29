@@ -3,9 +3,9 @@ import {fileURLToPath} from 'node:url';
 import {join,resolve} from 'node:path';
 import {cpus,freemem,totalmem,platform,arch} from 'node:os';
 import {writeFileSync} from 'node:fs';
-import {runBounded,result,privateTemp,localFile,normalizeWav,recognitionAdmission,recognize,fliteDiagnostic,pocketSphinxDiagnostic,captureWindows,exactFemaleVoice,probeHealth,healthURL,phrases,locales} from '../host/probes.mjs';
+import {runBounded,result,privateTemp,localFile,normalizeWav,recognitionAdmission,recognize,fliteDiagnostic,pocketSphinxDiagnostic,captureWindows,exactFemaleVoice,probeHealth,healthURL,phrases,retainedEnglishReference,locales} from '../host/probes.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
-const supported=new Set(['--wav','--whisper-bin','--model','--language','--capture-device','--seconds','--gateway-health']);
+const supported=new Set(['--wav','--whisper-bin','--model','--vad-model','--language','--capture-device','--seconds','--gateway-health']);
 const booleans=new Set(['--consent-mic','--sapi','--play-sapi','--reference-phrase']);
 export function parseArgs(args){
  const o={};for(let i=0;i<args.length;i++){const a=args[i];if(Object.hasOwn(o,a))throw Error('duplicate option');if(booleans.has(a))o[a]=true;else if(supported.has(a)){const v=args[++i];if(!v||v.startsWith('--'))throw Error('missing option value');o[a]=v}else throw Error('unknown option')}
@@ -14,6 +14,7 @@ export function parseArgs(args){
  if(o['--seconds']&&!o['--capture-device'])throw Error('capture duration needs device');
  if(o['--capture-device']&&(!/^([1-9]|1[0-5])$/.test(o['--seconds']??'5')))throw Error('capture duration 1–15 seconds');
  if(Boolean(o['--whisper-bin'])!==Boolean(o['--model']))throw Error('whisper binary and model must be provided together');
+ if(o['--vad-model']&&!o['--whisper-bin'])throw Error('VAD needs whisper binary and model');
  if(o['--reference-phrase']&&(!o['--whisper-bin']||(!o['--wav']&&!o['--capture-device'])))throw Error('reference comparison needs whisper and explicitly recorded matching phrase');
  if(!Object.hasOwn(locales,o['--language']??'en-IN'))throw Error('unsupported language');
  if(o['--play-sapi']&&!o['--sapi'])throw Error('playback requires explicit --sapi');
@@ -69,7 +70,7 @@ export async function doctor(options){
    p.recognitionAdmission=recognitionAdmission(n.metrics);
    if(p.recognitionAdmission.state==='ELIGIBLE_ENERGY_DIAGNOSTIC_ONLY'){
     p.pocketsphinx=pocketSphinxDiagnostic('ffmpeg',n.output,dir);
-    p.asr=recognize({binary:options['--whisper-bin']?resolve(options['--whisper-bin']):null,model:options['--model']?resolve(options['--model']):null,audio:n.output,lang,reference:options['--reference-phrase']?phrases[lang]:null,dir});
+    p.asr=recognize({binary:options['--whisper-bin']?resolve(options['--whisper-bin']):null,model:options['--model']?resolve(options['--model']):null,audio:n.output,lang,reference:options['--reference-phrase']?phrases[lang]:(!options['--wav']&&!options['--capture-device']&&lang==='en-IN'?retainedEnglishReference:null),vadModel:options['--vad-model']?resolve(options['--vad-model']):null,dir});
    }else {p.asr=p.recognitionAdmission;p.pocketsphinx=p.recognitionAdmission}
   }else {p.asr={state:'BLOCKED_UPSTREAM_PCM'};p.pocketsphinx={state:'BLOCKED_UPSTREAM_PCM'}}
  });

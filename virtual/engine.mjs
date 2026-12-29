@@ -21,7 +21,7 @@ const decode=v=>JSON.parse(v);
 export class VirtualEngine extends Lab{
  constructor(path=':memory:',providerPath=':memory:',clock=()=>Date.now(),config=null,voice=null,voiceRunner=undefined,synthesis=null,synthesisRunner=undefined,browserAdapter=null,browserRunner=undefined,mcpAdapter=null){
   const checked=config?inferenceConfig(config.port,config.model,{timeoutMs:config.timeoutMs}):null;
-  const speech=voice?voiceConfig(voice.binary,voice.model,{timeoutMs:voice.timeoutMs}):null;
+  const speech=voice?voiceConfig(voice.binary,voice.model,{timeoutMs:voice.timeoutMs,vadModel:voice.vadModel??null}):null;
   const tts=synthesis?synthesisConfig(synthesis.binary,{timeoutMs:synthesis.timeoutMs}):null;
   const browserChecked=browserAdapter?browserConfig(browserAdapter.port,browserAdapter.target,{timeoutMs:browserAdapter.timeoutMs}):null;
   const mcpChecked=mcpAdapter?mcpConfig(mcpAdapter.binary,mcpAdapter.entry,mcpAdapter.protocol,{timeoutMs:mcpAdapter.timeoutMs,readOnlyTool:mcpAdapter.readOnlyTool}):null;
@@ -169,7 +169,7 @@ export class VirtualEngine extends Lab{
   }catch(e){if(!this.closed&&!job.controller.signal.aborted)this.ttsEvent(e.code===504?'LOCAL_TTS_TIMEOUT':'LOCAL_TTS_BLOCKED');throw e}
   finally{clientSignal?.removeEventListener('abort',cancel);if(this.ttsJob===job)this.ttsJob=null}
  }
- sttStatus(role){return role==='owner'?{state:this.sttState,enabled:!!this.sttConfig,productionCertified:false}:{state:'OWNER_ONLY',enabled:false,productionCertified:false}}
+ sttStatus(role){return role==='owner'?{state:this.sttState,enabled:!!this.sttConfig,vad:this.sttConfig?.vadModel?"SILERO_DECODER_CONFIGURED_UNVERIFIED":"ENERGY_ONLY",productionCertified:false}:{state:'OWNER_ONLY',enabled:false,productionCertified:false}}
  sttEvent(state){this.sttState=state;if(!this.closed)this.emit('voice.state',{kind:'LOCAL_FILE_STT',state,productionCertified:false,capture:false,playback:false,accuracyVerified:false})}
  cancelStt(state='CANCELLED',{invalidate=true}={}){
   // A dropped individual HTTP request is already fenced by its job identity and

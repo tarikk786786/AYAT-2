@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync,existsSync,mkdtempSync,rmSync} from 'node:fs';
+import {readFileSync,existsSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {writeFile,symlink} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -58,4 +58,19 @@ test('Rev27 cancelling one HTTP recognition leaves the owner-wide audio fence in
  f.e.command(f.o,'mute-after','voiceMute');assert.notEqual(f.e.audioFence('owner'),fence);
  assert.equal((await a.post('stale-mute',{headers:{'X-AYAT-Audio-Fence':fence}})).status,409);
  assert.equal(calls,2);
+});
+
+test('Rev28 explicit owner VAD accepts only bounded local bin and rejects duplicate or standalone flags',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'ayat-vad-test-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));const vad=join(dir,'vad.bin');writeFileSync(vad,"fixture VAD");
+ const base=['--owner-local-stt',process.execPath,weight];
+ assert.equal(parseVoiceLaunch(['--owner-local-vad',vad,...base]).voice.vadModel,vad);
+ assert.equal(parseVoiceLaunch(base).voice.vadModel,undefined);
+ for(const args of [['--owner-local-vad',vad],[...base,'--owner-local-vad'],[...base,'--owner-local-vad',weight],[...base,'--owner-local-vad',vad,'--owner-local-vad',vad],[...base,'--owner-local-vad','https://example.test/vad.bin']])assert.throws(()=>parseVoiceLaunch(args),{code:400})
+});
+test('Rev28 verified VAD configuration traverses the one HTTP controller without exposing model paths or bypassing consent',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'ayat-vad-test-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));const vad=join(dir,'vad.bin');writeFileSync(vad,"fixture VAD");
+ let calls=0;const f=lab(t,async(_,args)=>{calls++;assert.equal(args[args.indexOf('--vad-model')+1],vad);assert.ok(args.includes('--vad'));assert.equal(args[args.indexOf('-of')+1],args.at(-1));await writeFile(args.at(-1)+'.txt',transcript)},voiceConfig(process.execPath,weight,{vadModel:vad})),a=await http(t,f);
+ assert.equal(f.e.overview(f.o).fileSpeech.vad,'SILERO_DECODER_CONFIGURED_UNVERIFIED');assert.equal(f.e.overview(f.v).fileSpeech.vad,undefined);assert.ok(!JSON.stringify(f.e.overview(f.o)).includes(vad));
+ assert.equal((await a.post('viewer',{token:f.v})).status,403);assert.equal((await a.post('denied',{headers:{'X-AYAT-Voice-Consent':'denied'}})).status,403);assert.equal(calls,0);
+ assert.equal((await a.post('valid')).status,200);assert.equal(calls,1);
 });

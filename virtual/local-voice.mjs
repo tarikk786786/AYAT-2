@@ -10,18 +10,23 @@ import {parseLaunch} from './local-inference.mjs';
 const error=(code,message)=>Object.assign(Error(message),{code});
 const require=(v,code,message)=>{if(!v)throw error(code,message)};
 export const MAX_WAV_BYTES=16000*2*30+4096;
-export function voiceConfig(binary,model,{timeoutMs=120000}={}){
+export function voiceConfig(binary,model,{timeoutMs=120000,vadModel=null}={}){
  require(Number.isInteger(timeoutMs)&&timeoutMs>=50&&timeoutMs<=120000,400,'invalid decoder timeout');
- try{return Object.freeze({binary:localFile(binary,{maxBytes:512*1024*1024}),model:localFile(model,{maxBytes:1024*1024*1024}),timeoutMs})}catch{throw error(400,'explicit trusted local decoder executable and model files required')}
+ try{return Object.freeze({binary:localFile(binary,{maxBytes:512*1024*1024}),model:localFile(model,{maxBytes:1024*1024*1024}),timeoutMs,...(vadModel!==null?{vadModel:localFile(vadModel,{maxBytes:5*1024*1024,extension:".bin"})}:{})})}catch{throw error(400,'explicit trusted local decoder executable and model files required')}
 }
 export function parseVoiceLaunch(args){
- let voice=null;const rest=[];
+ let voice=null,vadModel=null;const rest=[];
  for(let i=0;i<args.length;i++){
   if(args[i]==='--owner-local-stt'){
    require(!voice&&i+2<args.length,400,'use --owner-local-stt <absolute-whisper-cli> <absolute-model>');
    voice=voiceConfig(args[++i],args[++i]);
+  }else if(args[i]==="--owner-local-vad"){
+   require(vadModel===null&&i+1<args.length,400,"use --owner-local-vad <absolute-vad-bin> once");
+   vadModel=args[++i];
   }else rest.push(args[i]);
  }
+ require(vadModel===null||voice,400,"VAD requires an owner-configured decoder");
+ if(vadModel!==null)voice=voiceConfig(voice.binary,voice.model,{timeoutMs:voice.timeoutMs,vadModel});
  return {...parseLaunch(rest),voice}
 }
 // Only a trusted owner-selected executable may be used. No shell, inherited API keys,
@@ -72,7 +77,7 @@ export async function transcribe(config,bytes,language,signal,runner=runDecoder)
   // Rewrite validated PCM only: discard metadata and unrelated RIFF chunks.
   await writeFile(audio,writeWav(pcm),{mode:0o600,flag:'wx'});
   if(signal?.aborted)throw error(409,'voice request cancelled');
-  await runner(config.binary,whisperArgs({model:config.model,audio,lang:language,prefix}),{cwd:dir,timeoutMs:config.timeoutMs,signal});
+  await runner(config.binary,whisperArgs({model:config.model,audio,lang:language,prefix,vadModel:config.vadModel}),{cwd:dir,timeoutMs:config.timeoutMs,signal});
   if(signal?.aborted)throw error(409,'voice request cancelled');
   const path=prefix+'.txt';let data;
   try{const s=await lstat(path);require(s.isFile()&&!s.isSymbolicLink()&&s.size>0&&s.size<=16384,502,'invalid decoder output file');data=await readFile(path);require(data.length<=16384,502,'decoder output limit exceeded')}catch{throw error(502,'decoder did not produce a bounded transcript')}

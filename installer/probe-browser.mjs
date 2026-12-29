@@ -11,7 +11,7 @@ import {virtualServer,listen} from '../virtual/full-http.mjs';
 import {bootstrapGrant} from '../virtual/desktop-launch.mjs';
 import {voiceConfig} from '../virtual/local-voice.mjs';
 import {synthesisConfig} from '../virtual/local-synthesis.mjs';
-const [binary,output,decoder,weights,syntheticWav,mode]=process.argv.slice(2),conversationProbe=mode==='--conversation-probe',speech=decoder&&weights&&syntheticWav?voiceConfig(resolve(decoder),resolve(weights)):null;if(!binary){console.error('Usage: node installer/probe-browser.mjs CHROME_HEADLESS_SHELL [SCREENSHOT_DIRECTORY]');process.exit(1)}
+const [binary,output,decoder,weights,syntheticWav,mode,vadModel]=process.argv.slice(2),conversationProbe=mode==='--conversation-probe',speech=decoder&&weights&&syntheticWav?voiceConfig(resolve(decoder),resolve(weights),{vadModel:vadModel?resolve(vadModel):null}):null;if(!binary){console.error('Usage: node installer/probe-browser.mjs CHROME_HEADLESS_SHELL [SCREENSHOT_DIRECTORY]');process.exit(1)}
 const dir=mkdtempSync(join(tmpdir(),'ayat-chrome-local-'));let e,server,chrome,fixture,ws,seq=0,micResult=null,conversationResult=null,synthesisCalls=0;const pending=new Map(),errors=[],requests=[];
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const wait=async(fn,label,timeout=15000)=>{const until=Date.now()+timeout;while(Date.now()<until){try{const x=await fn();if(x)return x}catch{}await sleep(100)}throw Error('Timed out: '+label)};
@@ -50,7 +50,12 @@ try{
  ws=new WebSocket(page.webSocketDebuggerUrl);await new Promise((ok,no)=>{ws.addEventListener('open',ok,{once:true});ws.addEventListener('error',no,{once:true})});
  ws.addEventListener('message',event=>{const x=JSON.parse(event.data);if(x.id){const p=pending.get(x.id);if(p){pending.delete(x.id);x.error?p.no(Error(x.error.message)):p.ok(x.result)}}else if(x.method==='Runtime.exceptionThrown')errors.push('page exception')});
  await dev('Runtime.enable');await dev('Page.enable');await dev('Page.bringToFront');
+ const browserVersion=await dev('Browser.getVersion');
  await wait(()=>ev('document.body?.dataset.appConnected==="true"'),'automatic owner bootstrap');
+ await wait(()=>ev('document.querySelector("#reactor")?.dataset.mode==="ready"&&getComputedStyle(document.querySelector(".ring-a")).animationName==="reactor-a"'),'reactor ready motion');
+ await dev('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+ await wait(()=>ev('getComputedStyle(document.querySelector(".ring-a")).animationName==="none"'),'reactor reduced motion');
+ await dev('Emulation.setEmulatedMedia',{features:[]});
  if(!await nav('Control'))throw Error('Control navigation missing');
  await wait(()=>set('Local router port',String(fixture.address().port)),'router port');await wait(()=>set('Router client key',key),'router key');
  await click('Discover router models');await wait(()=>set('Router model',alias),'discovered model');await set('Approve online forwarding and zero-cost route',true);await click('Connect selected model');
@@ -67,6 +72,7 @@ try{
   // The injected file is test-only, never switch a real user's microphone permission automatically.
   await wait(()=>click('Start microphone meter'),'start actual microphone meter');
   await wait(()=>bodyHas('MEASURING ·'),'native browser microphone meter');
+  await wait(()=>ev('document.querySelector("#reactor")?.dataset.mode==="listen"'),'reactor real meter state');
   await click('Mute microphone');await wait(()=>bodyHas('MUTED ·'),'microphone meter mute');
   await wait(()=>set('Speech language','en-IN'),'choose English speech');
   await wait(()=>click('Record microphone clip'),'record through actual browser MediaStream');
@@ -87,6 +93,7 @@ try{
    await wait(()=>bodyHas('LISTENING ·'),'first microphone turn');
    // File-backed test input includes trailing silence. Both turns should finish without a Finish click.
    await wait(()=>bodyHas('SPEAKING ·'),'first STT -> router -> fixture WAV actual playback',45000);
+   await wait(()=>ev('document.querySelector("#reactor")?.dataset.mode==="speak"&&document.querySelector("#reactor")?.dataset.level==="0"'),'reactor playback state without invented speaker amplitude');
    await click('Interrupt / speak again');await wait(()=>bodyHas('LISTENING ·'),'manual interrupt resumes actual microphone',20000);
    await wait(()=>bodyHas('SPEAKING ·'),'second STT -> router -> fixture WAV actual playback',45000);
    await wait(()=>bodyHas('LISTENING ·'),'native playback ended and automatically relistened',15000);
@@ -106,7 +113,7 @@ try{
  const mobile=await metrics();mobile.composerTop=await ev('Math.round(document.querySelector(".composer").getBoundingClientRect().top)');if(mobile.composerTop>mobile.height-100)throw Error('Primary composer not visible in narrow view');await save('ayat-real-narrow.png');
  if(mobile.scrollWidth>mobile.width+2||mobile.bodyWidth>mobile.width+2)throw Error('Narrow page horizontal overflow: '+JSON.stringify(mobile));
  if(errors.length)throw Error('JavaScript exceptions in actual browser');
- console.log(JSON.stringify({state:'ACTUAL_CHROMIUM_UI_AND_LIVE_CDP_CAPTURE',browser:'Chrome for Testing headless, temporary profile',ownerBootstrap:true,routerProtocolFixture:true,routerRequests:requests.length,desktop,mobile,image,privacyClear:true,microphone:micResult,conversation:conversationResult,jsExceptions:errors.length,productionCertified:false},null,2))
+ console.log(JSON.stringify({state:'ACTUAL_CHROMIUM_UI_AND_LIVE_CDP_CAPTURE',browser:browserVersion.product,temporaryProfile:true,reactorMotion:true,reactorReducedMotion:true,vadConfigured:!!speech?.vadModel,ownerBootstrap:true,routerProtocolFixture:true,routerRequests:requests.length,desktop,mobile,image,privacyClear:true,microphone:micResult,conversation:conversationResult,jsExceptions:errors.length,productionCertified:false},null,2))
 }catch(err){
  console.error('Browser diagnostic blocked: '+err.message);
  if(ws?.readyState===WebSocket.OPEN){try{

@@ -10,6 +10,7 @@ const assert=(ok,msg)=>{if(!ok)throw Error(msg)};
 const round=x=>Math.round(x*100)/100;
 export const locales=Object.freeze({'hi-IN':'hi','ur-IN':'ur','hinglish':'auto','en-IN':'en'});
 export const phrases=Object.freeze({'hi-IN':'नमस्ते तारिक, आज का कार्यक्रम बताओ।','ur-IN':'السلام علیکم طارق، آج کا منصوبہ بتاؤ۔','hinglish':'Ayat, aaj ka plan kya hai?','en-IN':'Hello Tarik, this is a local voice test.'});
+export const retainedEnglishReference='Hello Tarik. This is an offline female voice diagnostic. You can interrupt this test sentence.';
 export function safeEnv(source=process.env){
  const env={};for(const [k,v] of Object.entries(source))if(['PATH','PATHEXT','SYSTEMROOT','WINDIR','SYSTEMDRIVE','TEMP','TMP','TMPDIR','LANG','LC_ALL'].includes(k.toUpperCase()))env[k]=v;return env
 }
@@ -53,24 +54,25 @@ export function wordError(expected,actual){
  let prev=Array.from({length:b.length+1},(_,i)=>i);for(let i=1;i<=a.length;i++){let next=[i];for(let j=1;j<=b.length;j++)next[j]=Math.min(prev[j]+1,next[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));prev=next}
  return {referenceWords:a.length,observedWords:b.length,editDistance:prev[b.length],wer:round(prev[b.length]/a.length),note:'normalized word edit distance; script/transliteration and semantic accuracy require review'}
 }
-export function whisperArgs({model,audio,lang,prefix,threads=2}){
+export function whisperArgs({model,audio,lang,prefix,threads=2,vadModel=null}){
  assert(Object.hasOwn(locales,lang)&&Number.isInteger(threads)&&threads>=1&&threads<=4,'unsupported locale or CPU thread budget');
- return ['-m',model,'-f',audio,'-l',locales[lang],'-t',String(threads),'-ng','-nf','-sns','--output-txt','-of',prefix]
+ return ['-m',model,'-f',audio,'-l',locales[lang],'-t',String(threads),'-ng','-nf','-sns',...(vadModel?['--vad','--vad-model',vadModel]:[]),'--output-txt','-of',prefix]
 }
 export function recognitionAdmission(metrics){
  if(!metrics||!Number.isFinite(metrics.rms)||!Number.isFinite(metrics.durationMs)||!Number.isInteger(metrics.energySegments)||metrics.rms<=30||metrics.energySegments<=0)return {state:'BLOCKED_NO_DETECTED_ENERGY_SEGMENT'};
  if(metrics.durationMs>=30000)return {state:'BLOCKED_INPUT_LIMIT_POSSIBLY_TRUNCATED'};
  return {state:'ELIGIBLE_ENERGY_DIAGNOSTIC_ONLY'}
 }
-export function recognize({binary,model,audio,lang,reference,dir}){
+export function recognize({binary,model,audio,lang,reference,dir,vadModel=null}){
  if(!binary||!model)return {state:'BLOCKED_WHISPER_BINARY_OR_MODEL_REQUIRED'};
  const executable=localFile(binary,{maxBytes:512*1024*1024}),weight=localFile(model,{maxBytes:1024*1024*1024}),prefix=join(dir,'recognized');
- const r=runBounded(executable,whisperArgs({model:weight,audio,lang,prefix}),{cwd:dir,timeout:120000});
+ const vad=vadModel?localFile(vadModel,{maxBytes:5*1024*1024,extension:".bin"}):null;
+ const r=runBounded(executable,whisperArgs({model:weight,audio,lang,prefix,vadModel:vad}),{cwd:dir,timeout:120000});
  if(!r.ok)return {state:'BLOCKED_STT_PROCESS',process:result(r)};
  try{
   const transcript=readFileSync(localFile(prefix+'.txt',{maxBytes:16384,extension:'.txt'}),'utf8').trim();
   if(!transcript||transcript.length>1000)return {state:'BLOCKED_EMPTY_OR_OVERSIZED_TRANSCRIPT',process:result(r)};
-  return {state:'TRANSCRIPT_OBSERVED_NOT_CERTIFIED',process:result(r),language:lang,characters:transcript.length,accuracy:reference?wordError(reference,transcript):null,transcriptRetainedInReport:false}
+  return {state:'TRANSCRIPT_OBSERVED_NOT_CERTIFIED',process:result(r),language:lang,vadConfigured:!!vad,characters:transcript.length,accuracy:reference?wordError(reference,transcript):null,transcriptRetainedInReport:false}
  }catch{return {state:'BLOCKED_STT_OUTPUT',process:result(r)}}
 }
 export function fliteDiagnostic(ffmpeg,dir){

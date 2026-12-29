@@ -2,7 +2,7 @@
 // Use the identical validators and speech adapters as the normal conversation.
 import {readFileSync} from 'node:fs';
 import {performance} from 'node:perf_hooks';
-import {phrases,wordError} from '../host/probes.mjs';
+import {phrases,retainedEnglishReference,wordError} from '../host/probes.mjs';
 import {transcribe} from '../virtual/local-voice.mjs';
 import {listFemaleVoices,synthesize,SPEAK_LOCALES} from '../virtual/local-synthesis.mjs';
 import {readWav} from '../virtual/voice-pipeline.mjs';
@@ -14,8 +14,8 @@ export async function localSpeechCheck({voice,tts,sttRunner,ttsRunner,signal=new
  let start=performance.now();
  try{
   const out=await transcribe(voice,readFileSync(fixture),'en-IN',signal,sttRunner);
-  const metrics=wordError(phrases['en-IN'],out.text);
-  result.recognition={state:metrics.wer===0?'REFERENCE_MATCH':'REFERENCE_MISMATCH_REVIEW',locale:'en-IN',elapsedMs:elapsed(start),wer:metrics.wer,referenceWords:metrics.referenceWords,observedWords:metrics.observedWords};
+  const metrics=wordError(retainedEnglishReference,out.text);
+  result.recognition={state:metrics.wer===0?'REFERENCE_MATCH':'REFERENCE_MISMATCH_REVIEW',locale:'en-IN',vadConfigured:!!voice?.vadModel,elapsedMs:elapsed(start),wer:metrics.wer,referenceWords:metrics.referenceWords,observedWords:metrics.observedWords};
  }catch(e){result.recognition={state:failure(e),locale:'en-IN',elapsedMs:elapsed(start)}}
  let voices=null;start=performance.now();
  try{voices=await listFemaleVoices(tts,signal,ttsRunner);result.inventory={state:'INVENTORY_OBSERVED',elapsedMs:elapsed(start)}}

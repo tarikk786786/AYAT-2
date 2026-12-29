@@ -1,9 +1,9 @@
-AYAT Next Rev27 - Windows 11 x64 bundled application candidate
+AYAT Next Rev28 - Windows 11 x64 bundled application candidate
 
 1. Extract the ENTIRE archive to a new folder. Keep app and runtime together.
 2. Double-click Install-AYAT.cmd. It verifies the packaged source release evidence
    and every speech runtime file, copies to a new user-local versioned installation,
-   attempts to add an AYAT Next Rev27 Start menu shortcut, then starts AYAT.
+   attempts to add an AYAT Next Rev28 Start menu shortcut, then starts AYAT.
    Or use Start-AYAT.cmd to run directly without copying.
 3. The dedicated app window opens using installed Edge or Chrome. If unavailable,
    open the printed local loopback address and use the temporary owner token.
@@ -40,4 +40,5 @@ voice packs and real account authorization are not distributable in this archive
 Real runtime packages are bundled, but production is not certified: external
 accounts, OpenClaw Gateway, phone/TV/camera, real autonomous workflows and other
 107 host acceptance cases are incomplete or need owner-host testing.
-See app/docs/REV27_INTERRUPTION_AND_DIAGNOSTICS.md, app/docs/REV26_PIPELINE_RELIABILITY.md, app/docs/REV25_VOICE_RELIABILITY.md and app/docs/REV24_BUNDLED_APPLICATION.md.
+Silero speech detection runs inside the existing Whisper decoder; it does not certify live microphone VAD or barge-in.
+See app/docs/REV28_TOOL_RESEARCH_AND_VAD.md, app/docs/REV27_INTERRUPTION_AND_DIAGNOSTICS.md, app/docs/REV26_PIPELINE_RELIABILITY.md, app/docs/REV25_VOICE_RELIABILITY.md and app/docs/REV24_BUNDLED_APPLICATION.md.

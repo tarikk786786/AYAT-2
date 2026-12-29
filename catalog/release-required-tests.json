@@ -279,7 +279,7 @@
     },
     {
       "file": "tests/release-gate.test.mjs",
-      "name": "G05 release requires 5–10 cycles; invalid values fail without bypass"
+      "name": "G05 release requires 5\u201310 cycles; invalid values fail without bypass"
     },
     {
       "file": "tests/release-gate.test.mjs",
@@ -1323,7 +1323,7 @@
     },
     {
       "file": "tests/voice-setup-policy.test.mjs",
-      "name": "Rev21 voice installer manifest contains only Node, Whisper, and recognition weights — no text LLM"
+      "name": "Rev21 voice installer manifest contains only Node, Whisper, and recognition weights \u2014 no text LLM"
     },
     {
       "file": "tests/voice-setup-policy.test.mjs",
@@ -1584,6 +1584,30 @@
     {
       "file": "tests/voice-conversation.test.mjs",
       "name": "Rev27 Stop and lost settlement do not restart microphone or retry the interrupted turn"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "Rev28 explicit owner VAD accepts only bounded local bin and rejects duplicate or standalone flags"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "Rev28 verified VAD configuration traverses the one HTTP controller without exposing model paths or bypassing consent"
+    },
+    {
+      "file": "tests/bundled-application.test.mjs",
+      "name": "Rev28 model allowance permits only the declared Silero VAD and its notice alongside multilingual STT"
+    },
+    {
+      "file": "tests/bundled-application.test.mjs",
+      "name": "Rev28 installs separately and keeps the prior release intact"
+    },
+    {
+      "file": "tests/speech-check.test.mjs",
+      "name": "Rev28 retained diagnostic rejects the old unrelated reference instead of reporting a false match"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev28 reactor shows actual owner audio activity and neutralizes on Stop, viewer, disconnect and reduced motion"
     }
   ]
 }

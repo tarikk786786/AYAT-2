@@ -60,7 +60,7 @@ async function mounted(t,config=null,voice=null,voiceRunner=undefined,tts=null,t
  const refresh=()=>vm.runInContext('refresh()',context);
  const text=()=>tree($('surface')).find(n=>n.tagName==='textarea');
  const c=(id,op,args={})=>l.command(owner,id,op,args);
- await connect(owner);return {l,owner,viewer,$,find,click,nav,connect,refresh,text,c};
+ await connect(owner);return {l,owner,viewer,$,find,click,nav,connect,refresh,text,c,evaluate:source=>vm.runInContext(source,context)};
 }
 test('R11 UI drafts survive new background events and are cleared on role switch',async t=>{
  const f=await mounted(t);await f.nav('Nexus');let a=f.text();a.value='unsaved Hindi हिंदी';a.oninput?.();
@@ -405,4 +405,15 @@ test('Rev27 voice output distinguishes a busy controller from a missing voice an
  const slot=f.l.reserveVoiceUpload(f.owner,'busy-voice');
  try{await f.click('Test selected female voice');assert.match(f.$('surface').textContent,/SPEECH_BUSY_OR_CANCELLED/);assert.doesNotMatch(f.$('surface').textContent,/EXACT_FEMALE_VOICE_UNAVAILABLE/)}finally{f.l.releaseVoiceUpload(slot)}
  await f.click('Test selected female voice');assert.match(f.$('surface').textContent,/SPEECH_SYNTHESIS_TIMEOUT/);assert.doesNotMatch(f.$('surface').textContent,/private diagnostic/);
+});
+
+test('Rev28 reactor shows actual owner audio activity and neutralizes on Stop, viewer, disconnect and reduced motion',async t=>{
+ const f=await mounted(t);const {evaluate,$}=f;
+ assert.equal($('reactor').attrs['data-mode'],'ready');assert.equal($('reactor').attrs['data-level'],'0');
+ evaluate("micDisplay={state:'MEASURING',level:.63};updateAudioDisplay()");assert.equal($('reactor').attrs['data-mode'],'listen');assert.equal($('reactor').attrs['data-level'],'4');
+ evaluate("micDisplay={state:'MUTED',level:.63};ttsDisplay='PLAYBACK_STARTED';updateReactor()");assert.equal($('reactor').attrs['data-mode'],'speak');assert.equal($('reactor').attrs['data-level'],'0');
+ evaluate("overview.stopped=true;updateReactor()");assert.equal($('reactor').attrs['data-mode'],'stopped');
+ await f.connect(f.viewer);assert.equal($('reactor').attrs['data-mode'],'ready');assert.equal($('reactor').attrs['data-level'],'0');
+ await $('disconnect').click();assert.equal($('reactor').attrs['data-mode'],'offline');
+ const css=readFileSync(new URL('../virtual/app.css',import.meta.url),'utf8');assert.match(css,/prefers-reduced-motion:reduce\)\{\.orb \*\{animation:none!important;transition:none!important/);assert.match(css,/body\[data-reduce-motion="true"\] \.orb \*/);
 });

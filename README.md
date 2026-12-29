@@ -1,7 +1,11 @@
-# AYAT-Next — Rev27 (interruption recovery and Windows speech diagnostics candidate)
+# AYAT-Next — Rev28 (lightweight reactor and speech detection candidate)
 An executable, offline integration project based on the exact Rev10 OpenClaw foundation and Rev12 contract laboratory. **This is a virtual edition, not the actual Windows AI assistant.** It deliberately disables live OpenClaw startup and real provider/connector actions. Rev14 adds explicitly requested browser-local microphone measurement and retained diagnostic WAV playback; neither is continuous voice or actual AI. No model download, account credentials, paid service, or npm installation is needed for the default virtual edition. Optional voice/model integrations require separately installed local resources.
 
 
+
+## Rev28 — verified tool selection and speech detection
+
+See [Rev28 research, speech, and visual upgrade](docs/REV28_TOOL_RESEARCH_AND_VAD.md). CPU Whisper b5907 uses a pinned Silero VAD speech-only model; the retained English diagnostic now uses its actual phrase. No offline chat LLM or second controller. The Windows and external-service acceptance gates remain closed.
 
 ## Rev27 — interruption recovery and deeper speech diagnostics
 

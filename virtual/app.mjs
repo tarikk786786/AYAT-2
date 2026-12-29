@@ -33,14 +33,31 @@ const tts=new SamplePlayback({load:async(signal,input)=>{
  if(!r.ok)throw Object.assign(Error('Local speech request failed'),{voiceReason:({409:'SPEECH_BUSY_OR_CANCELLED',429:'SPEECH_CAPACITY_LIMIT',403:'SPEECH_AUTHORIZATION_DENIED',504:'SPEECH_SYNTHESIS_TIMEOUT',502:'EXACT_FEMALE_VOICE_UNAVAILABLE'})[r.status]??'AUDIO_LOAD_OR_PLAYBACK_FAILED'});
  if(r.headers.get('Content-Type')!=='audio/wav'||r.headers.get('X-AYAT-Voice-Locale')!==input.locale||r.headers.get('X-AYAT-Voice-Gender')!=='Female')throw Error('Voice metadata mismatch');
  const b=await r.blob();if(b.size<44||b.size>964096)throw Error('Invalid speech WAV size');return b
-},makeAudio:url=>new Audio(url),prepareAudio:prepareSpeaker,makeURL:blob=>URL.createObjectURL(blob),dropURL:url=>URL.revokeObjectURL(url),notify:x=>{ttsDisplay=audioStatus(x);conversation?.speakerState(x.state,x.reason);if(ttsText)ttsText.textContent=ttsDisplay+' · exact female locale requested; sound quality unverified';if(voiceTestText)voiceTestText.textContent='Voice test: '+ttsDisplay}});
+},makeAudio:url=>new Audio(url),prepareAudio:prepareSpeaker,makeURL:blob=>URL.createObjectURL(blob),dropURL:url=>URL.revokeObjectURL(url),notify:x=>{ttsDisplay=audioStatus(x);updateReactor();conversation?.speakerState(x.state,x.reason);if(ttsText)ttsText.textContent=ttsDisplay+' · exact female locale requested; sound quality unverified';if(voiceTestText)voiceTestText.textContent='Voice test: '+ttsDisplay}});
 let micText=null,micBar=null,sampleText=null;
 let clipStatus='IDLE',clipStatusText=null;
 const clipPlayer=new SamplePlayback({load:async(_signal,clip)=>clip,makeAudio:url=>new Audio(url),prepareAudio:prepareSpeaker,makeURL:b=>URL.createObjectURL(b),dropURL:u=>URL.revokeObjectURL(u),notify:x=>{clipStatus=audioStatus(x);if(clipStatusText)clipStatusText.textContent='Local clip playback: '+clipStatus}});
 let captureText=null,conversationMicText=null,conversationMicBar=null,captureDisplay={state:'IDLE',level:0,seconds:0};
 const capture=new LocalCapture({getStream:getMicStream,createContext:()=>new AudioContext(),makeNode:c=>new AudioWorkletNode(c,'ayat-capture',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]}),notify:x=>{const changed=captureDisplay.state!==x.state;captureDisplay=x;conversation?.captureState(x.state,x.reason);if(changed)Promise.resolve().then(()=>{if(tab==='Core')renderSurface()});updateAudioDisplay();if(captureText)captureText.textContent=audioStatus(x)+' · '+x.seconds.toFixed(1)+' s · '+Math.round(x.level*100)+'% RMS'},onClip:bytes=>{if(conversation?.active){const clip=new Blob([bytes],{type:'audio/wav'});bytes.fill(0);void conversation.clip(clip);return}if(audioAllowed()&&tab==='Core'){voiceFile=new Blob([bytes],{type:'audio/wav'});voiceNotice=overview?.fileSpeech?.enabled?'Microphone clip prepared locally. Play it to check audio or click Transcribe to consent; no audio sent yet.':'Microphone clip prepared locally. Play to verify microphone and speaker. Configure the local STT decoder before transcription.';renderSurface()}bytes.fill(0)}});
 let voiceFile=null,voiceLanguage='hi-IN',voiceReview='',voiceJob=null,voiceNotice='Choose a local PCM WAV file.';
-function updateAudioDisplay(){const c=$('companionMic');if(c)c.textContent=micDisplay.state==='MEASURING'?'Meter measuring':captureDisplay.state==='RECORDING'?'Recording':'Off / not verified';if(micText)micText.textContent=audioStatus(micDisplay)+' · '+Math.round(micDisplay.level*100)+'% RMS';if(micBar)micBar.value=micDisplay.level;if(sampleText)sampleText.textContent=sampleDisplay+' · retained English diagnostic, not target live voice';if(conversationMicText)conversationMicText.textContent=audioStatus(captureDisplay)+' · '+captureDisplay.seconds.toFixed(1)+' s · '+Math.round(captureDisplay.level*100)+'% RMS';if(conversationMicBar)conversationMicBar.value=captureDisplay.level}
+let reactorView='';
+function updateReactor(){
+ const live=audioAllowed(),record=live&&captureDisplay.state==='RECORDING',meter=live&&micDisplay.state==='MEASURING';
+ let mode='offline',label='DISCONNECTED',level=0;
+ if(p.status==='FIXTURE_CONNECTED'&&overview){
+  mode=overview.stopped?'stopped':'ready';label=overview.stopped?'STOPPED':'READY';
+  if(live){
+   if(record||meter){mode='listen';label=record?'LISTENING':'MIC METER';const measured=record?captureDisplay.level:micDisplay.level;level=Number.isFinite(measured)?Math.max(0,Math.min(5,Math.ceil(measured*5))):0}
+   else if(ttsDisplay==='PLAYBACK_STARTED'||conversationDisplay.phase==='SPEAKING'){mode='speak';label='SPEAKING'}
+   else if(conversationDisplay.active){mode=['RECOGNIZING','THINKING','PREPARING_SPEECH'].includes(conversationDisplay.phase)?'process':'ready';label=conversationDisplay.phase.replaceAll('_',' ')}
+   else if(overview.compute&&overview.compute!=='IDLE'){mode='process';label='PROCESSING'}
+  }
+ }
+ const next=mode+':'+level+':'+label;
+ if(next===reactorView)return;reactorView=next;
+ $('reactor').setAttribute('data-mode',mode);$('reactor').setAttribute('data-level',String(level));$('companionVoice').textContent=label;
+}
+function updateAudioDisplay(){updateReactor();const c=$('companionMic');if(c)c.textContent=micDisplay.state==='MEASURING'?'Meter measuring':captureDisplay.state==='RECORDING'?'Recording':'Off / not verified';if(micText)micText.textContent=audioStatus(micDisplay)+' · '+Math.round(micDisplay.level*100)+'% RMS';if(micBar)micBar.value=micDisplay.level;if(sampleText)sampleText.textContent=sampleDisplay+' · retained English diagnostic, not target live voice';if(conversationMicText)conversationMicText.textContent=audioStatus(captureDisplay)+' · '+captureDisplay.seconds.toFixed(1)+' s · '+Math.round(captureDisplay.level*100)+'% RMS';if(conversationMicBar)conversationMicBar.value=captureDisplay.level}
 function clearVoice(){clipPlayer.stop();capture.cancel();if(voiceJob){voiceJob.controller.abort();voiceJob=null}voiceFile=null;voiceReview='';voiceNotice='Choose a local PCM WAV file.'}
 function stopAudio(){voiceInventoryJob?.controller.abort();voiceInventoryJob=null;if(conversation?.active)conversation.stop();mic.stop();sample.stop();tts.stop();ttsDraft='';clearVoice()}
 async function startFileStt(){
@@ -133,7 +150,7 @@ function synthesisPanel(){
 }
 function voicePanel(){
  const recordEnabled=audioAllowed(),enabled=recordEnabled&&overview?.fileSpeech?.enabled===true;
- const panel=el('div',undefined,'item');panel.append(el('b','Local speech file'),el('small',(overview?.fileSpeech?.state??'DISABLED')+' · '+(enabled?'Owner-configured decoder; accuracy unverified. Select a 16 kHz mono PCM16 WAV, under 30 seconds.':'Decoder disabled or unavailable; local microphone recording and playback remain available. No audio sent.')));
+ const panel=el('div',undefined,'item');panel.append(el('b','Local speech file'),el('small',(overview?.fileSpeech?.state??'DISABLED')+' · '+(enabled?(overview.fileSpeech.vad==='SILERO_DECODER_CONFIGURED_UNVERIFIED'?'Silero decoder VAD configured; accuracy unverified. ':'Owner-configured decoder; accuracy unverified. ')+'Select a 16 kHz mono PCM16 WAV, under 30 seconds.':'Decoder disabled or unavailable; local microphone recording and playback remain available. No audio sent.')));
  const file=el('input');file.type='file';file.accept='.wav,audio/wav';file.setAttribute('aria-label','Select local speech WAV');file.disabled=!enabled||!!voiceJob;
  file.onchange=()=>{capture.cancel();voiceReview='';voiceFile=null;const f=file.files?.[0];if(!f||!Number.isFinite(f.size)||f.size<=0||f.size>964096||!(/\.wav$/i.test(f.name??''))){voiceNotice='Select a bounded WAV file.'}else{voiceFile=f;voiceNotice='WAV selected; click Transcribe to consent.'}renderSurface()};
  const locale=el('select');locale.setAttribute('aria-label','Speech language');locale.disabled=!enabled||!!voiceJob;
@@ -401,7 +418,7 @@ function renderCompanion(){
  const active=canWrite()&&!overview?.stopped;
  const lines=[['Controller',p.status==='FIXTURE_CONNECTED'?'Local session connected':p.status.replaceAll('_',' ')],['Pipeline',p.status==='FIXTURE_CONNECTED'?(overview?.stopped?'STOPPED':overview?.compute??'IDLE').replaceAll('_',' '):'DISCONNECTED'],['Local STT',overview?.fileSpeech?.enabled?'Configured · unverified':'Disabled'],['AI model',overview?.inference?.enabled?(overview.inference.mode==='online-router'?'Online router · ':'Local · ')+(({LOCAL_TEXT_RECEIVED_UNVERIFIED:'Response received · unverified',LOCAL_INFERENCE_RUNNING:'Processing',ROUTER_CONFIGURED_UNVERIFIED:'Configured · unverified'})[overview.inference.state]??overview.inference.state):'Not connected'],['Female speech',overview?.femaleSpeech?.enabled?'Configured · unverified':'Disabled'],['Browser frame',previewURL?'Frame received':overview?.liveBrowser?.enabled?'Configured · awaiting lease':'Disabled'],['MCP',overview?.localMcp?.enabled?'Configured · discover first':'Disabled'],['External accounts','Not authorized'],['Automation',overview?.automationPaused?'Paused':active?'Local fixture scheduler':'Blocked']];
  for(const [label,value] of lines){const row=el('div',undefined,'status-row');row.append(el('span',label),el('b',value));host.append(row)}
- $('companionVoice').textContent=overview?.stopped?'STOPPED':conversationDisplay.active?conversationDisplay.phase:captureDisplay.state==='RECORDING'?'RECORDING':ttsDisplay==='PLAYBACK_STARTED'?'SPEAKING':overview?.voice?.state??'DISCONNECTED';updateAudioDisplay()
+ updateAudioDisplay()
 }
 function filters(){$('filters').replaceChildren(...Object.keys(groups).map(n=>button(n,()=>{filter=n;filters();renderPulse()},filter===n,false)))}
 function render(){document.body.setAttribute('data-app-connected',String(overview?.applicationMode===true&&p.status==='FIXTURE_CONNECTED'));document.body.setAttribute('data-theme',overview?.appearance?.theme??'dark');document.body.setAttribute('data-reduce-motion',String(overview?.appearance?.reducedMotion===true));renderSurface();renderPulse()}

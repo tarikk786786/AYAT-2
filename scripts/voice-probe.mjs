@@ -5,9 +5,10 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {performance} from 'node:perf_hooks';
+import {retainedEnglishReference} from '../host/probes.mjs';
 import {readWav,writeWav,rms,splitFrames,VoicePipeline,silence,voiceScenario,FRAME_MS} from '../virtual/voice-pipeline.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url)),out=join(root,'docs','gate','verification'),dir=mkdtempSync(join(tmpdir(),'ayat-voice-probe-'));
-const text='Hello Tarik. This is an offline female voice diagnostic. You can interrupt this test sentence.';
+const text=retainedEnglishReference;
 const report={scope:'actual local speech file synthesis and PCM analysis, no physical playback or microphone',voiceId:'slt',language:'English US diagnostic only',inputText:text,realMicrophone:false,realPlayback:false,realAIModel:false,realWakeWord:false,tts:{state:'BLOCKED'},stt:{state:'BLOCKED'},pcm:{state:'BLOCKED'}};
 function ff(args){return spawnSync('ffmpeg',['-nostdin','-hide_banner','-loglevel','error',...args],{cwd:dir,encoding:'utf8',timeout:20000,maxBuffer:2*1024*1024,windowsHide:true})}
 const round=x=>Number(x.toFixed(2));

@@ -2,7 +2,7 @@
 param(
  [Parameter(Mandatory=$true)][ValidateSet('CheckOwner','Shortcut')][string]$Mode,
  [string]$LaunchPath,
- [ValidateSet('Rev24','Rev25','Rev26','Rev27')][string]$Version='Rev24'
+ [ValidateSet('Rev24','Rev25','Rev26','Rev27','Rev28')][string]$Version='Rev24'
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -15,7 +15,7 @@ $menu=[Environment]::GetFolderPath('Programs')
 if (-not $menu -or -not (Test-Path -LiteralPath $menu -PathType Container)) { throw 'User Start menu folder unavailable.' }
 $path=Join-Path $menu ('AYAT Next ' + $Version + '.lnk')
 $shell=New-Object -ComObject WScript.Shell
-if (Test-Path -LiteralPath $path) { if ($Version -ceq 'Rev24') { Write-Output 'Existing AYAT Next Rev24 shortcut preserved.' } elseif ($Version -ceq 'Rev25') { Write-Output 'Existing AYAT Next Rev25 shortcut preserved.' } elseif ($Version -ceq 'Rev26') { Write-Output 'Existing AYAT Next Rev26 shortcut preserved.' } else { Write-Output 'Existing AYAT Next Rev27 shortcut preserved.' }; exit 0 }
+if (Test-Path -LiteralPath $path) { if ($Version -ceq 'Rev24') { Write-Output 'Existing AYAT Next Rev24 shortcut preserved.' } elseif ($Version -ceq 'Rev25') { Write-Output 'Existing AYAT Next Rev25 shortcut preserved.' } elseif ($Version -ceq 'Rev26') { Write-Output 'Existing AYAT Next Rev26 shortcut preserved.' } elseif ($Version -ceq 'Rev27') { Write-Output 'Existing AYAT Next Rev27 shortcut preserved.' } else { Write-Output 'Existing AYAT Next Rev28 shortcut preserved.' }; exit 0 }
 $link=$shell.CreateShortcut($path)
 $link.TargetPath=$LaunchPath
 $link.WorkingDirectory=[IO.Path]::GetDirectoryName($LaunchPath)

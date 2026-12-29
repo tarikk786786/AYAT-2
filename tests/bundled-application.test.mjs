@@ -14,7 +14,7 @@ function mockRuntime(root){
 }
 test('Rev24 runtime pins contain actual publisher-derived Windows CPU files, one STT weight and notices only',()=>{
  const m=JSON.parse(readFileSync(new URL('../installer/runtime-pins.json',import.meta.url)));
- const files=validatePinSet(m);assert.equal(files.length,17);assert.ok(files.reduce((n,f)=>n+f.bytes,0)>235000000);
+ const files=validatePinSet(m);assert.equal(files.length,19);assert.ok(files.reduce((n,f)=>n+f.bytes,0)>235000000);
  assert.equal(files.find(f=>f.path==='models/ggml-base.bin').sha256,'60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe');
  assert.ok(files.some(f=>f.path==='licenses/Node-LICENSE.txt'));assert.ok(files.some(f=>f.path==='licenses/Whisper-LICENSE.txt'));
  assert.ok(m.assets.every(a=>/^[a-f0-9]{64}$/.test(a.sha256)&&a.source.startsWith('https://')));
@@ -58,7 +58,7 @@ test('Rev24 installed launcher always passes exact bundled speech paths and sepa
  const root=join('space path','AYAT'),work=join('personal','workspace'),sys=join('System root','Windows');
  const plan=launchPlan(root,work,sys);
  assert.equal(plan.command,join(root,'runtime','node','node.exe'));assert.equal(plan.cwd,work);
- assert.deepEqual(plan.args,[join(root,'app','virtual','main.mjs'),'--desktop','--owner-local-stt',join(root,'runtime','whisper','whisper-cli.exe'),join(root,'runtime','models','ggml-base.bin'),'--owner-windows-tts',join(sys,'System32','WindowsPowerShell','v1.0','powershell.exe')]);
+ assert.deepEqual(plan.args,[join(root,'app','virtual','main.mjs'),'--desktop','--owner-local-stt',join(root,'runtime','whisper','whisper-cli.exe'),join(root,'runtime','models','ggml-base.bin'),'--owner-local-vad',join(root,'runtime','models','ggml-silero-v6.2.0.bin'),'--owner-windows-tts',join(sys,'System32','WindowsPowerShell','v1.0','powershell.exe')]);
  assert.deepEqual(launchPlan(root,work,sys,{textOnly:true}).args,[plan.args[0],'--desktop']);
 });
 test('Rev24 complete Windows package launches bundled Node directly and installs normal-user version only with explicit confirmation',()=>{
@@ -106,4 +106,18 @@ test('Rev27 versioned installer preserves every previous revision and the Check 
  for(const [i,v] of ['Rev24','Rev25','Rev26','Rev27'].entries())assert.equal(readFileSync(join(base,v,'app','identity'),'utf8'),'bundle'+i);
  const command=readFileSync(new URL('../installer/Check-AYAT.cmd',import.meta.url),'utf8');
  assert.match(command,/set "AYAT_CHECK_RESULT=%ERRORLEVEL%"/);assert.match(command,/exit \/b %AYAT_CHECK_RESULT%/);
+});
+
+test('Rev28 model allowance permits only the declared Silero VAD and its notice alongside multilingual STT',()=>{
+ const m=JSON.parse(readFileSync(new URL('../installer/runtime-pins.json',import.meta.url)));
+ assert.equal(m.vadModel,'models/ggml-silero-v6.2.0.bin');assert.equal(m.files.find(f=>f.path===m.vadModel).sha256,'2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987');
+ assert.throws(()=>validatePinSet({...m,files:m.files.filter(f=>f.path!=='licenses/Silero-LICENSE.txt')}),/VAD/);
+ assert.throws(()=>validatePinSet({...m,vadModel:undefined}),/VAD/);
+ assert.throws(()=>validatePinSet({...m,files:[...m.files,{...m.files[0],path:'models/chat-llm.bin'}]}),/Unexpected model/);
+});
+test('Rev28 installs separately and keeps the prior release intact',async t=>{
+ const root=temp(t),base=join(root,'Apps'),old=mockPackage(root),newer=mockPackage(root,'rev28');
+ const a=await installBundle(old,base,mockVerify,'Rev27'),b=await installBundle(newer,base,mockVerify,'Rev28');
+ assert.notEqual(a.path,b.path);assert.equal(readFileSync(join(a.path,'app','identity'),'utf8'),'bundle');
+ assert.equal((await installBundle(newer,base,mockVerify,'Rev28')).reused,true)
 });
