@@ -1,0 +1,17 @@
+{
+  "identity": {
+    "name": "AYAT",
+    "edition": "Super Genius Edition",
+    "creator": "Tarik Islam"
+  },
+  "runtime": {
+    "cost_mandatory_inr": 0,
+    "offline_deterministic_enabled": true,
+    "remote_access_enabled": false
+  },
+  "ui": {
+    "theme": "dark_violet",
+    "reduced_motion": false,
+    "font_scale_pct": 100
+  }
+}
