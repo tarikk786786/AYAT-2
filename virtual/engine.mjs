@@ -25,7 +25,7 @@ export class VirtualEngine extends Lab{
   const tts=synthesis?synthesisConfig(synthesis.binary,{timeoutMs:synthesis.timeoutMs}):null;
   const browserChecked=browserAdapter?browserConfig(browserAdapter.port,browserAdapter.target,{timeoutMs:browserAdapter.timeoutMs}):null;
   const mcpChecked=mcpAdapter?mcpConfig(mcpAdapter.binary,mcpAdapter.entry,mcpAdapter.protocol,{timeoutMs:mcpAdapter.timeoutMs,readOnlyTool:mcpAdapter.readOnlyTool}):null;
-  super(path,clock);this.mcpAdapter=mcpChecked;this.mcpJob=null;this.mcpStage=null;this.mcpIds=new Set();this.mcpState=mcpChecked?'CONFIGURED_UNVERIFIED':'DISABLED';this.browserAdapter=browserChecked;this.browserRunner=browserRunner;this.frameJob=null;this.frameLast=-Infinity;this.frameObservedEpoch=null;this.ttsConfig=tts;this.ttsRunner=synthesisRunner;this.ttsState=tts?'CONFIGURED_UNVERIFIED':'DISABLED';this.ttsJob=null;this.ttsIds=new Set();this.sttConfig=speech;this.sttRunner=voiceRunner;this.sttState=speech?'CONFIGURED_UNVERIFIED':'DISABLED';this.sttJob=null;this.sttGeneration=0;this.sttIds=new Set();this.inferenceConfig=checked;this.inferenceState=checked?'CONFIGURED_UNVERIFIED':'DISABLED';this.inferenceJob=null;this.inferenceIds=new Set();this.routerJob=null;this.routerStage=null;this.routerExpiry=null;this.routerPrincipal=null;this.closed=false;this.provider=new DatabaseSync(providerPath);
+  super(path,clock);this.mcpAdapter=mcpChecked;this.mcpJob=null;this.mcpStage=null;this.mcpIds=new Set();this.mcpState=mcpChecked?'CONFIGURED_UNVERIFIED':'DISABLED';this.browserAdapter=browserChecked;this.browserRunner=browserRunner;this.frameJob=null;this.frameLast=-Infinity;this.frameObservedEpoch=null;this.ttsConfig=tts;this.ttsRunner=synthesisRunner;this.ttsState=tts?'CONFIGURED_UNVERIFIED':'DISABLED';this.ttsJob=null;this.ttsIds=new Set();this.sttConfig=speech;this.sttRunner=voiceRunner;this.sttState=speech?'CONFIGURED_UNVERIFIED':'DISABLED';this.sttJob=null;this.voiceUpload=null;this.sttGeneration=0;this.sttIds=new Set();this.inferenceConfig=checked;this.inferenceState=checked?'CONFIGURED_UNVERIFIED':'DISABLED';this.inferenceJob=null;this.inferenceIds=new Set();this.routerJob=null;this.routerStage=null;this.routerExpiry=null;this.routerPrincipal=null;this.closed=false;this.provider=new DatabaseSync(providerPath);
   this.provider.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY,hash TEXT NOT NULL,receipt TEXT NOT NULL)');
   this.db.exec('CREATE TABLE IF NOT EXISTS objects(type TEXT NOT NULL,id TEXT NOT NULL,version INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(type,id)); CREATE TABLE IF NOT EXISTS tombstones(type TEXT NOT NULL,id TEXT NOT NULL,version INTEGER NOT NULL,PRIMARY KEY(type,id));');
   // Persist only the privacy fence; ephemeral lease ownership/epoch rotates on restart.
@@ -46,15 +46,25 @@ export class VirtualEngine extends Lab{
   // Any prepared dispatch surviving a crash is ambiguous, never automatically retried.
   this.tx(()=>{for(const e of this.db.prepare("SELECT id FROM effects WHERE state='DISPATCHED'").all()){this.db.prepare("UPDATE effects SET state='UNKNOWN' WHERE id=?").run(e.id);this.emit('effect.changed',{effectId:e.id,state:'UNKNOWN',reason:'restart reconciliation required'});this.effectTask(e.id,'UNKNOWN')}});
  }
- close(){this.closed=true;this.clearRouterStage();this.routerJob?.controller.abort();if(this.inferenceConfig?.mode==='online-router')this.inferenceConfig=null;this.mcpJob?.controller.abort();this.frameJob?.controller.abort();this.ttsJob?.controller.abort();this.sttJob?.controller.abort();this.inferenceJob?.controller.abort();this.provider.close();super.close()}
- revoke(token){const p=this.tokens.get(token);if(p&&(this.routerStage?.principal===p.id||this.routerJob?.principal===p.id||this.routerPrincipal===p.id))this.clearRouter('CANCELLED_REVOKED');if(p&&this.inferenceJob?.principal===p.id)this.cancelInference('CANCELLED_REVOKED');if(p&&this.sttJob?.principal===p.id)this.cancelStt('CANCELLED_REVOKED');if(p&&this.ttsJob?.principal===p.id)this.cancelTts('CANCELLED_REVOKED');if(p&&this.frameJob?.principal===p.id)this.cancelFrame();if(p&&(this.mcpJob?.principal===p.id||this.mcpStage?.principal===p.id))this.cancelMcp('CANCELLED_REVOKED');super.revoke(token)}
+ close(){this.closed=true;this.voiceUpload=null;this.clearRouterStage();this.routerJob?.controller.abort();if(this.inferenceConfig?.mode==='online-router')this.inferenceConfig=null;this.mcpJob?.controller.abort();this.frameJob?.controller.abort();this.ttsJob?.controller.abort();this.sttJob?.controller.abort();this.inferenceJob?.controller.abort();this.provider.close();super.close()}
+ revoke(token){const p=this.tokens.get(token);if(p&&(this.routerStage?.principal===p.id||this.routerJob?.principal===p.id||this.routerPrincipal===p.id))this.clearRouter('CANCELLED_REVOKED');if(p&&this.inferenceJob?.principal===p.id)this.cancelInference('CANCELLED_REVOKED');if(p&&(this.sttJob?.principal===p.id||this.voiceUpload?.principal===p.id))this.cancelStt('CANCELLED_REVOKED');if(p&&this.ttsJob?.principal===p.id)this.cancelTts('CANCELLED_REVOKED');if(p&&this.frameJob?.principal===p.id)this.cancelFrame();if(p&&(this.mcpJob?.principal===p.id||this.mcpStage?.principal===p.id))this.cancelMcp('CANCELLED_REVOKED');super.revoke(token)}
+ computeState(role='owner'){
+  if(role!=='owner')return 'OWNER_ONLY';
+  return this.voiceUpload?'VOICE_UPLOAD':this.sttJob?'RECOGNIZING':this.inferenceJob?'THINKING':this.ttsJob?'VOICE_OUTPUT_OR_INVENTORY':this.mcpJob?'MCP_WORK':this.routerJob?'ROUTER_DISCOVERY':'IDLE'
+ }
+ computeBusy(){return this.computeState()!=='IDLE'}
+ reserveVoiceUpload(token,id){
+  const p=this.auth(token,['owner']);this.active();expect(!this.computeBusy(),409,'one local compute job at a time');
+  const slot={principal:p.id,id,epoch:this.meta('epoch'),generation:this.sttGeneration};this.voiceUpload=slot;return slot
+ }
+ releaseVoiceUpload(slot){if(this.voiceUpload!==slot)return false;this.voiceUpload=null;return true}
  mcpStatus(role){return role==='owner'?{enabled:!!this.mcpAdapter,state:this.mcpState,protocol:this.mcpAdapter?.protocol??null,readOnlyTool:this.mcpAdapter?.readOnlyTool??null,productionCertified:false}:{enabled:false,state:'OWNER_ONLY',productionCertified:false}}
  mcpEvent(state){this.mcpState=state;if(!this.closed)this.emit('connector.changed',{kind:'LOCAL_MCP_DISCOVERY',state,productionCertified:false})}
  cancelMcp(state='CANCELLED'){this.mcpStage=null;if(!this.mcpJob||this.mcpJob.controller.signal.aborted)return false;this.mcpJob.controller.abort();this.mcpEvent(state);return true}
  async inspectMcp(token,id,clientSignal){
   const p=this.auth(token,['owner']);this.active();expect(this.mcpAdapter,409,'local MCP discovery disabled');
   expect(validId(id)&&!this.mcpIds.has(id)&&this.mcpIds.size<4096,409,'invalid or duplicate MCP request ID');
-  expect(!this.mcpJob&&!this.sttJob&&!this.inferenceJob&&!this.ttsJob&&!clientSignal?.aborted,409,'one local compute job at a time');
+  expect(!this.computeBusy()&&!clientSignal?.aborted,409,'one local compute job at a time');
   this.mcpIds.add(id);const job={principal:p.id,controller:new AbortController(),epoch:Number(this.meta('epoch'))};this.mcpJob=job;
   const cancel=()=>{if(this.mcpJob===job)this.cancelMcp('CANCELLED_CLIENT')};clientSignal?.addEventListener('abort',cancel,{once:true});
   try{this.mcpEvent('MCP_DISCOVERY_RUNNING');const out=await discoverMcp(this.mcpAdapter,job.controller.signal);
@@ -66,7 +76,7 @@ export class VirtualEngine extends Lab{
  stageMcp(token,tool,args){
   const p=this.auth(token,['owner']);this.active();expect(!this.browser.privacy,409,'private mode blocks MCP calls');
   expect(typeof tool==='string'&&this.mcpAdapter?.readOnlyTool===tool,403,'tool not explicitly allowlisted');
-  expect(!this.mcpJob&&!this.sttJob&&!this.inferenceJob&&!this.ttsJob,409,'one local compute job at a time');
+  expect(!this.computeBusy(),409,'one local compute job at a time');
   const clean=callArguments(args),id=randomUUID(),epoch=this.meta('epoch'),expires=this.clock()+30000;
   const hash=digest({id,epoch,tool,args:clean,expires});
   this.mcpStage={principal:p.id,id,hash,tool,args:clean,epoch,expires};
@@ -80,7 +90,7 @@ export class VirtualEngine extends Lab{
  async confirmMcp(token,id,hash,clientSignal){
   const p=this.auth(token,['owner']);this.active();const a=this.mcpStage;
   expect(!this.browser.privacy&&a&&a.principal===p.id&&a.id===id&&a.hash===hash&&a.expires>this.clock()&&a.epoch===this.meta('epoch'),409,'missing, stale or mismatched one-time MCP approval');
-  expect(!this.mcpJob&&!this.sttJob&&!this.inferenceJob&&!this.ttsJob&&!clientSignal?.aborted,409,'one local compute job at a time');
+  expect(!this.computeBusy()&&!clientSignal?.aborted,409,'one local compute job at a time');
   this.mcpStage=null;const job={principal:p.id,controller:new AbortController(),epoch:a.epoch};this.mcpJob=job;
   const cancel=()=>{if(this.mcpJob===job)this.cancelMcp('CANCELLED_CLIENT')};clientSignal?.addEventListener('abort',cancel,{once:true});
   try{
@@ -138,7 +148,7 @@ export class VirtualEngine extends Lab{
  }
  async voiceInventory(token,clientSignal){
   const p=this.auth(token,['owner']);this.active();expect(this.ttsConfig,409,'Windows female voices not configured');
-  expect(!this.ttsJob&&!this.sttJob&&!this.inferenceJob&&!this.mcpJob&&!clientSignal?.aborted,409,'one local compute job at a time');
+  expect(!this.computeBusy()&&!clientSignal?.aborted,409,'one local compute job at a time');
   const job={principal:p.id,controller:new AbortController(),epoch:this.meta('epoch')};this.ttsJob=job;const cancel=()=>job.controller.abort();clientSignal?.addEventListener('abort',cancel,{once:true});
   try{const voices=await listFemaleVoices(this.ttsConfig,job.controller.signal,this.ttsRunner);this.auth(token,['owner']);expect(!this.closed&&!job.controller.signal.aborted&&this.meta('epoch')===job.epoch&&this.meta('stop')==='0',409,'voice inventory cancelled');return {voices,productionCertified:false}}
   finally{clientSignal?.removeEventListener('abort',cancel);if(this.ttsJob===job)this.ttsJob=null}
@@ -148,7 +158,7 @@ export class VirtualEngine extends Lab{
   expect(this.ttsConfig,409,'local female synthesis not enabled');
   expect(validId(id),400,'invalid synthesis request ID');
   expect(!clientSignal?.aborted,409,'speech synthesis cancelled');
-  expect(!this.ttsJob&&!this.sttJob&&!this.inferenceJob&&!this.mcpJob,409,'one local compute job at a time');
+  expect(!this.computeBusy(),409,'one local compute job at a time');
   expect(!this.ttsIds.has(id)&&this.ttsIds.size<4096,409,'duplicate synthesis request or session limit reached');
   this.ttsIds.add(id);const job={principal:p.id,controller:new AbortController(),epoch:Number(this.meta('epoch'))};this.ttsJob=job;
   const cancel=()=>{if(this.ttsJob===job)this.cancelTts('CANCELLED_CLIENT')};clientSignal?.addEventListener('abort',cancel,{once:true});
@@ -162,7 +172,7 @@ export class VirtualEngine extends Lab{
  sttStatus(role){return role==='owner'?{state:this.sttState,enabled:!!this.sttConfig,productionCertified:false}:{state:'OWNER_ONLY',enabled:false,productionCertified:false}}
  sttEvent(state){this.sttState=state;if(!this.closed)this.emit('voice.state',{kind:'LOCAL_FILE_STT',state,productionCertified:false,capture:false,playback:false,accuracyVerified:false})}
  cancelStt(state='CANCELLED'){
-  this.sttGeneration++;
+  this.sttGeneration++;this.voiceUpload=null;
   if(!this.sttJob||this.sttJob.controller.signal.aborted)return false;
   this.sttJob.controller.abort();this.sttEvent(state);return true
  }
@@ -171,7 +181,7 @@ export class VirtualEngine extends Lab{
   expect(this.sttConfig,409,'local file STT not enabled; start with explicit owner option');
   expect(validId(id),400,'invalid voice request ID');
   expect(!clientSignal?.aborted,409,'voice request cancelled');
-  expect(!this.sttJob&&!this.inferenceJob&&!this.ttsJob&&!this.mcpJob,409,'one local compute job at a time');
+  expect(!this.computeBusy(),409,'one local compute job at a time');
   expect(!this.sttIds.has(id)&&this.sttIds.size<4096,409,'duplicate voice request or session limit reached');
   this.sttIds.add(id);
   const job={principal:p.id,controller:new AbortController(),epoch:Number(this.meta('epoch'))};this.sttJob=job;
@@ -194,7 +204,7 @@ export class VirtualEngine extends Lab{
  }
  async routerModels(token,port,key,clientSignal){
   const p=this.auth(token,['owner']);this.active();
-  expect(!this.inferenceJob&&!this.sttJob&&!this.ttsJob&&!this.mcpJob&&!this.routerJob&&!clientSignal?.aborted,409,'Wait for current work to finish.');
+  expect(!this.computeBusy()&&!clientSignal?.aborted,409,'Wait for current work to finish.');
   expect(this.inferenceConfig?.mode!=='online-router',409,'Disconnect the current online router first.');
   const cfg=routerConfig(port,key);this.clearRouterStage();
   const job={principal:p.id,controller:new AbortController(),epoch:this.meta('epoch'),fence:this.audioFence('owner')};this.routerJob=job;
@@ -212,7 +222,7 @@ export class VirtualEngine extends Lab{
   const p=this.auth(token,['owner']);this.active();const a=this.routerStage;
   expect(approved===true,403,'Confirm provider forwarding and zero-cost routing first.');
   expect(a&&a.id===id&&a.principal===p.id&&a.expires>this.clock()&&a.fence===this.audioFence('owner')&&a.models.includes(model),409,'Select an exact model from a current router catalog.');
-  expect(!this.inferenceJob&&!this.sttJob&&!this.ttsJob&&!this.mcpJob&&!this.routerJob,409,'Wait for current work to finish.');
+  expect(!this.computeBusy(),409,'Wait for current work to finish.');
   this.inferenceConfig=Object.freeze({...a.config,model});this.routerPrincipal=p.id;this.clearRouterStage();this.cancelStt('ROUTE_CHANGED');this.inferenceEvent('ROUTER_CONFIGURED_UNVERIFIED');
   return this.inferenceStatus('owner')
  }
@@ -229,7 +239,7 @@ export class VirtualEngine extends Lab{
   expect(audioFence===undefined||audioFence===this.audioFence(p.role),409,'voice turn cancelled; audio fence changed');
   expect(validId(id),400,'invalid inference request ID');text=validatePrompt(text);
   expect(!clientSignal?.aborted,409,'local inference cancelled');
-  expect(!this.inferenceJob&&!this.sttJob&&!this.ttsJob&&!this.mcpJob&&!this.routerJob,409,'one local compute job at a time');
+  expect(!this.computeBusy(),409,'one local compute job at a time');
   expect(!this.inferenceIds.has(id),409,'duplicate inference request; use a new ID for explicit retry');
   expect(this.inferenceIds.size<4096,409,'local inference session limit reached; restart for new session');
   this.inferenceIds.add(id);
@@ -463,7 +473,7 @@ export class VirtualEngine extends Lab{
  overviewIfChanged(token,stream,cursor){
   const principal=this.auth(token,['owner','viewer']),current=this.streamId(principal);
   const n=this.db.prepare("SELECT COUNT(*) AS n FROM events WHERE (?='owner' OR visibility='paired')").get(principal.role).n;
-  if(stream===current&&cursor===n)return {unchanged:true,stream:current,highWater:n,fixture:true,stopped:this.meta('stop')!=='0',audioFence:this.audioFence(principal.role),liveBrowser:this.browserStatus(principal)};
+  if(stream===current&&cursor===n)return {unchanged:true,stream:current,highWater:n,fixture:true,stopped:this.meta('stop')!=='0',audioFence:this.audioFence(principal.role),compute:this.computeState(principal.role),liveBrowser:this.browserStatus(principal)};
   return this.overview(token)
  }
  overview(token){const snap=this.snapshot(token),automation=this.automationSetting(),role=this.auth(token,['owner','viewer']).role;
@@ -471,5 +481,5 @@ export class VirtualEngine extends Lab{
   if(role==='owner')for(const r of this.db.prepare("SELECT k,v,version FROM settings WHERE k IN ('appearance.theme','appearance.reduced_motion')").all()){
    if(r.k==='appearance.theme'){appearance.theme=decode(r.v);appearance.themeVersion=r.version}else{appearance.reducedMotion=decode(r.v);appearance.motionVersion=r.version}
   }
-  return {...snap,appearance,audioFence:this.audioFence(role),liveBrowser:this.browserStatus(this.auth(token,['owner','viewer'])),localMcp:this.mcpStatus(role),inference:this.inferenceStatus(role),fileSpeech:this.sttStatus(role),femaleSpeech:this.ttsStatus(role),stopped:this.meta('stop')!=='0',voice:{state:this.meta('voiceFixtureState'),capture:false,playback:false,realSTT:false,realTTS:false,fixture:true},effects,automationPaused:automation.paused,automationVersion:automation.version,objects:this.objects(token),workflowCatalog:workflows.map(w=>({id:w.id,name:w.name,gate:w.gate,effect:w.effect})),role:this.auth(token,['owner','viewer']).role,mode:'VIRTUAL_ONLY'}}
+  return {...snap,appearance,audioFence:this.audioFence(role),compute:this.computeState(role),liveBrowser:this.browserStatus(this.auth(token,['owner','viewer'])),localMcp:this.mcpStatus(role),inference:this.inferenceStatus(role),fileSpeech:this.sttStatus(role),femaleSpeech:this.ttsStatus(role),stopped:this.meta('stop')!=='0',voice:{state:this.meta('voiceFixtureState'),capture:false,playback:false,realSTT:false,realTTS:false,fixture:true},effects,automationPaused:automation.paused,automationVersion:automation.version,objects:this.objects(token),workflowCatalog:workflows.map(w=>({id:w.id,name:w.name,gate:w.gate,effect:w.effect})),role:this.auth(token,['owner','viewer']).role,mode:'VIRTUAL_ONLY'}}
 }

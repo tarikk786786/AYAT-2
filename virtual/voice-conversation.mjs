@@ -54,7 +54,7 @@ export class VoiceConversation{
    const ok=await this.speak(reply.slice(0,500),this.locale);
    if(this.live(g)&&!ok)this.stop('Local female voice unavailable or audio playback blocked. Check speaker and voice installation.','BLOCKED');
    return ok;
-  }catch{if(this.live(g))this.stop('Voice '+(this.phase==='RECOGNIZING'?'recognition':this.phase==='THINKING'?'model':'speech')+' stage failed. Inspect controller logs and retry after fixing it.','BLOCKED');return false}
+  }catch(e){if(this.live(g)){const stage=this.phase==='RECOGNIZING'?'recognition':this.phase==='THINKING'?'model':'speech';const detail=({409:'Controller busy or turn cancelled. Wait for the pipeline to become idle.',429:'Request quota or capacity limit reached. Check the selected service; no automatic retry.',403:'Authorization denied. Recheck the connection and permissions.',504:'Request timed out. Check the selected adapter and retry manually.'})[e?.status];this.stop('Voice '+stage+' stage failed. '+(detail??'Inspect controller logs and retry after fixing it.'),'BLOCKED')}return false}
   finally{if(this.job===job)this.job=null}
  }
  speakerState(state,reason=''){

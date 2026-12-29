@@ -41,3 +41,11 @@ test('Rev25 decoder non-speech placeholder never reaches the selected model',asy
 test('Rev25 explicit speech-to-text conversation mode remains usable without female synthesis',async()=>{
  const f=fixture({canRun:spoken=>!spoken});assert.equal(f.session.start('hi-IN'),false);assert.equal(f.session.start('hi-IN',{spoken:false}),true);await f.session.clip(new Blob());assert.equal(f.prompts.length,1);assert.equal(f.plays,0);assert.equal(f.recordings,2);assert.equal(f.session.reply,'fixture answer');f.session.stop()
 });
+
+test('Rev26 voice errors give actionable bounded reasons and never retry a failed turn',async()=>{
+ for(const [status,message] of [[409,/Controller busy/],[429,/quota or capacity/],[403,/Authorization denied/],[504,/timed out/]]){
+  let calls=0;const f=fixture({think:async()=>{calls++;throw Object.assign(Error('sensitive upstream detail'),{status})}});
+  f.session.start('hi-IN');await f.session.clip(new Blob());assert.equal(f.session.phase,'BLOCKED');assert.match(f.session.detail,message);
+  assert.doesNotMatch(f.session.detail,/sensitive upstream/);assert.equal(calls,1);assert.equal(f.plays,0);assert.equal(f.recordings,1);assert.equal(f.session.active,false)
+ }
+});

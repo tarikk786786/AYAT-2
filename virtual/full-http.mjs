@@ -5,7 +5,7 @@ const utf8=new TextDecoder('utf-8',{fatal:true});
 const assets={'/':'app.html','/app.css':'app.css','/app.mjs':'app.mjs','/projection.mjs':'projection.mjs','/mic-capture.mjs':'mic-capture.mjs','/capture-worklet.mjs':'capture-worklet.mjs','/voice-conversation.mjs':'voice-conversation.mjs'};
 const json=(res,status,body)=>{if(res.destroyed||res.writableEnded)return;res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(body))};
 export function virtualServer(engine,{bootstrap=null}={}){
- let voiceUpload=false;
+ let pendingVoiceReaders=0;
  return createServer({requestTimeout:15000,headersTimeout:10000,maxHeaderSize:8192,keepAliveTimeout:2000},async(req,res)=>{
   try{
    const host=req.headers.host??'',token=req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
@@ -44,19 +44,20 @@ export function virtualServer(engine,{bootstrap=null}={}){
     const id=req.headers['x-ayat-request-id'],language=req.headers['x-ayat-language'];
     if(typeof id!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(id)||!['hi-IN','ur-IN','hinglish','en-IN'].includes(language))return json(res,400,{error:'valid request ID and speech locale required'});
     if(Number(req.headers['content-length']??0)>MAX_WAV_BYTES)return json(res,413,{error:'WAV upload too large'});
-    if(voiceUpload||engine.sttJob||engine.inferenceJob||engine.ttsJob||engine.mcpJob)return json(res,409,{error:'one local compute job at a time'});
-    voiceUpload=true;
-    const disconnect=new AbortController(),abort=()=>disconnect.abort(),generation=engine.sttGeneration,epoch=engine.meta('epoch');
+    if(pendingVoiceReaders>=4)return json(res,429,{error:'too many pending voice readers'});
+    const slot=engine.reserveVoiceUpload(token,id);pendingVoiceReaders++;
+    const disconnect=new AbortController(),abort=()=>disconnect.abort();
     res.once('close',abort);
     let timeout=setTimeout(()=>{disconnect.abort();req.destroy()},10000);
     try{
      let size=0;const chunks=[];
      for await(const chunk of req){size+=chunk.length;if(size>MAX_WAV_BYTES)return json(res,413,{error:'WAV upload too large'});chunks.push(chunk)}
      clearTimeout(timeout);timeout=null;
-     if(disconnect.signal.aborted||generation!==engine.sttGeneration||epoch!==engine.meta('epoch'))return json(res,409,{error:'voice upload cancelled'});
+     if(disconnect.signal.aborted||engine.voiceUpload!==slot||slot.generation!==engine.sttGeneration||slot.epoch!==engine.meta('epoch'))return json(res,409,{error:'voice upload cancelled'});
      if(!size)return json(res,400,{error:'WAV required'});
+     engine.releaseVoiceUpload(slot);
      return json(res,200,await engine.recognizeFile(token,id,language,Buffer.concat(chunks),disconnect.signal))
-    }finally{clearTimeout(timeout);res.removeListener('close',abort);voiceUpload=false}
+    }finally{clearTimeout(timeout);res.removeListener('close',abort);engine.releaseVoiceUpload(slot);pendingVoiceReaders--}
    }
    if(req.method==='POST'&&['/api/command','/api/seed','/api/inference','/api/workspace/import','/api/voice/synthesize','/api/browser/frame','/api/mcp/discover','/api/mcp/stage','/api/mcp/confirm','/api/mcp/discard','/api/router/models','/api/router/connect','/api/router/disconnect','/api/session/bootstrap','/api/browser/tabs','/api/browser/configure','/api/browser/disconnect','/api/mcp/configure','/api/mcp/disconnect','/api/voice/voices'].includes(url.pathname)){
     if(String(req.headers['content-type']).split(';')[0].trim().toLowerCase()!=='application/json')return json(res,415,{error:'JSON required'});
@@ -136,7 +137,6 @@ export function virtualServer(engine,{bootstrap=null}={}){
       return json(res,200,engine.discardMcp(token,a.id))
      }
      if(Object.keys(a).length!==2||typeof a.id!=='string'||typeof a.hash!=='string')return json(res,400,{error:'only approval ID and exact hash allowed'});
-     if(voiceUpload)return json(res,409,{error:'voice upload in progress'});
      const disconnect=new AbortController(),abort=()=>disconnect.abort();res.once('close',abort);
      try{return json(res,200,await engine.confirmMcp(token,a.id,a.hash,disconnect.signal))}finally{res.removeListener('close',abort)}
     }

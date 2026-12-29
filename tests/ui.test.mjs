@@ -359,3 +359,16 @@ test('Rev25 conversation card tests explicitly chosen female voice without openi
  const f=await mounted(t,null,null,undefined,synthesisConfig(process.execPath),async(_,a)=>{if(a.some(x=>x.endsWith('windows-sapi-voices.ps1'))){await writeFile(a[a.indexOf('-OutputFile')+1],JSON.stringify([{name:'Selected Hindi Female',locale:'hi-IN',gender:'Female'}]));return}selected=a[a.indexOf('-VoiceName')+1];await copyFile(wav,a[a.indexOf('-OutputFile')+1]);await writeFile(a[a.indexOf('-MetadataFile')+1],JSON.stringify({gender:'Female',culture:'hi-IN',name:selected}))},media);
  await f.click('Check installed female voices');let sel=tree(f.$('surface')).find(x=>x.attrs['aria-label']==='Conversation female voice');sel.value='Selected Hindi Female';sel.onchange();await f.click('Test selected female voice');assert.equal(selected,'Selected Hindi Female');assert.equal(opens,0);assert.equal(played,1);assert.match(f.$('surface').textContent,/Voice test: PLAYBACK_STARTED/);await f.click('Stop spoken output')
 });
+
+test('Rev26 UI reports live owner-only controller pipeline even without a journal event',async t=>{
+ const f=await mounted(t);
+ assert.match(f.$('companionStatus').textContent,/Pipeline IDLE/);
+ const before=f.l.overview(f.owner),slot=f.l.reserveVoiceUpload(f.owner,'test-upload');
+ const delta=f.l.overviewIfChanged(f.owner,before.stream,before.highWater);
+ assert.equal(delta.unchanged,true);assert.equal(delta.compute,'VOICE_UPLOAD');
+ await f.refresh();assert.match(f.$('companionStatus').textContent,/Pipeline VOICE UPLOAD/);
+ await f.connect(f.viewer);assert.match(f.$('companionStatus').textContent,/Pipeline OWNER ONLY/);
+ assert.equal(f.l.overview(f.viewer).compute,'OWNER_ONLY');
+ f.l.releaseVoiceUpload(slot);await f.connect(f.owner);
+ assert.match(f.$('companionStatus').textContent,/Pipeline IDLE/);
+});

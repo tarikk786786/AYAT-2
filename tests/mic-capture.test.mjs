@@ -45,3 +45,15 @@ test('Rev25 hands-free capture keeps a real utterance and rejects an isolated cl
 test('Rev25 mic errors expose a bounded actionable permission or device reason',async()=>{
  for(const [name,reason] of [['NotAllowedError','PERMISSION_DENIED'],['NotFoundError','DEVICE_NOT_FOUND'],['NotReadableError','DEVICE_BUSY'],['OverconstrainedError','DEVICE_CONSTRAINT']]){let report;const f=fixture({getStream:async()=>{throw Object.assign(Error('private device name'),{name})},notify:x=>report=x});await f.capture.start();assert.equal(report.state,'BLOCKED_OR_DENIED');assert.equal(report.reason,reason);assert.ok(!JSON.stringify(report).includes('private device name'))}
 });
+
+test('Rev26 short renewed speech after a near-endpoint pause resets the silence countdown',async()=>{
+ const f=fixture(),quiet=new Float32Array(1024).fill(.003);await f.capture.start({speechOnly:true});
+ for(let i=0;i<18;i++)f.send(wave(1024));
+ for(let i=0;i<14;i++)f.send(quiet); // sample rate fixture determines the exact count below
+ while(f.capture.state==='RECORDING'&&f.capture.quiet+1024<f.capture.rate*.9)f.send(quiet);
+ assert.equal(f.capture.state,'RECORDING');
+ f.send(wave(1024));f.send(quiet);
+ assert.equal(f.capture.state,'RECORDING','renewed speech must reset trailing silence');
+ for(let i=0;i<18;i++)f.send(wave(1024));for(let i=0;i<50;i++)f.send(quiet);
+ assert.equal(f.capture.state,'CLIP_READY');assert.ok(f.clip)
+});

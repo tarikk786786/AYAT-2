@@ -1512,6 +1512,38 @@
     {
       "file": "tests/ui.test.mjs",
       "name": "Rev25 conversation card tests explicitly chosen female voice without opening microphone or sending text to model"
+    },
+    {
+      "file": "tests/bundled-application.test.mjs",
+      "name": "Rev26 installer keeps both earlier revisions untouched and reuses only the exact new revision"
+    },
+    {
+      "file": "tests/mic-capture.test.mjs",
+      "name": "Rev26 short renewed speech after a near-endpoint pause resets the silence countdown"
+    },
+    {
+      "file": "tests/rev26-reliability.test.mjs",
+      "name": "Rev26 router discovery excludes every competing local compute stage"
+    },
+    {
+      "file": "tests/rev26-reliability.test.mjs",
+      "name": "Rev26 a partial HTTP speech upload reserves the unified compute slot before decoding"
+    },
+    {
+      "file": "tests/rev26-reliability.test.mjs",
+      "name": "Rev26 Stop and resume release a pending upload without letting old cleanup release a newer upload"
+    },
+    {
+      "file": "tests/rev26-reliability.test.mjs",
+      "name": "Rev26 revoking a partial upload owner frees the compute slot and denies the old body"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev26 UI reports live owner-only controller pipeline even without a journal event"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev26 voice errors give actionable bounded reasons and never retry a failed turn"
     }
   ]
 }

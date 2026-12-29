@@ -86,3 +86,11 @@ test('Rev25 installer preserves Rev24 and stages the repaired revision separatel
  const r25=await installBundle(next,base,mockVerify,'Rev25');assert.notEqual(r24.path,r25.path);assert.equal(readFileSync(join(r24.path,'app','identity'),'utf8'),'bundle');assert.equal(readFileSync(join(r25.path,'app','identity'),'utf8'),'rev25');assert.equal((await installBundle(next,base,mockVerify,'Rev25')).reused,true);
  await assert.rejects(installBundle(next,base,mockVerify,'../escape'),/Unsupported installation version/)
 });
+
+test('Rev26 installer keeps both earlier revisions untouched and reuses only the exact new revision',async t=>{
+ const root=temp(t),base=join(root,'Apps'),p24=mockPackage(root),p25=mockPackage(root,'rev25'),p26=mockPackage(root,'rev26');
+ const r24=await installBundle(p24,base,mockVerify,'Rev24'),r25=await installBundle(p25,base,mockVerify,'Rev25'),r26=await installBundle(p26,base,mockVerify,'Rev26');
+ assert.equal(new Set([r24.path,r25.path,r26.path]).size,3);
+ for(const [r,name] of [[r24,'bundle'],[r25,'rev25'],[r26,'rev26']])assert.equal(readFileSync(join(r.path,'app','identity'),'utf8'),name);
+ assert.equal((await installBundle(p26,base,mockVerify,'Rev26')).reused,true);
+});

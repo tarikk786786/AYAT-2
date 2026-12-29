@@ -49,7 +49,7 @@ export class LocalCapture{
    // Conservative energy gate: require sustained activity rather than a click,
    // and adapt only to quiet frames. This is not trained speech VAD.
    const threshold=Math.max(.012,Math.min(.05,this.noise*3));
-   if(level>=threshold){this.voiced+=b.length;if(this.voiced>=this.rate*.10){this.heard=true;this.quiet=0}}
+   if(level>=threshold){this.voiced+=b.length;if(this.voiced>=this.rate*.10)this.heard=true;if(this.heard)this.quiet=0}
    else{this.voiced=0;if(this.heard)this.quiet+=b.length;else this.noise=.96*this.noise+.04*level}
   }else if(level>=0.015){this.heard=true;this.quiet=0}else if(this.heard)this.quiet+=b.length;
   this.report('RECORDING',level);

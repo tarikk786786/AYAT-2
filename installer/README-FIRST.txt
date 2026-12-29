@@ -1,9 +1,9 @@
-AYAT Next Rev25 - Windows 11 x64 bundled application candidate
+AYAT Next Rev26 - Windows 11 x64 bundled application candidate
 
 1. Extract the ENTIRE archive to a new folder. Keep app and runtime together.
 2. Double-click Install-AYAT.cmd. It verifies the packaged source release evidence
    and every speech runtime file, copies to a new user-local versioned installation,
-   attempts to add an AYAT Next Rev25 Start menu shortcut, then starts AYAT.
+   attempts to add an AYAT Next Rev26 Start menu shortcut, then starts AYAT.
    Or use Start-AYAT.cmd to run directly without copying.
 3. The dedicated app window opens using installed Edge or Chrome. If unavailable,
    open the printed local loopback address and use the temporary owner token.
@@ -37,4 +37,4 @@ voice packs and real account authorization are not distributable in this archive
 Real runtime packages are bundled, but production is not certified: external
 accounts, OpenClaw Gateway, phone/TV/camera, real autonomous workflows and other
 107 host acceptance cases are incomplete or need owner-host testing.
-See app/docs/REV25_VOICE_RELIABILITY.md and app/docs/REV24_BUNDLED_APPLICATION.md.
+See app/docs/REV26_PIPELINE_RELIABILITY.md, app/docs/REV25_VOICE_RELIABILITY.md and app/docs/REV24_BUNDLED_APPLICATION.md.

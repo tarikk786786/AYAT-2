@@ -1,7 +1,11 @@
-# AYAT-Next — Rev25 (voice reliability and bundled Windows application candidate)
+# AYAT-Next — Rev26 (unified pipeline reliability and Windows application candidate)
 An executable, offline integration project based on the exact Rev10 OpenClaw foundation and Rev12 contract laboratory. **This is a virtual edition, not the actual Windows AI assistant.** It deliberately disables live OpenClaw startup and real provider/connector actions. Rev14 adds explicitly requested browser-local microphone measurement and retained diagnostic WAV playback; neither is continuous voice or actual AI. No model download, account credentials, paid service, or npm installation is needed for the default virtual edition. Optional voice/model integrations require separately installed local resources.
 
 
+
+## Rev26 — unified pipeline reliability
+
+See [Rev26 pipeline reliability](docs/REV26_PIPELINE_RELIABILITY.md) for unified compute admission, safe upload cancellation, live pipeline monitoring, speech endpointing and actionable failures. The installer keeps Rev24 and Rev25 intact. The owner-host production gate remains closed.
 
 ## Rev25 — microphone and voice reliability
 
