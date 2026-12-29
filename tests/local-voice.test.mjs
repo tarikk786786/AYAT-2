@@ -47,3 +47,15 @@ test('Rev22 stale browser audio fence rejects delayed transcription before decod
  let calls=0;const f=lab(t,async(_,a)=>{calls++;await writeFile(a.at(-1)+'.txt',transcript)}),a=await http(t,f);const fence=f.e.overview(f.o).audioFence;
  f.e.command(f.o,'mute','voiceMute');const r=await a.post('stale',{headers:{'X-AYAT-Audio-Fence':fence}});assert.equal(r.status,409);assert.equal(calls,0);
 });
+
+test('Rev27 cancelling one HTTP recognition leaves the owner-wide audio fence intact while mute still rotates it',async t=>{
+ let calls=0,entered,aborted;const active=new Promise(r=>entered=r);
+ const f=lab(t,async(_,a,{signal})=>{if(++calls===1){entered();await new Promise(r=>{signal.addEventListener('abort',r,{once:true})});aborted=true;throw Object.assign(Error('cancelled'),{code:409})}await writeFile(a.at(-1)+'.txt',transcript)}),a=await http(t,f);
+ const fence=f.e.audioFence('owner'),ac=new AbortController();
+ const old=a.post('first',{signal:ac.signal,headers:{'X-AYAT-Audio-Fence':fence}});const rejected=assert.rejects(old);await active;ac.abort();await rejected;await wait(()=>f.e.sttJob===null);
+ assert.equal(aborted,true);assert.equal(f.e.audioFence('owner'),fence);
+ const next=await a.post('second',{headers:{'X-AYAT-Audio-Fence':fence}});assert.equal(next.status,200);assert.equal((await next.json()).text,transcript);
+ f.e.command(f.o,'mute-after','voiceMute');assert.notEqual(f.e.audioFence('owner'),fence);
+ assert.equal((await a.post('stale-mute',{headers:{'X-AYAT-Audio-Fence':fence}})).status,409);
+ assert.equal(calls,2);
+});

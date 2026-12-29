@@ -1,9 +1,9 @@
-AYAT Next Rev26 - Windows 11 x64 bundled application candidate
+AYAT Next Rev27 - Windows 11 x64 bundled application candidate
 
 1. Extract the ENTIRE archive to a new folder. Keep app and runtime together.
 2. Double-click Install-AYAT.cmd. It verifies the packaged source release evidence
    and every speech runtime file, copies to a new user-local versioned installation,
-   attempts to add an AYAT Next Rev26 Start menu shortcut, then starts AYAT.
+   attempts to add an AYAT Next Rev27 Start menu shortcut, then starts AYAT.
    Or use Start-AYAT.cmd to run directly without copying.
 3. The dedicated app window opens using installed Edge or Chrome. If unavailable,
    open the printed local loopback address and use the temporary owner token.
@@ -17,7 +17,10 @@ AYAT Next Rev26 - Windows 11 x64 bundled application candidate
    check installed female voices and connect a model before starting a session.
    If the exact female voice is missing, choose explicit text-reply listening
    or install a compatible Windows speech voice. Check-AYAT.cmd checks runtime startup and voice
-   inventory. If the decoder fails to start, install the official Windows x64 VC++
+   inventory, and explicitly tests the retained synthetic English recognition clip
+   and exact female local WAV synthesis for installed languages (no playback).
+   A missing locale or reference mismatch reports an incomplete diagnostic.
+   If the decoder fails to start, install the official Windows x64 VC++
    runtime if missing; Start-AYAT-Text.cmd can still open AYAT without speech.
 6. Canvas: Open-AYAT-Preview.cmd uses a separate local browser debugging profile.
    Select your deliberately opened non-sensitive tab. Trusted MCP servers can be
@@ -37,4 +40,4 @@ voice packs and real account authorization are not distributable in this archive
 Real runtime packages are bundled, but production is not certified: external
 accounts, OpenClaw Gateway, phone/TV/camera, real autonomous workflows and other
 107 host acceptance cases are incomplete or need owner-host testing.
-See app/docs/REV26_PIPELINE_RELIABILITY.md, app/docs/REV25_VOICE_RELIABILITY.md and app/docs/REV24_BUNDLED_APPLICATION.md.
+See app/docs/REV27_INTERRUPTION_AND_DIAGNOSTICS.md, app/docs/REV26_PIPELINE_RELIABILITY.md, app/docs/REV25_VOICE_RELIABILITY.md and app/docs/REV24_BUNDLED_APPLICATION.md.

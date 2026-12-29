@@ -4,8 +4,8 @@ const speechLocales={'hi-IN':'hi-IN','ur-IN':'ur-IN','hinglish':'hi-IN','en-IN':
 const nonSpeech=s=>/^\s*(?:\[(?:blank_audio|silence|music|noise|inaudible|no speech)\]|\((?:silence|music|noise|inaudible|no speech)\))\s*[.!]?\s*$/i.test(s);
 const clean=(s,n)=>typeof s==='string'&&s.trim()&&!s.includes('\0')?s.trim().slice(0,n):'';
 export class VoiceConversation{
- constructor({capture,stopCapture,transcribe,think,speak,stopSpeaker,canRun,notify=()=>{},now=Date.now,schedule=(fn,ms)=>globalThis.setTimeout(fn,ms),unschedule=id=>globalThis.clearTimeout(id)}){
-  Object.assign(this,{capture,stopCapture,transcribe,think,speak,stopSpeaker,canRun,notify,now,schedule,unschedule});this.active=false;this.spoken=true;this.idleWindows=0;this.sessionEpoch=0;this.phase='IDLE';this.generation=0;this.turn=0;this.previous=null;this.transcript='';this.reply='';this.timer=null;this.job=null;this.detail='Start an explicitly consented local voice session.';
+ constructor({capture,stopCapture,transcribe,think,speak,stopSpeaker,canRun,settle=null,notify=()=>{},now=Date.now,schedule=(fn,ms)=>globalThis.setTimeout(fn,ms),unschedule=id=>globalThis.clearTimeout(id)}){
+  Object.assign(this,{capture,stopCapture,transcribe,think,speak,stopSpeaker,canRun,settle,notify,now,schedule,unschedule});this.active=false;this.spoken=true;this.idleWindows=0;this.sessionEpoch=0;this.phase='IDLE';this.generation=0;this.turn=0;this.previous=null;this.transcript='';this.reply='';this.timer=null;this.job=null;this.detail='Start an explicitly consented local voice session.';
  }
  report(phase,detail){this.phase=phase;this.detail=detail;this.notify({active:this.active,phase,detail,turn:this.turn,spoken:this.spoken,transcript:this.transcript,reply:this.reply})}
  live(g){
@@ -65,6 +65,21 @@ export class VoiceConversation{
  }
  interrupt(){
   if(!this.active)return false;
-  this.report('INTERRUPTING','Cancelling the current turn before reopening the microphone.');this.generation++;this.job?.abort();this.job=null;this.transcript='';this.reply='';this.stopCapture();this.stopSpeaker();void this.listen();return true
+  const processing=['RECOGNIZING','THINKING','PREPARING_SPEECH','INTERRUPTING'].includes(this.phase);
+  this.report('INTERRUPTING','Cancelling the current turn before reopening the microphone.');const g=++this.generation;this.job?.abort();this.job=null;this.transcript='';this.reply='';this.stopCapture();this.stopSpeaker();
+  if(processing&&this.settle){
+   const job=new AbortController();this.job=job;
+   void this.resumeAfterSettlement(g,job)
+  }else void this.listen();
+  return true
+ }
+ async resumeAfterSettlement(g,job){
+  try{
+   const ready=await this.settle(job.signal);
+   if(!this.live(g)||job.signal.aborted)return;
+   if(!ready){this.stop('Controller did not confirm an idle pipeline. Start again after checking the connection.','BLOCKED');return}
+   if(this.job===job)this.job=null;void this.listen()
+  }catch{if(this.live(g)&&!job.signal.aborted)this.stop('Could not confirm cancellation. Check the controller and start again.','BLOCKED')}
+  finally{if(this.job===job)this.job=null}
  }
 }

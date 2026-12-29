@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-echo AYAT Next Rev26 - install the bundled application and speech runtime.
+echo AYAT Next Rev27 - install the bundled application and speech runtime.
 echo No internet download, offline conversational model or administrator access needed.
 echo Install to your user-local AYAT folder and create a Start menu shortcut.
 echo Existing AYAT projects and saved data will not be overwritten.

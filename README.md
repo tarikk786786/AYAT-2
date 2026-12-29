@@ -1,7 +1,11 @@
-# AYAT-Next — Rev26 (unified pipeline reliability and Windows application candidate)
+# AYAT-Next — Rev27 (interruption recovery and Windows speech diagnostics candidate)
 An executable, offline integration project based on the exact Rev10 OpenClaw foundation and Rev12 contract laboratory. **This is a virtual edition, not the actual Windows AI assistant.** It deliberately disables live OpenClaw startup and real provider/connector actions. Rev14 adds explicitly requested browser-local microphone measurement and retained diagnostic WAV playback; neither is continuous voice or actual AI. No model download, account credentials, paid service, or npm installation is needed for the default virtual edition. Optional voice/model integrations require separately installed local resources.
 
 
+
+## Rev27 — interruption recovery and deeper speech diagnostics
+
+See [Rev27 interruption and diagnostics](docs/REV27_INTERRUPTION_AND_DIAGNOSTICS.md). A cancelled individual recognition turn no longer invalidates the entire owner session, interrupted processing waits for confirmed idle, and delayed text bodies cannot cross Stop/Resume. The explicit Windows Check command also runs local-file recognition and exact female synthesis probes. Prior installed revisions remain intact; production acceptance is still required.
 
 ## Rev26 — unified pipeline reliability
 

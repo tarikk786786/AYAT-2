@@ -1544,6 +1544,46 @@
     {
       "file": "tests/voice-conversation.test.mjs",
       "name": "Rev26 voice errors give actionable bounded reasons and never retry a failed turn"
+    },
+    {
+      "file": "tests/bundled-application.test.mjs",
+      "name": "Rev27 versioned installer preserves every previous revision and the Check command returns the diagnostic result"
+    },
+    {
+      "file": "tests/local-voice.test.mjs",
+      "name": "Rev27 cancelling one HTTP recognition leaves the owner-wide audio fence intact while mute still rotates it"
+    },
+    {
+      "file": "tests/rev26-reliability.test.mjs",
+      "name": "Rev27 incomplete text HTTP request cannot start inference across Stop and Resume"
+    },
+    {
+      "file": "tests/speech-check.test.mjs",
+      "name": "Rev27 deep speech check uses the real local adapters with matching fixture results and reports no private media or text"
+    },
+    {
+      "file": "tests/speech-check.test.mjs",
+      "name": "Rev27 deep speech check distinguishes wrong reference, missing exact locale, timeout and never falls back"
+    },
+    {
+      "file": "tests/speech-check.test.mjs",
+      "name": "Rev27 explicit Check command runs deeper speech diagnostics but normal startup does not run them"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev27 real HTTP recognition interruption settles before listening and the next voice turn succeeds"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev27 voice output distinguishes a busy controller from a missing voice and from timeout"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev27 processing interruption waits for confirmed controller settlement before reopening the microphone"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev27 Stop and lost settlement do not restart microphone or retry the interrupted turn"
     }
   ]
 }

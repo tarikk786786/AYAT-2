@@ -30,7 +30,7 @@ let ttsDraft='',ttsLocale='hi-IN',ttsDisplay='IDLE',ttsText=null,voiceTestText=n
 const tts=new SamplePlayback({load:async(signal,input)=>{
  const {fence=overview?.audioFence,...body}=input;if(chosenVoices[input.locale])body.voiceName=chosenVoices[input.locale];
  const r=await fetch('/api/voice/synthesize',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','X-AYAT-Voice-Consent':'file-tts','X-AYAT-Audio-Fence':fence},body:JSON.stringify({id:crypto.randomUUID(),...body}),signal});
- if(!r.ok)throw Object.assign(Error('Exact female speech unavailable'),{voiceReason:'EXACT_FEMALE_VOICE_UNAVAILABLE'});
+ if(!r.ok)throw Object.assign(Error('Local speech request failed'),{voiceReason:({409:'SPEECH_BUSY_OR_CANCELLED',429:'SPEECH_CAPACITY_LIMIT',403:'SPEECH_AUTHORIZATION_DENIED',504:'SPEECH_SYNTHESIS_TIMEOUT',502:'EXACT_FEMALE_VOICE_UNAVAILABLE'})[r.status]??'AUDIO_LOAD_OR_PLAYBACK_FAILED'});
  if(r.headers.get('Content-Type')!=='audio/wav'||r.headers.get('X-AYAT-Voice-Locale')!==input.locale||r.headers.get('X-AYAT-Voice-Gender')!=='Female')throw Error('Voice metadata mismatch');
  const b=await r.blob();if(b.size<44||b.size>964096)throw Error('Invalid speech WAV size');return b
 },makeAudio:url=>new Audio(url),prepareAudio:prepareSpeaker,makeURL:blob=>URL.createObjectURL(blob),dropURL:url=>URL.revokeObjectURL(url),notify:x=>{ttsDisplay=audioStatus(x);conversation?.speakerState(x.state,x.reason);if(ttsText)ttsText.textContent=ttsDisplay+' · exact female locale requested; sound quality unverified';if(voiceTestText)voiceTestText.textContent='Voice test: '+ttsDisplay}});
@@ -59,8 +59,26 @@ async function startFileStt(){
 }
 function exactLocale(language){return language==='hinglish'?'hi-IN':language}
 function conversationReady(spoken=true){return audioAllowed()&&tab==='Core'&&overview?.fileSpeech?.enabled===true&&overview?.inference?.enabled===true&&(!spoken||(overview?.femaleSpeech?.enabled===true&&(!voiceInventoryKnown||voiceNames.some(v=>v.locale===exactLocale(conversationLanguage)))))}
+// Abort the old turn first; poll only controller metadata, never resend audio/text.
+async function settleVoice(signal){
+ const g=epoch,expected=conversationFence,probe=new AbortController(),cancel=()=>probe.abort();
+ if(signal.aborted)return false;
+ signal.addEventListener('abort',cancel,{once:true});
+ const timeout=setTimeout(cancel,5000);
+ try{
+  while(!probe.signal.aborted&&g===epoch){
+   const path=p.stream?'/api/overview?stream='+encodeURIComponent(p.stream)+'&cursor='+p.cursor:'/api/overview';
+   const state=await api(path,undefined,probe.signal);
+   if(probe.signal.aborted||g!==epoch||state.stopped||state.audioFence!==expected||state.compute==='OWNER_ONLY')return false;
+   if(state.compute==='IDLE')return true;
+   await new Promise(r=>setTimeout(r,100))
+  }
+  return false
+ }catch{return false}
+ finally{clearTimeout(timeout);signal.removeEventListener('abort',cancel)}
+}
 conversation=new VoiceConversation({
- capture:()=>capture.start({speechOnly:true}),stopCapture:()=>capture.cancel(),stopSpeaker:()=>tts.stop(),canRun:conversationReady,
+ capture:()=>capture.start({speechOnly:true}),stopCapture:()=>capture.cancel(),stopSpeaker:()=>tts.stop(),canRun:conversationReady,settle:settleVoice,
  transcribe:async(blob,language,signal)=>{
   const r=await fetch('/api/voice/transcribe',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'audio/wav','X-AYAT-Voice-Consent':'file-stt','X-AYAT-Language':language,'X-AYAT-Request-ID':crypto.randomUUID(),'X-AYAT-Audio-Fence':conversationFence},body:blob,signal});
   const x=await r.json();if(!r.ok)throw Object.assign(Error('local recognition failed'),{status:r.status});if(x.state!=='TRANSCRIPT_REVIEW_REQUIRED'||typeof x.text!=='string')throw Error('invalid recognition response');return x.text

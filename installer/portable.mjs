@@ -8,6 +8,8 @@ import {spawn} from 'node:child_process';
 import {checkLatest} from '../scripts/gate-policy.mjs';
 import {runBounded} from '../host/probes.mjs';
 import {listFemaleVoices,synthesisConfig} from '../virtual/local-synthesis.mjs';
+import {voiceConfig} from '../virtual/local-voice.mjs';
+import {localSpeechCheck} from './speech-check.mjs';
 const root=resolve(fileURLToPath(new URL('../../',import.meta.url)));
 const pins=JSON.parse(readFileSync(new URL('./runtime-pins.json',import.meta.url),'utf8'));
 const routerPins=JSON.parse(readFileSync(new URL('./router-pins.json',import.meta.url),'utf8'));
@@ -79,7 +81,7 @@ export function ensureDirectory(path){
  return path
 }
 export async function installBundle(source,base,verify=verifyPackage,version='Rev24'){
- need(['Rev24','Rev25','Rev26'].includes(version),'Unsupported installation version');
+ need(['Rev24','Rev25','Rev26','Rev27'].includes(version),'Unsupported installation version');
  source=resolve(source);base=resolve(base);
  need(!same(source,base)&&!within(source,base),'Choose an installation directory outside the extracted bundle');
  const receipt=await verify(source);
@@ -118,7 +120,7 @@ function callSetup(folder,ps,mode,extra=[]){
  if(!r.ok)fail('Windows '+mode+' blocked: review PowerShell policy and normal-user privileges. No bypass was attempted.');
  return r.stdout.trim()
 }
-async function hostCheck(folder,roots,{textOnly=false}={}){
+async function hostCheck(folder,roots,{textOnly=false,deep=false}={}){
  const plan=launchPlan(folder,roots.local,roots.system,{textOnly});
  const node=runBounded(plan.command,['--version'],{cwd:folder,timeout:10000,maxBuffer:32768});
  need(node.ok&&node.stdout.trim()==='v24.24.0','Bundled Node failed its version check');
@@ -127,6 +129,14 @@ async function hostCheck(folder,roots,{textOnly=false}={}){
  const w=runBounded(plan.whisper,['--help'],{cwd:dirname(plan.whisper),timeout:10000,maxBuffer:131072});
  need(w.ok&&/whisper|usage/i.test(w.stdout+w.stderr),'Speech decoder cannot start. Check the Microsoft Visual C++ x64 runtime and Windows security policy. No automatic download. Start-AYAT-Text.cmd is available.');
  console.log('Whisper CPU decoder: actual executable started. STT weight checksum verified.');
+ if(deep){
+  console.log('Running optional local file speech diagnostics. No microphone, playback or online service.');
+  const report=await localSpeechCheck({voice:voiceConfig(plan.whisper,join(folder,'runtime','models','ggml-base.bin'),{timeoutMs:60000}),tts:synthesisConfig(plan.powershell,{timeoutMs:15000})});
+  console.log(JSON.stringify(report,null,2));
+  console.log('Actual physical mic, speaker, other recognition languages and provider conversations require in-app owner checks.');
+  if(report.state!=='LOCAL_FILE_DIAGNOSTICS_OBSERVED')process.exitCode=2;
+  return plan
+ }
  try{
   const voices=await listFemaleVoices(synthesisConfig(plan.powershell),new AbortController().signal);
   for(const locale of ['hi-IN','ur-IN','en-IN']){
@@ -154,7 +164,7 @@ async function cli(){
  console.log('Verified application source, '+receipt.tests+' tests × '+receipt.cycles+' cycles, and '+receipt.files+' pinned runtime files ('+Math.round(receipt.bytes/1024/1024)+' MiB), plus separate OmniRoute '+receipt.routerVersion+' ('+Math.round(receipt.routerBytes/1024/1024)+' MiB).');
  if(mode==='verify-package')return;
  const roots=windowsRoots();callSetup(root,roots.ps,'CheckOwner');
- if(mode==='check'){await hostCheck(root,roots);return}
+ if(mode==='check'){await hostCheck(root,roots,{deep:true});return}
  if(mode==='router'){
   const exe=join(root,'router','OmniRoute.3.8.56.exe'),cwd=ensureDirectory(join(roots.owner,'RouterWorkspace'));
   // Launch only on the explicit owner action; no credentials, provider or model config supplied.
@@ -163,9 +173,9 @@ async function cli(){
   await new Promise((ok,no)=>{child.once('spawn',ok);child.once('error',no)});child.unref();return
  }
  if(mode==='install'){
-  const r=await installBundle(root,join(roots.owner,'Apps'),verifyPackage,'Rev26');
-  console.log(r.reused?'Verified the existing Rev26 installation.':'Installed '+r.path+' without touching existing projects.');
-  try{console.log(callSetup(r.path,roots.ps,'Shortcut',['-LaunchPath',join(r.path,'Start-AYAT.cmd'),'-Version','Rev26']))}
+  const r=await installBundle(root,join(roots.owner,'Apps'),verifyPackage,'Rev27');
+  console.log(r.reused?'Verified the existing Rev27 installation.':'Installed '+r.path+' without touching existing projects.');
+  try{console.log(callSetup(r.path,roots.ps,'Shortcut',['-LaunchPath',join(r.path,'Start-AYAT.cmd'),'-Version','Rev27']))}
   catch(e){console.warn('Start menu shortcut not created. Run Start-AYAT.cmd inside '+r.path+'. '+e.message)}
   await start(r.path,roots);return
  }

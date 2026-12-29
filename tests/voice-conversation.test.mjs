@@ -49,3 +49,20 @@ test('Rev26 voice errors give actionable bounded reasons and never retry a faile
   assert.doesNotMatch(f.session.detail,/sensitive upstream/);assert.equal(calls,1);assert.equal(f.plays,0);assert.equal(f.recordings,1);assert.equal(f.session.active,false)
  }
 });
+
+test('Rev27 processing interruption waits for confirmed controller settlement before reopening the microphone',async()=>{
+ let finishOld,settle,settleSignal;const f=fixture({transcribe:()=>new Promise(r=>finishOld=r),settle:signal=>{settleSignal=signal;return new Promise(r=>settle=r)}});
+ f.session.start('hi-IN');const pending=f.session.clip(new Blob());assert.equal(f.session.phase,'RECOGNIZING');f.session.interrupt();
+ assert.equal(f.session.phase,'INTERRUPTING');assert.equal(f.recordings,1);assert.ok(settleSignal);
+ finishOld('stale transcript');await pending;assert.equal(f.prompts.length,0);
+ settle(true);await Promise.resolve();await Promise.resolve();assert.equal(f.session.phase,'LISTENING');assert.equal(f.recordings,2);f.session.stop();
+});
+
+test('Rev27 Stop and lost settlement do not restart microphone or retry the interrupted turn',async()=>{
+ for(const stop of [true,false]){
+  let complete,settle,signal;const f=fixture({transcribe:()=>new Promise(r=>complete=r),settle:s=>{signal=s;return new Promise(r=>settle=r)}});
+  f.session.start('hi-IN');const pending=f.session.clip(new Blob());f.session.interrupt();
+  if(stop){f.session.stop();assert.equal(signal.aborted,true)}settle(!stop?false:true);complete('discarded');await pending;await Promise.resolve();
+  assert.equal(f.session.active,false);assert.equal(f.recordings,1);assert.equal(f.plays,0);assert.equal(f.prompts.length,0);assert.equal(f.session.phase,stop?'STOPPED':'BLOCKED')
+ }
+});

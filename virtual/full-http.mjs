@@ -90,6 +90,7 @@ export function virtualServer(engine,{bootstrap=null}={}){
     if(url.pathname==='/api/workspace/import')engine.auth(token,['owner']);
     if(Number(req.headers['content-length']??0)>limit)return json(res,413,{error:'payload too large'});
     let size=0;const chunks=[];for await(const c of req){size+=c.length;if(size>limit)return json(res,413,{error:'payload too large'});chunks.push(c)}
+    if(res.destroyed||req.aborted)return;
     let a;try{a=JSON.parse(utf8.decode(Buffer.concat(chunks)))}catch{return json(res,400,{error:'invalid JSON'})}
     if(!a||typeof a!=='object'||Array.isArray(a))return json(res,400,{error:'object required'});
     if(['/api/browser/tabs','/api/browser/configure','/api/browser/disconnect','/api/mcp/configure','/api/mcp/disconnect'].includes(url.pathname)){
@@ -166,6 +167,7 @@ export function virtualServer(engine,{bootstrap=null}={}){
     }
     if(url.pathname==='/api/inference'){
      engine.auth(token,['owner']);
+     if(speechEpoch!==engine.meta('epoch'))return json(res,409,{error:'text request cancelled; controller epoch changed'});
      if(Object.keys(a).some(k=>!['id','text'].includes(k)))return json(res,400,{error:'only request ID and text allowed'});
      const disconnect=new AbortController(),abort=()=>disconnect.abort();res.once('close',abort);
      try{return json(res,200,await engine.ask(token,a.id,a.text,disconnect.signal,audioFence))}

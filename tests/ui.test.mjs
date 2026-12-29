@@ -372,3 +372,37 @@ test('Rev26 UI reports live owner-only controller pipeline even without a journa
  f.l.releaseVoiceUpload(slot);await f.connect(f.owner);
  assert.match(f.$('companionStatus').textContent,/Pipeline IDLE/);
 });
+
+test('Rev27 real HTTP recognition interruption settles before listening and the next voice turn succeeds',async t=>{
+ const wav=fileURLToPath(new URL('../fixtures/voice/english_slt_diagnostic.wav',import.meta.url));
+ let decodes=0,requests=0,recordings=0,node,entered=false,aborted=false,release;
+ const hold=new Promise(r=>release=r);t.after(()=>release());
+ const model=createServer(async(q,r)=>{let data='';for await(const c of q)data+=c;requests++;assert.match(JSON.parse(data).messages[1].content,/fresh speech/);r.writeHead(200,{'Content-Type':'application/json'});r.end(JSON.stringify({model:'voice-test',choices:[{finish_reason:'stop',message:{role:'assistant',content:'fresh answer'}}]}))});
+ await listen(model);t.after(()=>new Promise(r=>{model.closeAllConnections();model.close(r)}));
+ class AudioContext{constructor(){this.sampleRate=48000;this.audioWorklet={addModule:async()=>{}};this.destination={}}async resume(){}createMediaStreamSource(){return {connect(){},disconnect(){}}}close(){}}
+ class AudioWorkletNode{constructor(){node=this;this.port={close(){}}}connect(){}disconnect(){}}
+ const media={navigator:{mediaDevices:{getUserMedia:async()=>{recordings++;const track={stop(){}};return {getTracks:()=>[track],getAudioTracks:()=>[track]}}}},AudioContext,AudioWorkletNode,Blob};
+ const f=await mounted(t,inferenceConfig(model.address().port,'voice-test'),voiceConfig(process.execPath,wav),async(_,a,{signal})=>{
+  if(++decodes===1){entered=true;await new Promise(r=>signal.addEventListener('abort',r,{once:true}));aborted=true;await hold;throw Object.assign(Error('cancelled fixture'),{code:409})}
+  await writeFile(a.at(-1)+'.txt','fresh speech')
+ },null,undefined,media);
+ const until=async check=>{for(let i=0;i<600&&!check();i++)await new Promise(r=>setTimeout(r,5));assert.ok(check())};
+ const utter=async()=>{await until(()=>f.find(f.$('surface'),'Finish voice turn'));for(let i=0;i<15;i++)node.port.onmessage({data:Float32Array.from({length:1024},(_,n)=>.25*Math.sin(n*.12))});await f.click('Finish voice turn')};
+ const fence=f.l.audioFence('owner');
+ try{
+  await f.click('Start listening with text replies (consent)');await utter();await until(()=>entered);
+  await f.click('Interrupt / speak again');await until(()=>aborted);
+  assert.equal(recordings,1);assert.match(f.$('surface').textContent,/INTERRUPTING/);assert.equal(requests,0);
+ }finally{release()}
+ await until(()=>f.find(f.$('surface'),'Finish voice turn'));assert.equal(recordings,2);assert.equal(f.l.audioFence('owner'),fence);
+ await f.refresh();await utter();await until(()=>f.$('surface').textContent.includes('fresh answer'));
+ assert.equal(decodes,2);assert.equal(requests,1);
+ f.c('mute-next','voiceMute');await f.refresh();assert.equal(f.find(f.$('surface'),'Stop conversation'),undefined);
+});
+
+test('Rev27 voice output distinguishes a busy controller from a missing voice and from timeout',async t=>{
+ const f=await mounted(t,null,null,undefined,synthesisConfig(process.execPath),async()=>{throw Object.assign(Error('private diagnostic'),{code:504})});
+ const slot=f.l.reserveVoiceUpload(f.owner,'busy-voice');
+ try{await f.click('Test selected female voice');assert.match(f.$('surface').textContent,/SPEECH_BUSY_OR_CANCELLED/);assert.doesNotMatch(f.$('surface').textContent,/EXACT_FEMALE_VOICE_UNAVAILABLE/)}finally{f.l.releaseVoiceUpload(slot)}
+ await f.click('Test selected female voice');assert.match(f.$('surface').textContent,/SPEECH_SYNTHESIS_TIMEOUT/);assert.doesNotMatch(f.$('surface').textContent,/private diagnostic/);
+});

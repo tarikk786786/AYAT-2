@@ -94,3 +94,16 @@ test('Rev26 installer keeps both earlier revisions untouched and reuses only the
  for(const [r,name] of [[r24,'bundle'],[r25,'rev25'],[r26,'rev26']])assert.equal(readFileSync(join(r.path,'app','identity'),'utf8'),name);
  assert.equal((await installBundle(p26,base,mockVerify,'Rev26')).reused,true);
 });
+
+test('Rev27 versioned installer preserves every previous revision and the Check command returns the diagnostic result',async t=>{
+ const root=temp(t),base=join(root,'Apps');
+ for(const [i,version] of ['Rev24','Rev25','Rev26','Rev27'].entries()){
+  const source=mockPackage(root,'bundle'+i);
+  const result=await installBundle(source,base,mockVerify,version);
+  assert.equal((await installBundle(source,base,mockVerify,version)).reused,true);
+  assert.equal(readFileSync(join(result.path,'app','identity'),'utf8'),'bundle'+i)
+ }
+ for(const [i,v] of ['Rev24','Rev25','Rev26','Rev27'].entries())assert.equal(readFileSync(join(base,v,'app','identity'),'utf8'),'bundle'+i);
+ const command=readFileSync(new URL('../installer/Check-AYAT.cmd',import.meta.url),'utf8');
+ assert.match(command,/set "AYAT_CHECK_RESULT=%ERRORLEVEL%"/);assert.match(command,/exit \/b %AYAT_CHECK_RESULT%/);
+});

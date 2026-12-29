@@ -49,7 +49,7 @@ async function lab(t,{holdRouter=false}={}){
   for(let i=0;i<100;i++){const r=await upload();await r.arrayBuffer();if(r.status===409)return}
   throw Error('upload not reserved');
  }
- return {e,owner,viewer,port,post,slow,reserved,get pendingRouter(){return pendingRouter},releaseRouter:()=>response(pendingRouter,{data:[{id:'fixture-model'}]}),get decoderCalls(){return decoderCalls},get modelCalls(){return modelCalls},get routerRequests(){return routerRequests}};
+ return {e,owner,viewer,port,server,url,post,slow,reserved,get pendingRouter(){return pendingRouter},releaseRouter:()=>response(pendingRouter,{data:[{id:'fixture-model'}]}),get decoderCalls(){return decoderCalls},get modelCalls(){return modelCalls},get routerRequests(){return routerRequests}};
 }
 
 test('Rev26 router discovery excludes every competing local compute stage',async t=>{
@@ -98,4 +98,16 @@ test('Rev26 revoking a partial upload owner frees the compute slot and denies th
  const next=f.e.issue();
  assert.equal((await f.e.ask(next,'new-owner','hello')).answer,'fixture text');
  old.finish();assert.equal(await old.result,409);assert.equal(f.decoderCalls,0);
+});
+
+test('Rev27 incomplete text HTTP request cannot start inference across Stop and Resume',async t=>{
+ const f=await lab(t),body=JSON.stringify({id:'old-text',text:'stale request'});
+ const arrival=new Promise(r=>f.server.once('request',r));const u=new URL(f.url);let req;
+ const pending=new Promise((resolve,reject)=>{
+  req=request({hostname:u.hostname,port:u.port,path:'/api/inference',method:'POST',headers:{Authorization:'Bearer '+f.owner,'Content-Type':'application/json','Content-Length':Buffer.byteLength(body)}},r=>{r.resume();r.on('end',()=>resolve(r.statusCode))});
+  req.on('error',reject);req.write(body.slice(0,10));
+ });pending.catch(()=>{});t.after(()=>req.destroy());await arrival;
+ f.e.command(f.owner,'stop-before-body','stop');f.e.command(f.owner,'resume-before-body','resume');
+ req.end(body.slice(10));assert.equal(await pending,409);assert.equal(f.modelCalls,0);
+ assert.equal((await f.post('/api/inference',{id:'new-text',text:'fresh request'})).status,200);assert.equal(f.modelCalls,1);
 });

@@ -171,8 +171,10 @@ export class VirtualEngine extends Lab{
  }
  sttStatus(role){return role==='owner'?{state:this.sttState,enabled:!!this.sttConfig,productionCertified:false}:{state:'OWNER_ONLY',enabled:false,productionCertified:false}}
  sttEvent(state){this.sttState=state;if(!this.closed)this.emit('voice.state',{kind:'LOCAL_FILE_STT',state,productionCertified:false,capture:false,playback:false,accuracyVerified:false})}
- cancelStt(state='CANCELLED'){
-  this.sttGeneration++;this.voiceUpload=null;
+ cancelStt(state='CANCELLED',{invalidate=true}={}){
+  // A dropped individual HTTP request is already fenced by its job identity and
+  // AbortSignal. Only owner-wide cancellation invalidates other future turns.
+  if(invalidate){this.sttGeneration++;this.voiceUpload=null}
   if(!this.sttJob||this.sttJob.controller.signal.aborted)return false;
   this.sttJob.controller.abort();this.sttEvent(state);return true
  }
@@ -185,7 +187,7 @@ export class VirtualEngine extends Lab{
   expect(!this.sttIds.has(id)&&this.sttIds.size<4096,409,'duplicate voice request or session limit reached');
   this.sttIds.add(id);
   const job={principal:p.id,controller:new AbortController(),epoch:Number(this.meta('epoch'))};this.sttJob=job;
-  const cancel=()=>{if(this.sttJob===job)this.cancelStt('CANCELLED_CLIENT')};
+  const cancel=()=>{if(this.sttJob===job)this.cancelStt('CANCELLED_CLIENT',{invalidate:false})};
   clientSignal?.addEventListener('abort',cancel,{once:true});
   try{
    this.sttEvent('LOCAL_STT_RUNNING');
