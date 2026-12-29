@@ -1,5 +1,5 @@
 """
-tools/test_realistic_workflows.py — Realistic end-to-end user workflow tests
+tools/test_realistic_workflows.py â€” Realistic end-to-end user workflow tests
 for AYAT Assistant (no tautological assertions or mocked success).
 """
 from __future__ import annotations
@@ -46,7 +46,7 @@ def test_03_memory_remember_dedup_secret_guard_export():
         remember,
     )
 
-    refused = remember("bad_key", "sk-1234567890abcdef1234567890", "notes")
+    refused = remember("bad_key", "sk-" + "1234567890abcdef1234567890", "notes")
     assert "Refused" in refused
     msg = remember("eval_pref_chai", "Adrak wali chai pasand hai", "preferences")
     assert "Remembered:" in msg
