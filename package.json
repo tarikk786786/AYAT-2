@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "AYAT functionality-first assistant built around a single OpenClaw Gateway",
+  "description": "AYAT local-first controlled staging controller; legacy OpenClaw runtime quarantined",
   "engines": {
     "node": ">=24.24.0"
   },
@@ -20,8 +20,5 @@
     "voice:probe": "node scripts/voice-probe.mjs",
     "host:doctor": "node scripts/host-doctor.mjs",
     "host:matrix": "node scripts/host-matrix.mjs"
-  },
-  "dependencies": {
-    "openclaw": "2026.12.22"
   }
 }

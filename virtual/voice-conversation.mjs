@@ -2,7 +2,9 @@
 // One mic -> local STT -> text-only inference -> exact-locale local TTS -> next mic.
 const speechLocales={'hi-IN':'hi-IN','ur-IN':'ur-IN','hinglish':'hi-IN','en-IN':'en-IN'};
 const nonSpeech=s=>/^\s*(?:\[(?:blank_audio|silence|music|noise|inaudible|no speech)\]|\((?:silence|music|noise|inaudible|no speech)\))\s*[.!]?\s*$/i.test(s);
-const clean=(s,n)=>typeof s==='string'&&s.trim()&&!s.includes('\0')?s.trim().slice(0,n):'';
+const bounded=(s,n)=>{const x=s.slice(0,n);return /[\uD800-\uDBFF]$/.test(x)?x.slice(0,-1):x};
+const clean=(s,n)=>typeof s==='string'&&s.trim()&&!s.includes('\0')?bounded(s.trim().toWellFormed(),n):'';
+const languageNames={'hi-IN':'Hindi','ur-IN':'Urdu','hinglish':'Hinglish','en-IN':'Indian English'};
 export class VoiceConversation{
  constructor({capture,stopCapture,transcribe,think,speak,stopSpeaker,canRun,settle=null,notify=()=>{},now=Date.now,schedule=(fn,ms)=>globalThis.setTimeout(fn,ms),unschedule=id=>globalThis.clearTimeout(id)}){
   Object.assign(this,{capture,stopCapture,transcribe,think,speak,stopSpeaker,canRun,settle,notify,now,schedule,unschedule});this.active=false;this.spoken=true;this.idleWindows=0;this.sessionEpoch=0;this.phase='IDLE';this.generation=0;this.turn=0;this.previous=null;this.transcript='';this.reply='';this.timer=null;this.job=null;this.detail='Start an explicitly consented local voice session.';
@@ -44,14 +46,14 @@ export class VoiceConversation{
   try{
    const transcript=clean(await this.transcribe(blob,this.language,job.signal),1000);
    if(!this.live(g))return false;if(!transcript||nonSpeech(transcript)){this.turn--;this.quietRetry();return false}this.idleWindows=0;this.transcript=transcript;this.report('THINKING','Sending unverified transcript to the selected text route.');
-   const instruction='Respond conversationally and concisely (max 450 characters), in the current user language.\n';
+   const instruction='You are AYAT, a warm, respectful AI with an Indian Muslim female persona. Speak naturally in '+languageNames[this.language]+', using concise replies (max 450 characters). Do not claim real human identity, unverified memories, actions or device access. Be honest when uncertain.\n';
    const current='Current user message:\n'+transcript;
    const context=this.previous?'Previous turn for context only: '+JSON.stringify(this.previous)+'\n':'';
    // Preserve the complete current transcript; older context is optional.
    const prompt=instruction+(instruction.length+context.length+current.length<=2000?context:'')+current;
    const reply=clean(await this.think(prompt,job.signal),8000);
-   if(!this.live(g))return false;if(!reply)throw Error('empty model response');this.reply=reply;this.previous={user:transcript.slice(0,300),assistant:reply.slice(0,300)};if(!this.spoken){this.report('TURN_COMPLETE','Text reply ready; resuming microphone without speech output.');void this.listen();return true}this.report('PREPARING_SPEECH','Preparing exact local female voice. Output is limited to 500 characters.');
-   const ok=await this.speak(reply.slice(0,500),this.locale);
+   if(!this.live(g))return false;if(!reply)throw Error('empty model response');this.reply=reply;this.previous={user:bounded(transcript,300),assistant:bounded(reply,300)};if(!this.spoken){this.report('TURN_COMPLETE','Text reply ready; resuming microphone without speech output.');void this.listen();return true}this.report('PREPARING_SPEECH','Preparing exact local female voice. Output is limited to 500 characters.');
+   const ok=await this.speak(bounded(reply,500),this.locale);
    if(this.live(g)&&!ok)this.stop('Local female voice unavailable or audio playback blocked. Check speaker and voice installation.','BLOCKED');
    return ok;
   }catch(e){if(this.live(g)){const stage=this.phase==='RECOGNIZING'?'recognition':this.phase==='THINKING'?'model':'speech';const detail=({409:'Controller busy or turn cancelled. Wait for the pipeline to become idle.',429:'Request quota or capacity limit reached. Check the selected service; no automatic retry.',403:'Authorization denied. Recheck the connection and permissions.',504:'Request timed out. Check the selected adapter and retry manually.'})[e?.status];this.stop('Voice '+stage+' stage failed. '+(detail??'Inspect controller logs and retry after fixing it.'),'BLOCKED')}return false}

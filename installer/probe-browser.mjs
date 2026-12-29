@@ -68,6 +68,17 @@ try{
  await wait(()=>bodyHas('KEY_VERIFIED'),'actual browser key verification state');await save('ayat-real-device-hub.png');
  await click('Revoke local adapter');await wait(()=>bodyHas('No active local adapter sessions.'),'local adapter revocation');
 
+ // Real Chromium WebCrypto and UI with synthetic, non-sensitive personal content.
+ e.command(owner,'rev30-browser-note','saveNote',{objectId:'rev30-browser-note',text:'Synthetic recovery probe हिंदी اردو'});
+ await nav('Nexus');await wait(()=>bodyHas('Synthetic recovery probe'),'recovery note displayed');
+ const recoveryPass='browser-only synthetic recovery phrase 2026';
+ await set('Recovery passphrase',recoveryPass);await click('Create encrypted recovery');
+ const envelope=await wait(()=>ev(`document.querySelector('[aria-label="Encrypted recovery export"]')?.value`),'encrypted recovery export');
+ if(!envelope.includes('AYAT_ENCRYPTED_RECOVERY_1')||envelope.includes('Synthetic recovery probe')||envelope.includes(recoveryPass))throw Error('Encrypted recovery disclosure');
+ await save('ayat-real-encrypted-recovery.png');
+ await set('Paste encrypted recovery',envelope);await set('Recovery passphrase',recoveryPass);await click('Restore encrypted as new records');
+ await wait(()=>e.objects(owner).filter(o=>o.type==='note'&&o.body.text==='Synthetic recovery probe हिंदी اردو').length===2,'encrypted recovery restored');
+ await nav('Control');
  await wait(()=>set('Local router port',String(fixture.address().port)),'router port');await wait(()=>set('Router client key',key),'router key');
  await click('Discover router models');await wait(()=>set('Router model',alias),'discovered model');await set('Approve online forwarding and zero-cost route',true);await click('Connect selected model');
  await wait(()=>bodyHas('Test connected model'),'router connected');await click('Test connected model');
@@ -130,7 +141,7 @@ try{
  const mobile=await metrics();mobile.composerTop=await ev('Math.round(document.querySelector(".composer").getBoundingClientRect().top)');if(mobile.composerTop>mobile.height-100)throw Error('Primary composer not visible in narrow view');await save('ayat-real-narrow.png');
  if(mobile.scrollWidth>mobile.width+2||mobile.bodyWidth>mobile.width+2)throw Error('Narrow page horizontal overflow: '+JSON.stringify(mobile));
  if(errors.length)throw Error('JavaScript exceptions in actual browser');
- console.log(JSON.stringify({state:'ACTUAL_CHROMIUM_UI_AND_LIVE_CDP_CAPTURE',browser:browserVersion.product,temporaryProfile:true,reactorMotion:true,reactorReducedMotion:true,vadConfigured:!!speech?.vadModel,ownerBootstrap:true,actualDeviceKeyProofAndRevocation:true,routerProtocolFixture:true,routerRequests:requests.length,desktop,mobile,image,privacyClear:true,microphone:micResult,conversation:conversationResult,jsExceptions:errors.length,productionCertified:false},null,2))
+ console.log(JSON.stringify({state:'ACTUAL_CHROMIUM_UI_AND_LIVE_CDP_CAPTURE',browser:browserVersion.product,temporaryProfile:true,reactorMotion:true,reactorReducedMotion:true,vadConfigured:!!speech?.vadModel,ownerBootstrap:true,actualDeviceKeyProofAndRevocation:true,actualEncryptedRecoveryRoundTrip:true,routerProtocolFixture:true,routerRequests:requests.length,desktop,mobile,image,privacyClear:true,microphone:micResult,conversation:conversationResult,jsExceptions:errors.length,productionCertified:false},null,2))
 }catch(err){
  console.error('Browser diagnostic blocked: '+err.message);
  if(ws?.readyState===WebSocket.OPEN){try{

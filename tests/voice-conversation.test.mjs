@@ -66,3 +66,9 @@ test('Rev27 Stop and lost settlement do not restart microphone or retry the inte
   assert.equal(f.session.active,false);assert.equal(f.recordings,1);assert.equal(f.plays,0);assert.equal(f.prompts.length,0);assert.equal(f.session.phase,stop?'STOPPED':'BLOCKED')
  }
 });
+test('Rev30 voice keeps the selected language persona and never splits a surrogate pair at the speech boundary',async()=>{
+ let spoken;const f=fixture({think:async text=>{f.prompts.push(text);return 'अ'.repeat(499)+'🌙'},speak:async text=>{spoken=text;return true}});
+ f.session.start('hinglish');await f.session.clip(new Blob());
+ assert.match(f.prompts[0],/warm.*Indian Muslim female/i);assert.match(f.prompts[0],/Hinglish/);assert.match(f.prompts[0],/Do not claim/i);
+ assert.equal(spoken,'अ'.repeat(499));assert.equal(spoken.isWellFormed(),true);f.session.stop()
+});

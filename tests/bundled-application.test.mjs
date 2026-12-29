@@ -128,3 +128,10 @@ test('Rev29 installer retains Rev28 and refuses replacement of a different Rev29
  await assert.rejects(installBundle(rogue,base,mockVerify,'Rev29'),/no overwrite/);
  assert.equal(readFileSync(join(prior.path,'app','identity'),'utf8'),'rev28');
 });
+test('Rev30 installer preserves Rev29 and rejects replacement of Rev30',async t=>{
+ const root=temp(t),base=join(root,'Apps'),old=mockPackage(root,'rev29'),next=mockPackage(root,'rev30'),rogue=mockPackage(root,'wrong');
+ const prior=await installBundle(old,base,mockVerify,'Rev29'),current=await installBundle(next,base,mockVerify,'Rev30');
+ assert.notEqual(prior.path,current.path);assert.equal((await installBundle(next,base,mockVerify,'Rev30')).reused,true);
+ await assert.rejects(installBundle(rogue,base,mockVerify,'Rev30'),/no overwrite/);
+ assert.equal(readFileSync(join(prior.path,'app','identity'),'utf8'),'rev29');
+});

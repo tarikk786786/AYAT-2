@@ -4,20 +4,15 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const [command = 'help', ...args] = process.argv.slice(2);
-const help = `AYAT Main Foundation
-  npm run ayat -- init                Create isolated private state (non-destructive)
-  npm run ayat -- configure           Owner chooses model provider and credentials
-  npm run ayat -- validate            Validate actual OpenClaw configuration
-  npm run ayat -- start               Start the one local Gateway, in foreground
-  npm run ayat -- dashboard           Open official Control UI
-  npm run ayat -- chat "message"      Send one turn to the running Gateway
-  npm run ayat -- status              Query Gateway health
-  npm run ayat -- doctor              Report local prerequisites (no secrets)
+const help = `AYAT local staging
+  npm start                           Start the isolated local workspace controller
+  npm run ayat -- init                Create isolated legacy state (non-destructive)
+  npm run ayat -- doctor              Report legacy prerequisites and quarantine status
+  npm run host:doctor                 Inspect available staging host prerequisites
   npm run ayat -- capabilities        List planned capabilities and acceptance states
-  npm run ayat -- openclaw <args>     Explicit owner-only OpenClaw CLI pass-through
 
-Start with init, configure, validate, then start. Use Ctrl+C to stop.
-The gateway is localhost-only, port ${PORT}. No other OpenClaw profile is edited.
+Legacy OpenClaw configure, start, chat, dashboard and passthrough are quarantined.
+No live OpenClaw execution or production admission is available.
 `;
 async function guarded() {
   const cfg = await loadConfig();
@@ -33,7 +28,7 @@ async function main() {
     case 'doctor': {
       const report = await doctor();
       console.log(JSON.stringify(report, null, 2));
-      return report.runtimeInstalled && report.initialized && report.configIssues.length === 0 ? 0 : 1;
+      return report.runtimeAuthorized && report.runtimeInstalled && report.initialized && report.configIssues.length === 0 ? 0 : 1;
     }
     case 'capabilities': console.log(await readFile(join(ROOT,'docs','capabilities.json'),'utf8')); return 0;
     case 'configure':

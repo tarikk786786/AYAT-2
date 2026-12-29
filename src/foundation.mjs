@@ -2,7 +2,6 @@ import { mkdir, readFile, writeFile, cp, access } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -64,25 +63,14 @@ export function runtimeEnv(p, base = process.env) {
   for (const key of ['OPENCLAW_GATEWAY_URL', 'OPENCLAW_GATEWAY_TOKEN', 'OPENCLAW_GATEWAY_PASSWORD', 'OPENCLAW_ALLOW_MULTI_GATEWAY']) delete env[key];
   return env;
 }
-export async function runOpenClaw(args, {root = ROOT, stdio = 'inherit'} = {}) {
-  const p = paths(root);
-  if (!await exists(p.runtime)) throw new Error('OpenClaw not installed. Run npm ci (or npm install if no lockfile exists).');
-  return await new Promise((resolvePromise, reject) => {
-    const child = spawn(process.execPath, [p.runtime, '--profile', 'ayat-main', ...args], { cwd: p.root, env: runtimeEnv(p), shell: false, stdio });
-    const forward = (signal) => { if (!child.killed) child.kill(signal); };
-    const onInt = () => forward('SIGINT');
-    const onTerm = () => forward('SIGTERM');
-    process.once('SIGINT', onInt);
-    process.once('SIGTERM', onTerm);
-    const cleanup = () => { process.off('SIGINT', onInt); process.off('SIGTERM', onTerm); };
-    child.once('error', (error) => { cleanup(); reject(error); });
-    child.once('exit', (code, signal) => { cleanup(); resolvePromise(code ?? (signal ? 1 : 0)); });
-  });
+// Keep the compatibility export, but no caller can bypass staging admission.
+export async function runOpenClaw() {
+  throw Error('Legacy OpenClaw runtime is quarantined. Live execution is disabled in AYAT staging.');
 }
 export async function doctor(root = ROOT) {
   const p = paths(root);
   const runtime = await exists(p.runtime);
-  const result = { node: process.version, expectedOpenClaw: VERSION, runtimeInstalled: runtime, initialized: await exists(p.config), workspaceExists: await exists(p.workspace), modelConfigured: false, configIssues: [] };
+  const result = { node: process.version, expectedOpenClaw: VERSION, runtimeInstalled: runtime, runtimeAuthorized: false, runtimeStatus: 'QUARANTINED', initialized: await exists(p.config), workspaceExists: await exists(p.workspace), modelConfigured: false, configIssues: [] };
   if (runtime) {
     try { result.installedVersion = JSON.parse(await readFile(join(root,'node_modules','openclaw','package.json'),'utf8')).version; }
     catch { result.configIssues.push('Cannot verify installed OpenClaw version.'); }

@@ -1,7 +1,11 @@
-# AYAT-Next — Rev29 (controller reliability and local device SDK candidate)
+# AYAT-Next — Rev30 (encrypted recovery and runtime isolation candidate)
 An executable, offline integration project based on the exact Rev10 OpenClaw foundation and Rev12 contract laboratory. **This is a virtual edition, not the actual Windows AI assistant.** It deliberately disables live OpenClaw startup and real provider/connector actions. Rev14 adds explicitly requested browser-local microphone measurement and retained diagnostic WAV playback; neither is continuous voice or actual AI. No model download, account credentials, paid service, or npm installation is needed for the default virtual edition. Optional voice/model integrations require separately installed local resources.
 
 
+
+## Rev30 — encrypted recovery and runtime isolation
+
+See [Rev30 evolution and acceptance delta](docs/REV30_EVOLUTION.md). An optional browser-local encrypted workspace recovery export/import protects selected notes, goals and artifacts with PBKDF2 and authenticated AES-GCM. The existing plaintext format remains explicitly labelled. The disabled OpenClaw dependency graph is preserved as a non-installable historical snapshot and no longer enters the default npm graph; the legacy helper now denies execution. Device grants have independent monotonic expiry. Voice prompts honor the selected language and AYAT persona without splitting UTF-16 surrogate pairs at speech boundaries. No offline conversational model, paid service, or new runtime library. Production remains blocked.
 
 ## Rev29 — bounded requests and a real local device foundation
 

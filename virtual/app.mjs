@@ -1,3 +1,4 @@
+import {encryptRecovery,decryptRecovery,MAX_ENVELOPE_CHARS} from './recovery-crypto.mjs';
 import {VoiceConversation} from './voice-conversation.mjs';
 import {LocalCapture} from './mic-capture.mjs';
 import {Projection,previewBlocks,MicDiagnostic,SamplePlayback} from './projection.mjs';
@@ -364,7 +365,44 @@ function routerPanel(){
 function audioAllowed(){return canWrite()&&overview?.stopped===false}
 function livePreview(target,value){target.replaceChildren();try{const blocks=previewBlocks(value);if(!blocks.length){target.append(el('p','Type a heading, paragraph, bullet, or code block to preview.'));return}for(const block of blocks){const tag=block.kind==='heading'?'h'+block.level:block.kind==='code'?'pre':'p';target.append(el(tag,(block.kind==='bullet'?'• ':'')+block.text))}}catch(e){target.append(el('p',e.message))}}
 function cancelAsk(){if(askJob){askJob.controller.abort();askJob=null}}
-function clearPrivate(){clearAdapterUI();micDevice='';micDevices=[];speakerDevice='';speakerDevices=[];deviceNotice='Default Windows microphone. Refresh to choose a different input.';voiceNames=[];voiceInventoryKnown=false;chosenVoices={};voiceInventoryNotice='Choose an exact installed voice or use the first matching female voice.';clearSetup();clearRouterUI();conversationDisplay={active:false,phase:'IDLE',detail:'Start an explicitly consented local voice session.',turn:0,transcript:'',reply:''};clearMcp();stopPreview();cancelAsk();stopAudio();overview=null;p.events=[];p.cursor=0;p.stream=null;p.disconnect();reply='';replySource='';draft='';noteDraft='';artifactDraft='';recoveryText='';recoveryInput='';leaseEpoch=null;$('detail').textContent='No private data retained in this view.';}
+let encryptedText='',encryptedInput='',recoveryPasswordField=null,recoveryJob=null;
+function clearEncryptedRecovery(){
+ recoveryJob?.controller.abort();recoveryJob=null;
+ if(recoveryPasswordField)recoveryPasswordField.value='';recoveryPasswordField=null;
+ encryptedText='';encryptedInput='';
+}
+function encryptedRecoveryPanel(){
+ const box=item('Encrypted recovery','Encrypt notes, goals and artifacts on this browser before copying the file. Keep your unique passphrase safe; AYAT cannot recover it. This does not encrypt the live workspace database.');
+ const password=el('input');password.type='password';password.setAttribute('aria-label','Recovery passphrase');password.setAttribute('autocomplete','new-password');password.setAttribute('maxlength','256');password.placeholder='Unique passphrase (12–256 characters)';recoveryPasswordField=password;
+ const output=el('textarea');output.setAttribute('aria-label','Encrypted recovery export');output.setAttribute('readonly','');output.value=encryptedText;
+ const input=el('textarea');input.setAttribute('aria-label','Paste encrypted recovery');input.setAttribute('maxlength',String(MAX_ENVELOPE_CHARS));input.value=encryptedInput;input.oninput=()=>encryptedInput=input.value;
+ const allowed=()=>canWrite()&&!overview?.stopped&&tab==='Nexus'&&typeof overview?.audioFence==='string';
+ const run=async importing=>{
+  if(!allowed()||recoveryJob)return;
+  const passphrase=password.value,value=input.value;password.value='';
+  if(passphrase.length<12||passphrase.length>256){msg('Enter a unique passphrase of 12–256 characters.');return}
+  if(importing&&value.length>MAX_ENVELOPE_CHARS){msg('Encrypted recovery exceeds the file size limit.');return}
+  const job={epoch,fence:overview.audioFence,controller:new AbortController()};recoveryJob=job;
+  const current=()=>recoveryJob===job&&!job.controller.signal.aborted&&job.epoch===epoch&&allowed()&&overview.audioFence===job.fence;
+  const timeout=setTimeout(()=>job.controller.abort(),15000);
+  if(!importing)encryptedText='';renderSurface();msg(importing?'Unlocking recovery locally…':'Encrypting recovery locally…');
+  try{
+   if(importing){
+    const snapshot=await decryptRecovery(JSON.parse(value),passphrase);if(!current())return;
+    const result=await api('/api/workspace/import',{id:crypto.randomUUID(),snapshot},job.controller.signal,{'X-AYAT-Recovery-Fence':job.fence});
+    if(!current())return;encryptedInput='';msg('Restored '+result.count+' local records from encrypted recovery.');await refresh(true)
+   }else{
+    const snapshot=await api('/api/workspace/export',null,job.controller.signal);if(!current())return;
+    const envelope=await encryptRecovery(snapshot,passphrase);if(!current())return;
+    encryptedText=JSON.stringify(envelope);msg('Encrypted recovery ready. Copy to a private file.')
+   }
+  }catch(e){if(current())msg(e.message==='Invalid encrypted recovery format.'||e.message.startsWith('Unable to unlock')?e.message:'Encrypted recovery failed. Check the file, connection and passphrase.')}
+  finally{clearTimeout(timeout);if(recoveryJob===job){recoveryJob=null;if(job.epoch===epoch&&tab==='Nexus')renderSurface()}}
+ };
+ const actions=el('div',undefined,'controls');actions.append(button('Create encrypted recovery',()=>run(false),false,!allowed()||!!recoveryJob),button('Restore encrypted as new records',()=>run(true),false,!allowed()||!!recoveryJob));
+ box.append(password,actions,el('small','Copy encrypted recovery'),output,el('small','Paste an encrypted recovery to restore copies'),input);return box
+}
+function clearPrivate(){clearEncryptedRecovery();clearAdapterUI();micDevice='';micDevices=[];speakerDevice='';speakerDevices=[];deviceNotice='Default Windows microphone. Refresh to choose a different input.';voiceNames=[];voiceInventoryKnown=false;chosenVoices={};voiceInventoryNotice='Choose an exact installed voice or use the first matching female voice.';clearSetup();clearRouterUI();conversationDisplay={active:false,phase:'IDLE',detail:'Start an explicitly consented local voice session.',turn:0,transcript:'',reply:''};clearMcp();stopPreview();cancelAsk();stopAudio();overview=null;p.events=[];p.cursor=0;p.stream=null;p.disconnect();reply='';replySource='';draft='';noteDraft='';artifactDraft='';recoveryText='';recoveryInput='';leaseEpoch=null;$('detail').textContent='No private data retained in this view.';}
 function msg(s){$('message').textContent=s}
 async function api(path,body,signal=null,headers={},method=body?'POST':'GET'){let r=await fetch(path,{headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{}),...headers},method,...(body?{body:JSON.stringify(body)}:{}),...(signal?{signal}:globalThis.AbortSignal?.timeout?{signal:globalThis.AbortSignal.timeout(4000)}:{})});let b=await r.json();if(!r.ok)throw Object.assign(Error(b.error??'request failed'),{status:r.status});return b}
 async function refresh(force=false){
@@ -376,10 +414,10 @@ async function refresh(force=false){
   const path=conditional?'/api/overview?stream='+encodeURIComponent(p.stream)+'&cursor='+p.cursor:'/api/overview';
   const data=await api(path);if(g!==epoch)return;
   const browserChanged=!!overview&&(overview.liveBrowser?.eligible!==data.liveBrowser?.eligible||overview.liveBrowser?.epoch!==data.liveBrowser?.epoch||overview.liveBrowser?.enabled!==data.liveBrowser?.enabled);checkPreview(data.liveBrowser);const fenceChanged=!!overview&&overview.audioFence!==data.audioFence;const computeChanged=overview?.compute!==data.compute;const deviceChanged=JSON.stringify(overview?.deviceHub??null)!==JSON.stringify(data.deviceHub??null);if(adapterGrant&&!adapterJob&&overview?.deviceHub?.devices.some(d=>d.id===adapterGrant.id)&&data.deviceHub&&!data.deviceHub.devices.some(d=>d.id===adapterGrant.id))adapterGrant=null;
-  if(data.unchanged===true){overview={...overview,liveBrowser:data.liveBrowser,compute:data.compute,deviceHub:data.deviceHub};if(data.stopped||fenceChanged){clearMcp();stopAudio();cancelAsk();if(data.stopped){clearAdapterUI();clearSetup();clearRouterUI()}overview={...overview,audioFence:data.audioFence,stopped:data.stopped};render()}else if(browserChanged||deviceChanged&&tab==='Control')render();else if(computeChanged)renderCompanion();return}
+  if(data.unchanged===true){overview={...overview,liveBrowser:data.liveBrowser,compute:data.compute,deviceHub:data.deviceHub};if(data.stopped||fenceChanged){clearEncryptedRecovery();clearMcp();stopAudio();cancelAsk();if(data.stopped){clearAdapterUI();clearSetup();clearRouterUI()}overview={...overview,audioFence:data.audioFence,stopped:data.stopped};render()}else if(browserChanged||deviceChanged&&tab==='Control')render();else if(computeChanged)renderCompanion();return}
   const changed=p.cursor!==data.highWater||p.stream!==data.stream||p.status!=='FIXTURE_CONNECTED'||overview?.automationVersion!==data.automationVersion||overview?.voice?.state!==data.voice?.state||overview?.stopped!==data.stopped;
-  p.snapshot(data);overview=data;if(data.stopped||fenceChanged){clearMcp();stopAudio();cancelAsk();if(data.stopped){clearAdapterUI();clearSetup();clearRouterUI()}}if(changed||fenceChanged||browserChanged||deviceChanged&&tab==='Control')render();else renderPulse()
- }catch(e){if(g===epoch){clearAdapterUI();clearMcp();stopPreview('DISCONNECTED');stopAudio();cancelAsk();if(e.status===403){token='';clearPrivate();clearInterval(timer);render()}else{p.disconnect();render()}msg(e.message)}}finally{if(inflight===task)inflight=null}})();
+  p.snapshot(data);overview=data;if(data.stopped||fenceChanged){clearEncryptedRecovery();clearMcp();stopAudio();cancelAsk();if(data.stopped){clearAdapterUI();clearSetup();clearRouterUI()}}if(changed||fenceChanged||browserChanged||deviceChanged&&tab==='Control')render();else renderPulse()
+ }catch(e){if(g===epoch){clearEncryptedRecovery();clearAdapterUI();clearMcp();stopPreview('DISCONNECTED');stopAudio();cancelAsk();if(e.status===403){token='';clearPrivate();clearInterval(timer);render()}else{p.disconnect();render()}msg(e.message)}}finally{if(inflight===task)inflight=null}})();
  return task.promise
 }
 async function cmd(op,args={}){if(!canWrite())return;const g=epoch;try{const id=crypto.randomUUID();const out=op==='stop'?await api('/api/control/stop',null,null,{'X-AYAT-Request-ID':id},'POST'):await api('/api/command',{id,op,args});if(g!==epoch)return;msg(out.state??'Virtual command accepted');await refresh(true);if(g!==epoch)return;return out}catch(e){if(g===epoch)msg(e.message)}}
@@ -396,9 +434,10 @@ async function askLocal(text){
  }catch(e){if(g===epoch&&askJob===job)msg(job.controller.signal.aborted?'Local request cancelled':e.message)}
  finally{clearTimeout(timeout);if(askJob===job){askJob=null;if(g===epoch){await refresh(true);if(g===epoch)renderSurface()}}}
 }
-function goSurface(n,nextView=null){if(!nav.some(([name])=>name===n))return;if(tab==='Core'&&n!=='Core')stopAudio();if(tab==='Canvas'&&(n!=='Canvas'||nextView&&nextView!==view)){stopPreview();clearMcp();clearSetup()}tab=n;if(nextView)view=nextView;renderNav();renderSurface();renderPreview()}
+function goSurface(n,nextView=null){if(!nav.some(([name])=>name===n))return;if(tab==='Core'&&n!=='Core')stopAudio();if(tab==='Nexus'&&n!=='Nexus')clearEncryptedRecovery();if(tab==='Canvas'&&(n!=='Canvas'||nextView&&nextView!==view)){stopPreview();clearMcp();clearSetup()}tab=n;if(nextView)view=nextView;renderNav();renderSurface();renderPreview()}
 function renderNav(){$('nav').replaceChildren(...nav.map(([n,g])=>{const b=button('',()=>goSurface(n),n===tab,false);b.append(el('span',g),document.createTextNode(n));return b}))}
 function renderSurface(){
+ if(recoveryPasswordField){recoveryPasswordField.value='';recoveryPasswordField=null}
  $('surfaceTitle').textContent=tab;if($('surfaceLabel'))$('surfaceLabel').textContent=overview?.applicationMode?'LOCAL APP':'VIRTUAL';const s=$('surface');micText=null;micBar=null;sampleText=null;ttsText=null;voiceTestText=null;captureText=null;conversationMicText=null;conversationMicBar=null;clipStatusText=null;s.replaceChildren();const description={Core:'Talk to AYAT, manage your voice session, or run a local command.',Canvas:'Local document preview, virtual artifacts, sample browser session and task execution.',Pulse:'Full event history, source provenance and cross-surface status.',Radar:'Source coverage and freshness. No live location, news or camera feed.',Nexus:'Local durable fixture notes, learning goals and artifact history.',Control:'Configure AI, appearance, local workflows and explicitly labelled integration diagnostics.'};s.append(el('p',description[tab],'description'));
  if(tab==='Core'){if(conversationDisplay.active){s.append(conversationPanel());return}
  const route=overview?.inference;
@@ -421,7 +460,8 @@ function renderSurface(){
  if(tab==='Radar'){s.append(item('Local awareness','Source unavailable. Current Balasore news, traffic, weather and offers have not been fetched.'),item('Vision & presence','Camera not connected. No capture or identity inference.'),item('World trends','No external feed configured. Trending sample events remain labelled.'))}
  if(tab==='Nexus'){let a=el('textarea');a.placeholder='Private virtual note or goal';a.setAttribute('aria-label','Note or goal');a.value=noteDraft;a.oninput=()=>noteDraft=a.value;const save=async op=>{const value=a.value;const r=await cmd(op,{objectId:crypto.randomUUID(),text:value});if(r&&noteDraft===value){noteDraft='';renderSurface()}};s.append(a,button('Save note',()=>save('saveNote')),button('Save goal',()=>save('saveGoal')));for(const o of [...objects('note'),...objects('goal')])s.append(item(o.body.title,o.body.text,o.type==='note'?[button('Delete note',()=>cmd('deleteNote',{objectId:o.id,expectedVersion:o.version}))]:[]))}
  if(tab==='Nexus'&&overview?.role==='owner'){
-  const rec=item('Workspace recovery','Export only notes, goals and artifacts as private JSON. No credentials, chat, reminders or automations. Restore creates new records, never replays effects or overwrites existing records.');
+  s.append(encryptedRecoveryPanel());
+  const rec=item('Unencrypted workspace recovery','Plaintext compatibility option. Export only notes, goals and artifacts as private JSON. No credentials, chat, reminders or automations. Restore creates new records, never replays effects or overwrites existing records.');
   const exportBox=el('textarea');exportBox.setAttribute('aria-label','Recovery export JSON');exportBox.setAttribute('readonly','');exportBox.value=recoveryText;
   const input=el('textarea');input.setAttribute('aria-label','Paste recovery JSON');input.setAttribute('maxlength','131072');input.placeholder='Paste an AYAT recovery JSON document';input.value=recoveryInput;input.oninput=()=>recoveryInput=input.value;
   const actions=el('div',undefined,'controls');actions.append(button('Generate recovery JSON',async()=>{const g=epoch;try{const r=await api('/api/workspace/export');if(g!==epoch)return;recoveryText=JSON.stringify(r,null,2);renderSurface();msg('Recovery JSON ready. Save it privately.')}catch(e){if(g===epoch)msg(e.message)}}),button('Restore as new records',async()=>{const g=epoch,value=input.value;let snapshot;try{snapshot=JSON.parse(value)}catch{msg('Invalid recovery JSON');return}try{const r=await api('/api/workspace/import',{id:crypto.randomUUID(),snapshot});if(g!==epoch)return;msg('Imported '+r.count+' local records; no automations restored');if(recoveryInput===value)recoveryInput='';await refresh(true);if(g===epoch)renderSurface()}catch(e){if(g===epoch)msg(e.message)}}));
@@ -454,8 +494,8 @@ function filters(){$('filters').replaceChildren(...Object.keys(groups).map(n=>bu
 function render(){document.body.setAttribute('data-app-connected',String(overview?.applicationMode===true&&p.status==='FIXTURE_CONNECTED'));document.body.setAttribute('data-theme',overview?.appearance?.theme??'dark');document.body.setAttribute('data-reduce-motion',String(overview?.appearance?.reducedMotion===true));renderSurface();renderPulse()}
 async function connectSession(nextToken){clearInterval(timer);const g=++epoch;token='';clearPrivate();render();token=nextToken;$('token').value='';try{let data=await api('/api/overview');if(g!==epoch)return;p.snapshot(data);overview=data;msg('Connected to local staging controller; production disabled.');render();timer=setInterval(refresh,1000)}catch(e){if(g===epoch){token='';clearPrivate();msg(e.message);render()}}}
 $('connect').onclick=()=>connectSession($('token').value.trim());
-$('seed').onclick=async()=>{if(!canWrite())return;const g=epoch;try{await api('/api/seed',{});if(g===epoch)await refresh()}catch(e){if(g===epoch)msg(e.message)}};$('disconnect').onclick=()=>{epoch++;token='';clearInterval(timer);clearPrivate();$('detail').textContent='Disconnected; private data cleared.';render()};$('stop').onclick=()=>{clearAdapterUI();clearSetup();clearRouterUI();clearMcp();stopPreview('STOPPED');cancelAsk();stopAudio();return cmd('stop')};$('mini').onclick=()=>{let on=document.body.classList.toggle('compact');if(on){clearMcp();stopAudio();renderSurface()}$('mini').setAttribute('aria-pressed',String(on));$('mini').textContent=on?'Main window':'Mini screen'};
-if(typeof window!=='undefined'){window.addEventListener('pagehide',()=>{clearAdapterUI();clearSetup();clearRouterUI();clearMcp();stopPreview();cancelAsk();stopAudio()});document.addEventListener('visibilitychange',()=>{if(document.hidden){clearMcp();stopPreview('HIDDEN');stopAudio()}})}
+$('seed').onclick=async()=>{if(!canWrite())return;const g=epoch;try{await api('/api/seed',{});if(g===epoch)await refresh()}catch(e){if(g===epoch)msg(e.message)}};$('disconnect').onclick=()=>{epoch++;token='';clearInterval(timer);clearPrivate();$('detail').textContent='Disconnected; private data cleared.';render()};$('stop').onclick=()=>{clearEncryptedRecovery();clearAdapterUI();clearSetup();clearRouterUI();clearMcp();stopPreview('STOPPED');cancelAsk();stopAudio();return cmd('stop')};$('mini').onclick=()=>{let on=document.body.classList.toggle('compact');if(on){clearMcp();stopAudio();renderSurface()}$('mini').setAttribute('aria-pressed',String(on));$('mini').textContent=on?'Main window':'Mini screen'};
+if(typeof window!=='undefined'){window.addEventListener('pagehide',()=>{clearEncryptedRecovery();clearAdapterUI();clearSetup();clearRouterUI();clearMcp();stopPreview();cancelAsk();stopAudio()});document.addEventListener('visibilitychange',()=>{if(document.hidden){clearEncryptedRecovery();if(tab==='Nexus')renderSurface();clearMcp();stopPreview('HIDDEN');stopAudio()}})}
 $('openVoice').onclick=()=>goSurface('Core');$('openBrowser').onclick=()=>goSurface('Canvas','Browser');$('openMcp').onclick=()=>goSurface('Canvas','API / MCP');$('openAutomation').onclick=()=>goSurface('Control');renderNav();filters();render();
 
 // The desktop starter uses a short-lived one-time code in the URL fragment,

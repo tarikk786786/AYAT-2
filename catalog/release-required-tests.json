@@ -1660,6 +1660,50 @@
     {
       "file": "tests/bundled-application.test.mjs",
       "name": "Rev29 installer retains Rev28 and refuses replacement of a different Rev29 bundle"
+    },
+    {
+      "file": "tests/voice-conversation.test.mjs",
+      "name": "Rev30 voice keeps the selected language persona and never splits a surrogate pair at the speech boundary"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev30 encrypted recovery UI round trip and viewer isolation"
+    },
+    {
+      "file": "tests/rev30-recovery-crypto.test.mjs",
+      "name": "Rev30 authenticated recovery round trips Unicode and uses fresh salt and nonce"
+    },
+    {
+      "file": "tests/rev30-recovery-crypto.test.mjs",
+      "name": "Rev30 encrypted recovery rejects wrong passphrase, tampered ciphertext and metadata"
+    },
+    {
+      "file": "tests/rev30-recovery-crypto.test.mjs",
+      "name": "Rev30 encrypted recovery rejects short passphrases and oversized snapshots"
+    },
+    {
+      "file": "tests/rev30-security.test.mjs",
+      "name": "Rev30 default package graph excludes quarantined runtime"
+    },
+    {
+      "file": "tests/rev30-security.test.mjs",
+      "name": "Rev30 direct legacy helper cannot execute an installed runtime"
+    },
+    {
+      "file": "tests/rev30-security.test.mjs",
+      "name": "Rev30 device proof and grant expire even after wall clock rollback"
+    },
+    {
+      "file": "tests/rev30-security.test.mjs",
+      "name": "Rev30 recovery import rejects a stale fence after Stop and Resume"
+    },
+    {
+      "file": "tests/bundled-application.test.mjs",
+      "name": "Rev30 installer preserves Rev29 and rejects replacement of Rev30"
+    },
+    {
+      "file": "tests/ui.test.mjs",
+      "name": "Rev30 leaving Nexus fences a delayed encrypted export"
     }
   ]
 }

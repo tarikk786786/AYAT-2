@@ -10,8 +10,8 @@ function canonicalBytes(value,length){
  return bytes
 }
 export class DeviceHub{
- constructor(clock=()=>Date.now(),audit=()=>{}){this.clock=clock;this.audit=audit;this.sessions=new Map()}
- sweep(){const now=this.clock();for(const [id,s] of this.sessions)if(now>=s.expiresAt||(!s.verified&&now>=s.proofBy))this.sessions.delete(id)}
+ constructor(clock=()=>Date.now(),audit=()=>{},monotonic=()=>performance.now()){this.clock=clock;this.monotonic=monotonic;this.audit=audit;this.sessions=new Map()}
+ sweep(){const now=this.clock(),mono=this.monotonic();for(const [id,s] of this.sessions)if(now>=s.expiresAt||mono>=s.expiryMono||(!s.verified&&(now>=s.proofBy||mono>=s.proofMono)))this.sessions.delete(id)}
  clear(){this.sessions.clear()}
  revokeOwner(owner){for(const [id,s] of this.sessions)if(s.owner===owner)this.sessions.delete(id)}
  view(owner){this.sweep();return {protocol:DEVICE_PROTOCOL,access:'OWNER',transport:'LOOPBACK_ONLY',devices:[...this.sessions.values()].filter(s=>s.owner===owner).map(s=>({id:s.id,label:s.label,fingerprint:s.fingerprint,state:s.verified?'KEY_VERIFIED':'AWAITING_KEY_PROOF',scope:DEVICE_SCOPE,expiresAt:s.expiresAt,proofBy:s.proofBy}))}}
@@ -23,9 +23,9 @@ export class DeviceHub{
   const fingerprint=createHash('sha256').update(der).digest('hex');
   expect(![...this.sessions.values()].some(s=>s.fingerprint===fingerprint),409,'key already registered');
   expect(this.sessions.size<8,429,'device session capacity reached');
-  const now=this.clock(),id=randomUUID(),challenge=randomBytes(32).toString('base64url'),proofBy=now+120000,expiresAt=now+1800000;
+  const now=this.clock(),mono=this.monotonic(),id=randomUUID(),challenge=randomBytes(32).toString('base64url'),proofBy=now+120000,expiresAt=now+1800000;
   this.audit('AWAITING_KEY_PROOF',id);
-  this.sessions.set(id,{id,owner,label:a.label.trim(),key,fingerprint,challenge,proofBy,expiresAt,verified:false,counter:0,last:-Infinity});
+  this.sessions.set(id,{id,owner,label:a.label.trim(),key,fingerprint,challenge,proofBy,expiresAt,proofMono:mono+120000,expiryMono:mono+1800000,verified:false,counter:0,last:-Infinity});
   return {protocol:DEVICE_PROTOCOL,id,challenge,scope:DEVICE_SCOPE,proofBy,expiresAt,transport:'LOOPBACK_ONLY'}
  }
  revoke(owner,a){expect(fields(a,['id'])&&typeof a.id==='string',400,'adapter ID required');this.sweep();const s=this.sessions.get(a.id);expect(s&&s.owner===owner,403,'device authorization denied');this.audit('REVOKED',a.id);this.sessions.delete(a.id);return {state:'REVOKED'}}

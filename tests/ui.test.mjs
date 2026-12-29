@@ -1,3 +1,4 @@
+import {encryptRecovery,decryptRecovery,MAX_ENVELOPE_CHARS} from '../virtual/recovery-crypto.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -30,7 +31,7 @@ test('UI mock DOM + real HTTP: six routes, virtual command, note, connector, min
  const html=readFileSync(new URL('../virtual/app.html',import.meta.url),'utf8'),source=readFileSync(new URL('../virtual/app.mjs',import.meta.url),'utf8').replace(/^import .*?;\n/gm,'');
  const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]),nodes=new Map(ids.map(id=>[id,new Elem('div')]));
  assert.equal(new Set(ids).size,ids.length);const document={body:new Elem('body'),getElementById:id=>{assert.ok(nodes.has(id),id+' missing');return nodes.get(id)},createElement:tag=>new Elem(tag),createTextNode:s=>{let n=new Elem('#text');n.textContent=s;return n}};
- const context=vm.createContext({document,VoiceConversation,LocalCapture,Projection,previewBlocks,MicDiagnostic,SamplePlayback,crypto:webcrypto,AbortController,AbortSignal,setTimeout,clearTimeout,fetch:(path,opt)=>fetch(url+path,opt),setInterval:()=>1,clearInterval:()=>{},console});
+ const context=vm.createContext({document,encryptRecovery,decryptRecovery,MAX_ENVELOPE_CHARS,VoiceConversation,LocalCapture,Projection,previewBlocks,MicDiagnostic,SamplePlayback,crypto:webcrypto,AbortController,AbortSignal,setTimeout,clearTimeout,fetch:(path,opt)=>fetch(url+path,opt),setInterval:()=>1,clearInterval:()=>{},console});
  new vm.Script(source).runInContext(context);const $=id=>nodes.get(id);
  const clickText=async(e,name)=>{let b=tree(e).find(n=>n.tagName==='button'&&n.textContent===name);assert.ok(b,name+' button missing');assert.equal(b.disabled,false,name+' disabled');await b.click()};
  const nav=async(name)=>{let b=tree($('nav')).find(n=>n.tagName==='button'&&n.textContent.trim().endsWith(name));assert.ok(b,name);await b.click();assert.equal($('surfaceTitle').textContent,name)}
@@ -51,7 +52,7 @@ async function mounted(t,config=null,voice=null,voiceRunner=undefined,tts=null,t
  const html=readFileSync(new URL('../virtual/app.html',import.meta.url),'utf8'),source=readFileSync(new URL('../virtual/app.mjs',import.meta.url),'utf8').replace(/^import .*?;\n/gm,'');
  const nodes=new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>[m[1],new Elem('div')]));
  const document={body:new Elem('body'),getElementById:id=>nodes.get(id),createElement:tag=>new Elem(tag),createTextNode:s=>{let n=new Elem('#text');n.textContent=s;return n}};
- const context=vm.createContext({document,VoiceConversation,LocalCapture,Projection,previewBlocks,MicDiagnostic,SamplePlayback,crypto:webcrypto,AbortController,AbortSignal,setTimeout,clearTimeout,fetch:(path,opt)=>fetch(url+path,opt),setInterval:()=>1,clearInterval:()=>{},console,...media});
+ const context=vm.createContext({document,encryptRecovery,decryptRecovery,MAX_ENVELOPE_CHARS,VoiceConversation,LocalCapture,Projection,previewBlocks,MicDiagnostic,SamplePlayback,crypto:webcrypto,AbortController,AbortSignal,setTimeout,clearTimeout,fetch:(path,opt)=>fetch(url+path,opt),setInterval:()=>1,clearInterval:()=>{},console,...media});
  new vm.Script(source).runInContext(context);const $=id=>nodes.get(id);
  const find=(e,label)=>tree(e).find(n=>n.tagName==='button'&&n.textContent===label);
  const click=async label=>{const b=find($('surface'),label);assert.ok(b,label+' missing');assert.equal(b.disabled,false,label+' disabled');await b.click()};
@@ -432,4 +433,23 @@ test('Rev29 owner UI pairs actual local adapter, refreshes proof and revokes, vi
  assert.match(f.$('surface').textContent,/No active local adapter sessions/);
  await f.connect(f.viewer);await f.nav('Control');
  assert.equal(field('Local adapter public key'),undefined);assert.doesNotMatch(f.$('surface').textContent,/Test local device/);
+});
+test('Rev30 encrypted recovery UI round trip and viewer isolation',async t=>{
+ const f=await mounted(t);f.c('note','saveNote',{objectId:'n',text:'unique encrypted recovery हिंदी اردو'});await f.refresh();await f.nav('Nexus');
+ const field=name=>{const x=tree(f.$('surface')).find(n=>n.attrs['aria-label']===name);assert.ok(x,name+' missing');return x};
+ const password='test-only robust phrase 123';
+ field('Recovery passphrase').value=password;await f.click('Create encrypted recovery');
+ const envelope=field('Encrypted recovery export').value;assert.ok(envelope.includes('AYAT_ENCRYPTED_RECOVERY_1'));assert.ok(!envelope.includes('unique encrypted recovery'));assert.ok(!envelope.includes(password));assert.equal(field('Recovery passphrase').value,'');
+ field('Paste encrypted recovery').value=envelope;field('Paste encrypted recovery').oninput();field('Recovery passphrase').value=password;await f.click('Restore encrypted as new records');
+ assert.equal(f.l.objects(f.owner).filter(o=>o.type==='note').length,2);assert.equal(field('Recovery passphrase').value,'');
+ await f.connect(f.viewer);assert.ok(!tree(f.$('surface')).some(n=>n.attrs['aria-label']==='Encrypted recovery export'));
+});
+test('Rev30 leaving Nexus fences a delayed encrypted export',async t=>{
+ let complete,started;const ready=new Promise(r=>started=r);
+ const f=await mounted(t,null,null,undefined,null,undefined,{encryptRecovery:()=>{started();return new Promise(r=>complete=r)}});
+ f.c('note','saveNote',{objectId:'n',text:'private synthetic recovery'});await f.refresh();await f.nav('Nexus');
+ const field=name=>tree(f.$('surface')).find(n=>n.attrs['aria-label']===name);
+ field('Recovery passphrase').value='test-only recovery phrase';
+ const pending=f.click('Create encrypted recovery');await ready;await f.nav('Control');complete({format:'stale envelope'});await pending;await f.nav('Nexus');
+ assert.equal(field('Encrypted recovery export').value,'');assert.equal(field('Recovery passphrase').value,'');
 });

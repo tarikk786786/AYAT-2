@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {MAX_WAV_BYTES} from './local-voice.mjs';
 import {expect} from './reference.mjs';
 const utf8=new TextDecoder('utf-8',{fatal:true});
-const assets={'/':'app.html','/app.css':'app.css','/app.mjs':'app.mjs','/projection.mjs':'projection.mjs','/mic-capture.mjs':'mic-capture.mjs','/capture-worklet.mjs':'capture-worklet.mjs','/voice-conversation.mjs':'voice-conversation.mjs'};
+const assets={'/':'app.html','/app.css':'app.css','/app.mjs':'app.mjs','/projection.mjs':'projection.mjs','/mic-capture.mjs':'mic-capture.mjs','/capture-worklet.mjs':'capture-worklet.mjs','/voice-conversation.mjs':'voice-conversation.mjs','/recovery-crypto.mjs':'recovery-crypto.mjs'};
 const json=(res,status,body)=>{if(res.destroyed||res.writableEnded)return;if(res.req&&!res.req.complete)res.setHeader('Connection','close');res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(body))};
 // Each body reader has an absolute deadline, independent of data trickle or socket timeout.
 async function readBody(req,res,limit,timeoutMs){
@@ -154,6 +154,7 @@ export function virtualServer(engine,{bootstrap=null,jsonReaderLimit=8,bodyTimeo
      try{return json(res,200,await engine.routerModels(token,a.port,a.key,disconnect.signal))}finally{res.removeListener('close',abort)}
     }
     if(url.pathname==='/api/workspace/import'){
+     if(req.headers['x-ayat-recovery-fence']!==undefined&&req.headers['x-ayat-recovery-fence']!==engine.audioFence('owner'))return json(res,409,{error:'recovery cancelled; controller fence changed'});
      if(Object.keys(a).some(k=>!['id','snapshot'].includes(k)))return json(res,400,{error:'only request ID and recovery snapshot allowed'});
      return json(res,200,engine.command(token,a.id,'workspaceImport',{snapshot:a.snapshot}))
     }

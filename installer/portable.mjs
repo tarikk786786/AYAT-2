@@ -83,7 +83,7 @@ export function ensureDirectory(path){
  return path
 }
 export async function installBundle(source,base,verify=verifyPackage,version='Rev24'){
- need(['Rev24','Rev25','Rev26','Rev27','Rev28','Rev29'].includes(version),'Unsupported installation version');
+ need(['Rev24','Rev25','Rev26','Rev27','Rev28','Rev29','Rev30'].includes(version),'Unsupported installation version');
  source=resolve(source);base=resolve(base);
  need(!same(source,base)&&!within(source,base),'Choose an installation directory outside the extracted bundle');
  const receipt=await verify(source);
@@ -175,9 +175,9 @@ async function cli(){
   await new Promise((ok,no)=>{child.once('spawn',ok);child.once('error',no)});child.unref();return
  }
  if(mode==='install'){
-  const r=await installBundle(root,join(roots.owner,'Apps'),verifyPackage,'Rev29');
-  console.log(r.reused?'Verified the existing Rev29 installation.':'Installed '+r.path+' without touching existing projects.');
-  try{console.log(callSetup(r.path,roots.ps,'Shortcut',['-LaunchPath',join(r.path,'Start-AYAT.cmd'),'-Version','Rev29']))}
+  const r=await installBundle(root,join(roots.owner,'Apps'),verifyPackage,'Rev30');
+  console.log(r.reused?'Verified the existing Rev30 installation.':'Installed '+r.path+' without touching existing projects.');
+  try{console.log(callSetup(r.path,roots.ps,'Shortcut',['-LaunchPath',join(r.path,'Start-AYAT.cmd'),'-Version','Rev30']))}
   catch(e){console.warn('Start menu shortcut not created. Run Start-AYAT.cmd inside '+r.path+'. '+e.message)}
   await start(r.path,roots);return
  }
