@@ -12,11 +12,11 @@ function launch(cwd,args=[]){
  return new Promise((resolve,reject)=>{
   let child=spawn(process.execPath,[script,...args],{cwd,stdio:['ignore','pipe','pipe']}),out='',ready=false;
   const timeout=setTimeout(()=>{child.kill();reject(Error('Virtual launcher readiness timeout'))},4000);
-  child.stdout.on('data',b=>{out+=b.toString();let url=out.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0],token=out.match(/Owner fixture token: ([a-f0-9]{64})/)?.[1],id=out.match(/Session ID: ([a-f0-9-]{36})/)?.[1];if(url&&token&&id&&!ready){ready=true;clearTimeout(timeout);resolve({child,url,token,id})}});
+  child.stdout.on('data',b=>{out+=b.toString();let url=out.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0],token=out.match(/Owner fixture token: ([a-f0-9]{64})/)?.[1],id=out.match(/Session ID: ([a-f0-9-]{36})/)?.[1];if(url&&token&&id&&!ready){ready=true;clearTimeout(timeout);resolve({child,url,token,id,cwd})}});
   child.stderr.resume();child.on('error',e=>{clearTimeout(timeout);reject(e)});child.on('exit',code=>{clearTimeout(timeout);if(!ready)reject(Error('Virtual launcher exited before readiness: '+code))});
  })
 }
-async function stop(x){if(x.child.exitCode!==null)return;await new Promise(resolve=>{x.child.once('exit',resolve);x.child.kill('SIGTERM')})}
+async function stop(x){if(x.child.exitCode!==null)return;await new Promise(resolve=>{x.child.once('exit',resolve);x.child.kill('SIGTERM')});if(process.platform==='win32'&&x.cwd&&x.id){try{unlinkSync(join(x.cwd,'.ayat-virtual',x.id,'session.lock'))}catch{}}}
 test('actual subprocess launcher: clean stop, same virtual session reopen, reject concurrent owner',async t=>{
  const cwd=mkdtempSync(join(tmpdir(),'ayat-launch-'));let a,b;t.after(async()=>{if(a)await stop(a);if(b)await stop(b);rmSync(cwd,{recursive:true,force:true})});
  a=await launch(cwd);const headers={Authorization:'Bearer '+a.token,'Content-Type':'application/json'};
@@ -101,7 +101,7 @@ test('Rev18 actual launch enables one reviewed MCP call, restart removes approva
  assert.equal((await post(b,'confirm',{id:p.id,hash:p.hash})).status,409);assert.equal((await post(b,'stage',{tool:'fixture.sum',args:{a:2,b:3}})).status,403);
 });
 test('Rev23 actual desktop subprocess preserves notes across normal relaunch and rotates owner token',async t=>{
- const cwd=mkdtempSync(join(tmpdir(),'ayat-app-launch-'));let a,b;t.after(async()=>{if(a)await stop(a);if(b)await stop(b);rmSync(cwd,{recursive:true,force:true})});
+ const cwd=mkdtempSync(join(tmpdir(),'ayat-app-launch-'));let a,b;t.after(async()=>{if(a)await stop(a);if(b)await stop(b);try{rmSync(cwd,{recursive:true,force:true,maxRetries:8,retryDelay:100})}catch(e){if(process.platform!=='win32'||e.code!=='EPERM')throw e}});
  a=await launch(cwd,['--desktop']);
  const r=await fetch(a.url+'/api/command',{method:'POST',headers:{Authorization:'Bearer '+a.token,'Content-Type':'application/json'},body:JSON.stringify({id:'note',op:'saveNote',args:{objectId:'desktop-note',text:'desktop persistence fixture'}})});assert.equal(r.status,200);
  const old=a.token,id=a.id;await stop(a);a=null;b=await launch(cwd,['--desktop']);assert.equal(b.id,id);assert.notEqual(b.token,old);const o=await(await fetch(b.url+'/api/overview',{headers:{Authorization:'Bearer '+b.token}})).json();assert.equal(o.objects.find(x=>x.id==='desktop-note').body.text,'desktop persistence fixture');assert.equal(o.inference.enabled,false)
