@@ -1,5 +1,9 @@
-# AYAT-Next — Rev30 (encrypted recovery and runtime isolation candidate)
+# AYAT-Next — Rev31 Unified Integration Candidate (on protected Rev30 foundation)
 An executable, offline integration project based on the exact Rev10 OpenClaw foundation and Rev12 contract laboratory. **This is a virtual edition, not the actual Windows AI assistant.** It deliberately disables live OpenClaw startup and real provider/connector actions. Rev14 adds explicitly requested browser-local microphone measurement and retained diagnostic WAV playback; neither is continuous voice or actual AI. No model download, account credentials, paid service, or npm installation is needed for the default virtual edition. Optional voice/model integrations require separately installed local resources.
+
+## Rev31 — isolated Python worker, capability broker & encrypted legacy migration
+
+Branch: `integration/rev31-unified` (rollback tag: `rev30-baseline`). Preserves the entire Rev30 frontend, backend, animation engine, voice controller, entry points, settings, `src/`, and `catalog/` untouched. Adds fail-closed capability packs (`virtual/capability-packs.mjs`, `GET /api/capabilities`), HMAC-SHA256 authenticated on-demand Python 3.12 worker (`virtual/python-worker.mjs` ↔ `workers/ayat_worker.py`, `ayat.worker.v1`), encrypted secret-stripping Legacy-AYAT migration (`virtual/legacy-migration.mjs`), Indian female voice & Bluetooth recovery policy (`virtual/voice-routing-policy.mjs`), and `CC BY-NC 4.0` attribution (`THIRD_PARTY_NOTICES.md`). See [`docs/REV31_INVENTORY_AND_MAPPING.md`](docs/REV31_INVENTORY_AND_MAPPING.md), [`docs/REV31_ARCHITECTURE_AND_ACCEPTANCE.md`](docs/REV31_ARCHITECTURE_AND_ACCEPTANCE.md), and [`CHANGELOG.md`](CHANGELOG.md). Production remains blocked (`0/107`).
 
 
 

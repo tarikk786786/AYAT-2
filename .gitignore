@@ -14,3 +14,10 @@ dist/
 
 # Generated repeat logs; retained in the verification archive only
 /docs/repeat/
+
+# Python worker caches & encrypted user backups
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.ayatenc.json
+*.tmp
