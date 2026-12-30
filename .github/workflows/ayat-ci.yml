@@ -68,5 +68,6 @@ jobs:
             qa-coverage/coverage-gaps.md
             qa-coverage/coverage.xml
             qa-coverage/html/
+            qa-coverage/repository-wide/
           if-no-files-found: warn
           retention-days: 14

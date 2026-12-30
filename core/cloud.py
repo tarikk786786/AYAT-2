@@ -107,7 +107,8 @@ WORKSPACE = BASE_DIR / "workspace"
 MANIFEST = (
     "core/__init__.py", "core/cloud.py", "core/action_loader.py", "core/confirm.py",
     "core/gemini.py", "core/lazyimport.py", "core/outcome.py", "core/plugin_loader.py",
-    "core/prompt.txt", "core/undo.py",
+    "core/prompt.txt", "core/undo.py", "core/security_hub.py", "core/paths.py",
+    "core/secretstore.py",
     # the engines both bodies run
     "core/tasks/__init__.py", "core/tasks/agents.py", "core/tasks/brain.py",
     "core/tasks/desktop.py", "core/tasks/engine.py", "core/tasks/research.py",
@@ -451,9 +452,9 @@ def user_tz() -> timezone:
     try:
         from memory.config_manager import load_api_keys
         minutes = int(load_api_keys().get("user_tz_offset_min") or 0)
+        return timezone(timedelta(minutes=minutes))
     except Exception:
-        minutes = 0
-    return timezone(timedelta(minutes=minutes))
+        return timezone.utc
 
 
 def user_now() -> datetime:
@@ -670,9 +671,17 @@ class _Doc:
             result = fn(data)
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, self.path)
-            self._data = data
+            payload = json.dumps(data, indent=2, ensure_ascii=False)
+            try:
+                tmp.write_text(payload, encoding="utf-8")
+                os.replace(tmp, self.path)
+            finally:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            # Do not retain caller-owned mutable objects or return cache aliases.
+            self._data = json.loads(payload)
             return result
 
 
@@ -703,6 +712,7 @@ class CloudState:
         self._presence: dict = {"seen": 0.0, "info": {}}
         self._persisted_at = 0.0
         self._listeners: dict = {}
+        self._listener_lock = threading.RLock()
         # Set while the desktop answers Telegram itself. `hold_since` gives a
         # hold a grace period: the desktop asks for the bot BEFORE its first
         # poll, so for a moment it holds Telegram without yet looking online —
@@ -741,10 +751,19 @@ class CloudState:
                 "seconds_since_seen": int(time.monotonic() - seen) if seen else None}
 
     # commands for the desktop
-    def queue_command(self, kind: str, text: str = "", chat=None) -> dict:
+    def queue_command(self, kind: str, text: str = "", chat=None, on_output=None) -> dict:
         cmd = {"id": _new_id("cmd"), "kind": kind, "text": text, "chat": chat,
                "created": time.time(), "expires": time.time() + COMMAND_TTL, "status": "queued"}
-        self._commands.update(lambda items: items.append(cmd))
+        # Register before publishing: a waiting poll can deliver and reply
+        # immediately after the command is persisted.
+        with self._listener_lock:
+            if on_output is not None:
+                self._listeners[cmd["id"]] = on_output
+            try:
+                self._commands.update(lambda items: items.append(cmd))
+            except Exception:
+                self._listeners.pop(cmd["id"], None)
+                raise
         self._notify()
         return cmd
 
@@ -757,9 +776,19 @@ class CloudState:
                 if c["status"] == "queued" and c["expires"] >= now:
                     c["status"] = "delivered"
                     out.append(dict(c))
-            items[:] = [c for c in items if now - c["created"] < 86400][-100:]
+            # Never evict a still-pending command before its expiry is reported.
+            active = [c for c in items if c["status"] == "queued" or
+                      (c["id"] in self._listeners and now - c["created"] < 86400)]
+            active_ids = {c["id"] for c in active}
+            history = [c for c in items if c["id"] not in active_ids and now - c["created"] < 86400]
+            items[:] = active + history[-100:]
             return out
-        return self._commands.update(fn)
+        with self._listener_lock:
+            out = self._commands.update(fn)
+            retained = {c["id"] for c in self._commands.read()}
+            for cmd_id in set(self._listeners) - retained:
+                self._listeners.pop(cmd_id, None)
+        return out
 
     def expired_commands(self) -> list:
         now = time.time()
@@ -771,16 +800,22 @@ class CloudState:
                     c["status"] = "expired"
                     out.append(dict(c))
             return out
-        return self._commands.update(fn)
+        with self._listener_lock:
+            out = self._commands.update(fn)
+            for cmd in out:
+                self._listeners.pop(cmd["id"], None)
+        return out
 
     def pending_commands(self) -> list:
         return [c for c in self._commands.read() if c["status"] == "queued"]
 
     def on_command_output(self, cmd_id: str, fn) -> None:
-        self._listeners[cmd_id] = fn
+        with self._listener_lock:
+            self._listeners[cmd_id] = fn
 
     def command_output(self, cmd_id: str, payload: dict) -> bool:
-        fn = self._listeners.pop(cmd_id, None) if payload.get("done") else self._listeners.get(cmd_id)
+        with self._listener_lock:
+            fn = self._listeners.pop(cmd_id, None) if payload.get("done") else self._listeners.get(cmd_id)
         if fn is None:
             return False
         try:
@@ -982,9 +1017,10 @@ class Brain:
         the acknowledgement a model writes before a slow tool as well as the
         answer — so the phone hears something within seconds.
         """
-        decls = self.tools.declarations(ctx)
-        system = build_system_prompt(decls)
-        offered = decls if tools else []
+        from core import outcome
+        offered = self.tools.declarations(ctx) if tools else []
+        system = build_system_prompt(offered)
+        allowed = {d["name"] for d in offered}
         turns = list(turns) + [{"role": "user", "text": user_text}]
         limit = CHAT_ROUNDS
         done: dict = {}
@@ -996,6 +1032,16 @@ class Brain:
                               "with what the tools returned, and say what is unfinished."})
             reply = self._ask(system, turns, None if (final or not offered) else offered)
             turns.append({"role": "model", "text": reply["text"], "calls": reply["calls"]})
+            # An SDK/model can still return calls when no tools were supplied.
+            # Enforce the boundary here, not only in the provider request.
+            if reply["calls"] and (final or not tools):
+                reason = "Tool limit reached; no further tools were executed." if final else "Tools are disabled; no tools were executed."
+                turns.append({"role": "tool", "results": [
+                    {"id": call["id"], "name": call["name"],
+                     "result": outcome.failed(call["name"], reason)} for call in reply["calls"]]})
+                if on_text:
+                    on_text(reason, True)
+                return reason, turns
             if reply["text"]:
                 spoken.append(reply["text"])
                 if on_text:
@@ -1008,7 +1054,9 @@ class Brain:
                 # The same call again means the model did not take in the result.
                 # Running it twice is how a chat API opens an application four times.
                 if sig not in done:
-                    done[sig] = self.tools.execute(call["name"], call["args"], ctx)
+                    done[sig] = (self.tools.execute(call["name"], call["args"], ctx)
+                                 if call["name"] in allowed else
+                                 outcome.failed(call["name"], "this tool was not offered"))
                 results.append({"id": call["id"], "name": call["name"], "result": done[sig]})
             turns.append({"role": "tool", "results": results})
         return (spoken[-1] if spoken else ""), turns
@@ -1184,11 +1232,20 @@ class ToolBox:
     def execute(self, name: str, args: dict, ctx: dict) -> str:
         from core import outcome
 
-        args = dict(args or {})
-        self.rt.log(f"[Tool] {name} {json.dumps(args, ensure_ascii=False)[:200]}")
-        if ctx.get("origin") != "telegram" and name not in _JOB_TOOLS:
-            return outcome.failed(name, "background work cannot use this tool")
         try:
+            from core.security_hub import tool_execution_blocked
+            if tool_execution_blocked():
+                return outcome.failed(name, "emergency stop is active")
+            args = dict(args or {})
+            action = str(args.get("action") or "").strip().lower()
+            if action:
+                args["action"] = action
+            # Only metadata: arguments can contain private messages and files.
+            self.rt.log(f"[Tool] {name}")
+            if ctx.get("origin") != "telegram" and name not in _JOB_TOOLS:
+                return outcome.failed(name, "background work cannot use this tool")
+            if name not in {d["name"] for d in self.declarations(ctx)}:
+                return outcome.failed(name, "no such tool on the cloud body")
             fn = getattr(self, f"_t_{name}", None)
             if fn is not None:
                 return str(fn(args, ctx))
@@ -1199,13 +1256,24 @@ class ToolBox:
                     if not args.get("file_path"):
                         return outcome.failed(name, "file_path is required on the server")
                     args["file_path"] = str(_inside(self.workspace, args["file_path"]))
+                    if args.get("destination"):
+                        args["destination"] = str(_inside(self.workspace, args["destination"]))
                 from core.action_loader import _call_handler
-                return str(_call_handler(self._borrowed[name]["handler"], args, {}) or "Done.")
+                result = _call_handler(self._borrowed[name]["handler"], args, {})
+                if not result:
+                    return outcome.failed(name, "the tool returned no evidence")
+                result = str(result)
+                return (result if result.startswith("<<<UNTRUSTED") else
+                        outcome.untrusted("file" if name == "file_processor" else "web", result))
             return outcome.failed(name, "no such tool on the cloud body")
         except Exception as e:
             return outcome.failed(name, f"{type(e).__name__}: {e}")
         finally:
-            if name in _READS_OUTSIDE or (name == "workspace" and args.get("action") == "read"):
+            if (name in _READS_OUTSIDE or
+                    (name == "workspace" and isinstance(args, dict) and
+                     str(args.get("action") or "list").strip().lower() in ("read", "list")) or
+                    (name == "cloud_jobs" and isinstance(args, dict) and
+                     str(args.get("action") or "list").strip().lower() in ("result", "list"))):
                 ctx["tainted"] = True
 
     def _t_save_memory(self, a, ctx):
@@ -1270,8 +1338,8 @@ class ToolBox:
                 return outcome.failed("home_computer", "the computer is off and waking it is not set up")
             woke = send_wake(wake_cfg)
             self.rt.watch_wake(chat)
-        cmd = self.state.queue_command(action, text=text, chat=chat)
-        self.state.on_command_output(cmd["id"], lambda p, c=chat: self.rt.relay_output(c, p))
+        self.state.queue_command(action, text=text, chat=chat,
+                                 on_output=lambda p, c=chat: self.rt.relay_output(c, p))
         return outcome.started("home_computer",
                                what=f"{action} queued, computer waking" if woke else f"{action} sent",
                                detail=woke or None,
@@ -1295,8 +1363,9 @@ class ToolBox:
                                    minutes=job["minutes"],
                                    note="progress and the result go to the user's phone")
         if action == "list":
-            return "\n".join(f"{j['id']} [{j['status']}] {j['task'][:80]}"
-                             for j in rt.job_views(10)) or "No jobs yet."
+            rows = "\n".join(f"{j['id']} [{j['status']}] {j['task'][:80]}"
+                             for j in rt.job_views(10))
+            return outcome.untrusted("cloud-jobs", rows) if rows else "No jobs yet."
         jid = str(a.get("job_id") or "").strip()
         if action == "result":
             job = rt.job_view(jid) if jid else next(iter(rt.job_views(1)), None)
@@ -1381,7 +1450,7 @@ class ToolBox:
     def _t_workspace(self, a, ctx):
         from core import outcome
 
-        action, rel, root = str(a.get("action") or "list").lower(), str(a.get("path") or ""), self.workspace
+        action, rel, root = str(a.get("action") or "list").strip().lower(), str(a.get("path") or ""), self.workspace
         if ctx.get("origin") != "telegram" and action in ("delete", "send"):
             return outcome.failed("workspace", "background work cannot delete or send workspace files")
         if action == "list":
@@ -1389,7 +1458,7 @@ class ToolBox:
             rows = [f"{p.relative_to(root.resolve()).as_posix()}  ({p.stat().st_size:,} B)"
                     for p in sorted(base.rglob("*"))[:200]
                     if not p.is_symlink() and p.is_file() and p.resolve().is_relative_to(root.resolve())] if base.exists() else []
-            return "\n".join(rows) or "The workspace is empty."
+            return outcome.untrusted("workspace-list", "\n".join(rows)) if rows else "The workspace is empty."
         if action == "read":
             p = _inside(root, rel)
             if not p.is_file():
@@ -1496,8 +1565,11 @@ def cloud_task_tools(workdir: Path, wanted, toolbox: ToolBox, extras=_TASK_EXTRA
 
             def execute(self, name: str, args: dict) -> str:
                 args = dict(args or {})
+                from core.security_hub import tool_execution_blocked
+                if tool_execution_blocked():
+                    return outcome.failed(name, "emergency stop is active")
                 if name in self.extras:
-                    if name == "workspace" and str(args.get("action") or "list").lower() not in (
+                    if name == "workspace" and str(args.get("action") or "list").strip().lower() not in (
                             "list", "read", "write"):
                         return outcome.failed("workspace", "a background task can list, read and "
                                                            "write here, nothing else")
@@ -1510,7 +1582,7 @@ def cloud_task_tools(workdir: Path, wanted, toolbox: ToolBox, extras=_TASK_EXTRA
                 return super().execute(name, args)
 
             def _read_file(self, args: dict) -> str:
-                if str(args.get("action") or "").lower() in ("run", "test"):
+                if str(args.get("action") or "").strip().lower() in ("run", "test"):
                     return outcome.failed("file_processor", "running code is not available to background tasks")
                 if not args.get("file_path"):
                     return outcome.failed("file_processor", "file_path is required")
@@ -1527,8 +1599,15 @@ def cloud_task_tools(workdir: Path, wanted, toolbox: ToolBox, extras=_TASK_EXTRA
                     return outcome.failed("file_processor", "that file is neither in this task's folder "
                                                             "nor in the server's workspace")
                 try:
-                    result = str(_call_handler(self._action("file_processor")["handler"],
-                                               dict(args, file_path=str(target)), {}) or "Done.")
+                    # Explicit extraction destinations must remain in the task
+                    # folder, even when the input is in the shared workspace.
+                    if args.get("destination"):
+                        args["destination"] = str(inside(self.workdir, args["destination"]))
+                    raw = _call_handler(self._action("file_processor")["handler"],
+                                        dict(args, file_path=str(target)), {})
+                    if not raw:
+                        return outcome.failed("file_processor", "the tool returned no evidence")
+                    result = str(raw)
                 except Exception as e:
                     return outcome.failed("file_processor", f"{type(e).__name__}: {e}")
                 return result if "<<<UNTRUSTED" in result else outcome.untrusted("file", result)
@@ -1749,24 +1828,15 @@ def serve(runtime, host: str, port: int, cert: Path, key: Path):
 
     state = runtime.state
     fails: dict = {}
-    # Read from the file, re-read whenever it changes. `--rotate` runs in a
-    # separate process; a secret held in RAM from start-up kept accepting the
-    # OLD one and refusing the new one until someone restarted the service,
-    # and a desktop given the new code was told 401 and stopped for good.
-    secret_cache = {"mtime": None, "secret": ""}
-
+    # Read the tiny link document on every request. Removed or invalid state
+    # must revoke access, not fall back to a stale or empty cached secret.
     def current_secret() -> str:
         try:
-            mtime = state.link.path.stat().st_mtime
-        except OSError:
-            return secret_cache["secret"]
-        if mtime != secret_cache["mtime"]:
-            try:
-                secret_cache["secret"] = json.loads(state.link.path.read_text(encoding="utf-8")).get("secret", "")
-                secret_cache["mtime"] = mtime
-            except (OSError, ValueError):
-                pass                          # mid-write: keep the previous one for this request
-        return secret_cache["secret"]
+            doc = json.loads(state.link.path.read_text(encoding="utf-8"))
+            secret = doc.get("secret") if isinstance(doc, dict) else None
+            return secret if isinstance(secret, str) and len(secret) >= 20 else ""
+        except (OSError, ValueError):
+            return ""
     fails_lock = threading.Lock()
 
     def blocked(ip):
@@ -1817,7 +1887,8 @@ def serve(runtime, host: str, port: int, cert: Path, key: Path):
             if blocked(ip):
                 return self._send(429, {"error": "too many failed attempts"})
             auth = self.headers.get("Authorization", "")
-            if not auth.startswith("Bearer ") or not secret_matches(auth[7:], current_secret()):
+            secret = current_secret()
+            if not secret or not auth.startswith("Bearer ") or not secret_matches(auth[7:], secret):
                 with fails_lock:
                     fails.setdefault(ip, []).append(time.time())
                 runtime.log(f"SYS: link — rejected an unauthenticated request from {ip}")
@@ -1831,18 +1902,29 @@ def serve(runtime, host: str, port: int, cert: Path, key: Path):
             if not 0 <= length <= MAX_BODY:
                 return self._send(413, {"error": "body too large"})
             try:
-                body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+                raw = self.rfile.read(length)
+                if len(raw) != length:
+                    return self._send(400, {"error": "incomplete body"})
+                body = json.loads(raw.decode("utf-8") or "{}")
             except ValueError:
                 return self._send(400, {"error": "not JSON"})
+            if not isinstance(body, dict):
+                return self._send(400, {"error": "JSON object required"})
             route = self.path.split("?", 1)[0].strip("/").removeprefix(f"{API_VERSION}/")
             fn = routes.get(route)
             if fn is None:
                 return self._send(404, {"error": "no such route"})
             try:
-                self._send(200, fn(body if isinstance(body, dict) else {}))
+                from core.security_hub import tool_execution_blocked
+                mutating = (route in ("delegate", "reminder_button") or
+                            (route == "schedule" and str(body.get("action") or "list").strip().lower() != "list") or
+                            (route == "briefing" and str(body.get("action") or "").strip().lower() == "now"))
+                if mutating and tool_execution_blocked():
+                    return self._send(403, {"error": "emergency stop is active"})
+                self._send(200, fn(body))
             except Exception as e:
-                runtime.log(f"SYS: link route {route} failed — {e}")
-                self._send(500, {"error": str(e)[:300]})
+                runtime.log(f"SYS: link route {route} failed — {type(e).__name__}")
+                self._send(500, {"error": "route failed"})
 
     def poll(body):
         """Held open until there is something to say, or POLL_SECONDS."""
@@ -1861,8 +1943,9 @@ def serve(runtime, host: str, port: int, cert: Path, key: Path):
             threading.Thread(target=runtime.telegram.start, daemon=True).start()
         ev_seq, mem_seq = int(body.get("event_seq") or 0), int(body.get("memory_seq") or 0)
         deadline = time.monotonic() + max(1.0, min(float(body.get("wait") or POLL_SECONDS), POLL_SECONDS))
+        from core.security_hub import tool_execution_blocked
         while True:
-            commands = state.take_commands()
+            commands = [] if tool_execution_blocked() else state.take_commands()
             events, top = state.desk_events_after(ev_seq)
             deltas, mtop = state.memory_deltas_after(mem_seq)
             left = deadline - time.monotonic()
@@ -2748,11 +2831,19 @@ def _as_service(dest: Path, *args: str, capture: bool = False):
                *args, cwd=str(dest), capture_output=capture, text=True)
 
 
+def _require_manifest() -> None:
+    missing = [rel for rel in MANIFEST if not (BASE_DIR / rel).is_file()]
+    if missing:
+        raise SystemExit("Cloud installation is blocked by missing source files; no changes made:\n  "
+                         + "\n  ".join(missing))
+
+
 def install(port: int, host: str) -> None:
     """Safe to run again: updates the code and keeps the secret, memory,
     settings, schedule and workspace."""
     if os.name != "posix" or os.geteuid() != 0:
         raise SystemExit("Run on the server as root:  sudo python3 -m core.cloud install")
+    _require_manifest()
     dest = INSTALL_DIR
 
     _say("▶ Packages")
@@ -2854,6 +2945,7 @@ def deploy(target: str, port: int, host: str, ssh_port: int, key: str = "") -> N
     import io
     import tarfile
 
+    _require_manifest()
     for tool in ("ssh", "scp"):
         if not shutil.which(tool):
             raise SystemExit(f"'{tool}' is missing. Windows: Settings → Apps → Optional features "
@@ -2876,10 +2968,6 @@ def deploy(target: str, port: int, host: str, ssh_port: int, key: str = "") -> N
                  "-o", "PreferredAuthentications=password,keyboard-interactive"]
     if "@" not in target:
         target = f"root@{target}"
-    missing = [rel for rel in MANIFEST if not (BASE_DIR / rel).is_file()]
-    if missing:
-        raise SystemExit("These files are missing from this JARVIS folder, so nothing was uploaded:\n  "
-                         + "\n  ".join(missing))
     with tempfile.TemporaryDirectory() as tmp:
         bundle = Path(tmp) / "jarvis-cloud.tgz"
         with tarfile.open(bundle, "w:gz") as tar:
