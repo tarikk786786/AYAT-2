@@ -856,7 +856,7 @@ def _scan(folder: Path) -> tuple[list[str], dict[str, str], dict[str, str]]:
         for name in sorted(files):
             full = Path(root) / name
             rel = full.relative_to(folder).as_posix()
-            if protection.reason(rel):
+            if full.is_symlink() or protection.reason(rel):
                 # Named so the model knows it exists; its contents never go
                 # into a prompt — they may be somebody's keys.
                 tree.append(f"{rel}   [PROTECTED: never read, never change]")
@@ -913,14 +913,17 @@ def _json_object(text: str) -> dict:
 def _safe_rel(folder: Path, rel: str) -> str | None:
     """A model-supplied path, as a clean relative path inside the folder, or
     None if it points anywhere else."""
-    rel = str(rel or "").strip().replace("\\", "/").lstrip("/")
-    if not rel or rel.startswith("~") or ":" in rel:
+    rel = str(rel or "").strip().replace("\\", "/")
+    if not rel or rel.startswith(("~", "/")) or ":" in rel:
         return None
     parts = Path(rel).parts
     if ".." in parts or any(p in _SKIP_DIRS for p in parts):
         return None
     try:
-        (folder / rel).resolve().relative_to(folder)
+        target = folder / rel
+        if any(part.is_symlink() for part in (target, *target.parents) if part != folder and folder in part.parents):
+            return None
+        target.resolve().relative_to(folder)
     except (ValueError, OSError):
         return None
     return Path(rel).as_posix()

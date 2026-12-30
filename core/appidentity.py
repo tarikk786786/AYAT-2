@@ -793,6 +793,9 @@ def request_close(match: Match, timeout: float = 6.0) -> tuple[bool, str]:
     # Overlapping guards on a function that ENDS PROCESSES is not redundancy to
     # be tidied away later. A false negative here closes the assistant, or the
     # user's editor, and there is no undo for that.
+    if not _PSUTIL:
+        return False, ("psutil is not installed, so applications cannot be "
+                       "found or closed - run: pip install psutil")
     if match.is_self or match.pid == os.getpid():
         return False, ("that is the assistant's own process, so nothing was "
                        "closed")
@@ -800,7 +803,8 @@ def request_close(match: Match, timeout: float = 6.0) -> tuple[bool, str]:
         return False, ("that process belongs to the assistant, so nothing was "
                        "closed")
     try:
-        target_exe = psutil.Process(match.pid).exe()
+        target = psutil.Process(match.pid)
+        target_exe = target.exe()
         if target_exe and os.path.normcase(target_exe) in own_exes():
             return False, ("that is running the same program as the assistant "
                            "itself, so nothing was closed")
@@ -817,16 +821,19 @@ def request_close(match: Match, timeout: float = 6.0) -> tuple[bool, str]:
         # process nobody meant to end.
         return False, ("this process cannot be inspected, so it was left "
                        "alone rather than closed on a guess")
-    if not _PSUTIL:
-        return False, ("psutil is not installed, so applications cannot be "
-                       "found or closed - run: pip install psutil")
+    try:
+        if not target.is_running():
+            return False, "the original process disappeared before the close request"
+    except Exception:
+        return False, "the original process could not be inspected before the close request"
 
     asked = _post_close_windows(match.pid)
     if asked == 0:
         try:
-            psutil.Process(match.pid).terminate()
+            # Reuse the inspected psutil.Process, which checks PID reuse on terminate.
+            target.terminate()
         except psutil.NoSuchProcess:
-            return True, "it had already exited"
+            return False, "it had already exited before the close request"
         except psutil.AccessDenied:
             return False, ("the system refused - it is running with higher "
                            "privileges than the assistant")
@@ -835,8 +842,13 @@ def request_close(match: Match, timeout: float = 6.0) -> tuple[bool, str]:
 
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if not is_running(match.pid):
+        try:
+            if not target.is_running() or target.status() == psutil.STATUS_ZOMBIE:
+                return True, ""
+        except psutil.NoSuchProcess:
             return True, ""
+        except Exception:
+            return False, "the close was requested but the process could not be inspected"
         time.sleep(0.15)
 
     # Still there. This is the `unverified` case and it usually means a dialog

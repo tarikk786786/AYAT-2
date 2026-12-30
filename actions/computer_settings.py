@@ -1074,6 +1074,10 @@ def computer_settings(
                     "computer_settings",
                     "this system does not report its volume, so the new "
                     "level could not be read back", wanted=action, asked=target)
+            if abs(now - target) > 3:
+                return outcome.unverified("computer_settings",
+                    "the reported volume differs from the requested level",
+                    wanted=action, asked=target, volume=now)
             return outcome.done("computer_settings", wanted=action,
                                 volume=now, verified=True)
         except Exception as e:
@@ -1152,6 +1156,10 @@ def computer_settings(
                 "this display does not report its brightness, so the new level could "
                 "not be read back - an external monitor usually cannot be set from the "
                 "computer at all", wanted=action, asked=target)
+        if abs(now - target) > 4:
+            return outcome.unverified("computer_settings",
+                "the reported brightness differs from the requested level",
+                wanted=action, asked=target, brightness=now)
         return outcome.done("computer_settings", wanted=action, brightness=now, verified=True)
 
     if action in ("seek_forward", "seek_backward", "fast_forward", "rewind"):

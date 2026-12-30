@@ -456,8 +456,8 @@ def click(target: Target, *, button: str = "left", clicks: int = 1,
 
     `expect_process` is the executable the caller believes owns this control.
     When given, and when the platform can answer, the process actually at that
-    point is compared and a mismatch is attached as a warning. It is how "a
-    notification slid over the button" stops being invisible.
+    point is compared and a mismatch is refused. A notification covering
+    the target must not receive the click.
     """
     action = {1: "click", 2: "double_click", 3: "triple_click"}.get(clicks, "click")
     if button == "right":
@@ -483,9 +483,10 @@ def click(target: Target, *, button: str = "left", clicks: int = 1,
         if expect_process:
             actual = _occluding_process(point)
             if actual and _differs(actual, expect_process):
-                warnings.append(
+                return _fail(action,
                     f"the window at that point belongs to {actual}, not "
-                    f"{expect_process}; something may be covering it")
+                    f"{expect_process}; something may be covering it",
+                    target=point.label, origin=point.origin, point=(point.x, point.y))
 
         held = _hold_keys(hold)
         try:
@@ -640,6 +641,8 @@ def set_value(target: Target, value: float) -> Act:
     if refusal is not None:
         return refusal
     assert point is not None
+    if _lands_on_self(point.x, point.y):
+        return _fail("set_value", SELF_POINT, target=point.label, origin=point.origin)
     if _OS != "windows":
         return _fail("set_value", "not available on this system: click the control, then "
                      "use the arrow keys", target=point.label)
@@ -905,7 +908,11 @@ def _hold_keys(keys) -> list:
         pkey = {"ctrl": "command" if _OS == "mac" else "ctrl", "shift": "shift",
                 "alt": "option" if _OS == "mac" else "alt",
                 "cmd": "command" if _OS == "mac" else "winleft", "win": "winleft"}[name]
-        pyautogui.keyDown(pkey)
+        try:
+            pyautogui.keyDown(pkey)
+        except Exception:
+            _release_keys(held)
+            raise
         held.append(pkey)
     if held:
         time.sleep(0.05)
@@ -1082,8 +1089,8 @@ def type_text(text: str, *, target: Optional[Target] = None,
             return _fail("type", f"the field could not be focused: {clicked.error}",
                          target=label, origin=origin)
         time.sleep(HOVER_S)
-    elif _self_has_keyboard():
-        return _fail("type", SELF_FOCUS)
+    if _self_has_keyboard():
+        return _fail("type", SELF_FOCUS, target=label, origin=origin)
 
     if clear_first:
         if target is None:
@@ -1092,8 +1099,11 @@ def type_text(text: str, *, target: Optional[Target] = None,
                             "the keyboard")
         else:
             cleared = press("ctrl+a")
-            if cleared.ok:
-                press("delete")
+            if not cleared.ok:
+                return _fail("type", f"could not select field contents: {cleared.error}", target=label)
+            deleted = press("delete")
+            if not deleted.ok:
+                return _fail("type", f"could not clear field contents: {deleted.error}", target=label)
 
     try:
         how, error = _deliver_text(text)

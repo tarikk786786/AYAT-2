@@ -117,13 +117,13 @@ def quote_support(quote: str, page: str) -> str:
     q, p = _norm(quote), _norm(page)
     if not q or not p:
         return "missing"
-    if q in p:
+    if f" {q} " in f" {p} ":
         return "exact"
     words = q.split()
     if len(words) < 8:
         return "missing"
     windows = [" ".join(words[i:i + 6]) for i in range(0, len(words) - 5, 3)]
-    hits = sum(1 for w in windows if w in p) / max(1, len(windows))
+    hits = sum(1 for w in windows if f" {w} " in f" {p} ") / max(1, len(windows))
     return "partial" if hits >= 0.6 else "missing"
 
 
@@ -436,14 +436,16 @@ Return ONLY a JSON object:
             if sq["status"] == "done":
                 continue
             self._check()
-            if self._wrap() or self._left() <= self._reserve():
+            if (self._wrap() or self._left() <= self._reserve()
+                    or self.rounds >= self._task()["budget"]["rounds"]):
                 break
             self._subquestion(sq["id"])
         pending = [s for s in self._state()["plan"]["subqs"] if s["status"] != "done"]
         for s in pending:
             self._mark(s["id"], status="done", confidence=s.get("confidence") or "low",
                        summary=s.get("summary") or "not investigated: out of time")
-        self._set_state(phase="write" if (self._wrap() or self._left() <= self._reserve()) else "review")
+        self._set_state(phase="write" if (self._wrap() or self._left() <= self._reserve()
+                                       or self.rounds >= self._task()["budget"]["rounds"]) else "review")
 
     def _subquestion(self, sid: int) -> None:
         plan = self._state()["plan"]
@@ -488,7 +490,8 @@ Investigate ONE question from the plan.
             rounds_here = int(self._subq(sid).get("rounds") or 0) - began_r
             spent_here = self.used_s - began_s
             wrap = (self._wrap() or self._left() <= self._reserve()
-                    or spent_here >= allot_s or rounds_here >= allot_r)
+                    or spent_here >= allot_s or rounds_here >= allot_r
+                    or self.rounds >= self._task()["budget"]["rounds"])
             now_decls = decls
             if wrap:
                 wrap_rounds += 1
@@ -556,7 +559,7 @@ Investigate ONE question from the plan.
         return outcome.done("subquestion_done", question=sid), True
 
     def _digest(self, findings: list[dict], renumber: dict | None = None, limit: int = 60_000) -> str:
-        plan = self._state()["plan"]
+        plan = self._state().get("plan") or {"subqs": []}
         lines = []
         for sq in plan["subqs"]:
             lines.append(f"\n## Question {sq['id']}: {sq['q']}"
@@ -575,7 +578,8 @@ Investigate ONE question from the plan.
     def _review(self) -> None:
         state = self._state()
         cycle = int(state.get("cycle") or 0)
-        if cycle >= MAX_CYCLES or self._left() <= self._reserve() * 1.5:
+        if (cycle >= MAX_CYCLES or self._left() <= self._reserve() * 1.5
+                or self.rounds >= self._task()["budget"]["rounds"]):
             self._set_state(phase="write")
             return
         self._pull_steering()

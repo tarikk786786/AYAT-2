@@ -26,3 +26,6 @@ truststore>=0.10,<1
 google-genai>=2.8,<3
 edge-tts>=7,<8
 sounddevice>=0.4,<1
+
+# Browser boundary fixtures need the Python module, not browser downloads.
+playwright>=1.40,<2

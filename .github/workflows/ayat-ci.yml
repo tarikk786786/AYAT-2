@@ -64,6 +64,8 @@ jobs:
           path: |
             qa-coverage/main.json
             qa-coverage/combined.json
+            qa-coverage/coverage-gaps.json
+            qa-coverage/coverage-gaps.md
             qa-coverage/coverage.xml
             qa-coverage/html/
           if-no-files-found: warn
