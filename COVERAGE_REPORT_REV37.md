@@ -16,7 +16,12 @@ were added. Test coverage is not equivalent to passing feature acceptance.
 The expanded main suite passed **438 tests** (+171 versus the fresh Rev36
 baseline), 242 subtests, 4 skips. Legacy suite passed 54 tests (4 live/hardware
 tests deselected). The provider harness passed 99 checks, with optional
-model/hardware checks internally skipped. Critical Ruff lint passed.
+model/hardware checks internally skipped. Critical Ruff lint and compile
+checks passed. A separate main-suite branch run measured 3,493 / 12,512
+branches (27.92%); 9,019 branches remain uncovered. This is a separate
+metric, not the statement coverage above. The Playwright Python package is
+added to test-only requirements so clean CI can load the mocked browser
+boundary; no browser binaries need to be downloaded.
 
 The target is **100%**, not achieved: 21,479 statements remain uncovered
 (53.54%). The coverage calculation does not include branch coverage, plugins,
