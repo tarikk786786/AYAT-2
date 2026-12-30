@@ -81,7 +81,11 @@ migrate_legacy_runtime()
 
 try:
     import sounddevice as sd
-except (ImportError, OSError):
+except Exception as e:
+    # An installed optional module can fail initializing the host audio API
+    # (PortAudioError is neither ImportError nor OSError). Preserve text and
+    # phone operation; _listen_audio/_play_audio report unavailable hardware.
+    print(f"[Audio] Local audio backend unavailable: {type(e).__name__}")
     sd = None
 import numpy as np
 from google import genai
@@ -187,7 +191,7 @@ def _pcm_level(samples) -> float:
         rms = float(np.sqrt(np.mean(x * x)))
     except Exception:
         return 0.0
-    if rms <= _LEVEL_FLOOR:
+    if not np.isfinite(rms) or rms <= _LEVEL_FLOOR:
         return 0.0
     return min(1.0, (rms - _LEVEL_FLOOR) / (_LEVEL_FULL - _LEVEL_FLOOR))
 
@@ -1873,17 +1877,29 @@ class JarvisLive:
                     self._vision_last_time = _now
                     angle     = args.get("angle", "screen").lower()
                     user_text = args.get("text", "What do you see?")
-                    if angle == "camera":
-                        img_b, mime_t = await loop.run_in_executor(None, _capture_camera)
-                        self.ui.start_camera_stream()
-                        self._vision_cam_active = True
-                        print(f"[Vision] 📷 Camera: {len(img_b):,} bytes")
-                        _stall = "camera"
-                    else:
-                        img_b, mime_t = await loop.run_in_executor(None, _capture_screen)
-                        print(f"[Vision] 🖥️  Screen: {len(img_b):,} bytes")
-                        _stall = "screen"
-                    self._pending_vision = (img_b, mime_t, user_text, angle)
+                    try:
+                        from core.security_hub import is_permitted
+                        camera = angle == "camera"
+                        permission = "camera_enabled" if camera else "screen_capture_enabled"
+                        img_b, mime_t = await loop.run_in_executor(
+                            None, _capture_camera if camera else _capture_screen)
+                        # The owner may revoke access while capture is running.
+                        # Never open a preview or retain that frame afterwards.
+                        if not is_permitted(permission):
+                            raise PermissionError("Vision permission was revoked during capture.")
+                        if not img_b:
+                            raise RuntimeError("Vision capture returned no image.")
+                        if camera:
+                            self._vision_cam_active = True
+                            self.ui.start_camera_stream()
+                        _stall = "camera" if camera else "screen"
+                        print(f"[Vision] {_stall.capitalize()}: {len(img_b):,} bytes")
+                        self._pending_vision = (img_b, mime_t, user_text, angle)
+                    except BaseException:
+                        # Cancellation also releases the gate; never convert it
+                        # into a successful tool response or retain the frame.
+                        self._discard_pending_vision()
+                        raise
                     # The image is attached to this same exchange, so there is
                     # nothing to stall for and nothing to announce. Asking for an
                     # acknowledgement here is what produced two spoken answers —
@@ -1897,7 +1913,10 @@ class JarvisLive:
                     )
 
             elif name == "close_camera":
-                self.ui.stop_camera_stream()
+                if self._vision_cam_active or self._vision_close_pending:
+                    self._discard_pending_vision()
+                else:
+                    self.ui.stop_camera_stream()
                 result = "Camera closed."
 
             elif name == "system_status":
@@ -2222,6 +2241,19 @@ class JarvisLive:
             print(f"[AYAT] ⚠️ Mic recover: {e}")
             await asyncio.sleep(1.0)
 
+    def _discard_pending_vision(self) -> None:
+        close_preview = self._vision_cam_active or self._vision_close_pending
+        self._pending_vision = None
+        self._vision_cam_active = False
+        self._vision_close_pending = False
+        self._vision_busy = False
+        self._vision_last_time = float("-inf")
+        if close_preview:
+            try:
+                self.ui.stop_camera_stream()
+            except Exception as e:
+                print(f"[Vision] Preview cleanup failed: {e}")
+
     async def _flush_pending_vision(self) -> bool:
         """Send a captured frame immediately after its tool response.
 
@@ -2233,11 +2265,26 @@ class JarvisLive:
         Sending it here means the model has the tool result and the image before
         it generates anything, so the user gets one answer, sooner.
         """
-        if not (self._pending_vision and self.session):
+        if not self._pending_vision:
+            return False
+        if not self.session:
+            self._discard_pending_vision()
             return False
 
         import base64 as _b64
         img_b, mime_t, question, angle = self._pending_vision
+        # Capture and send are distinct permission boundaries. A queued
+        # frame must not leave the machine after permission/Stop is revoked.
+        try:
+            from core.security_hub import is_permitted
+            allowed = is_permitted("camera_enabled" if angle == "camera"
+                                   else "screen_capture_enabled")
+        except Exception:
+            allowed = False
+        if not allowed:
+            self._discard_pending_vision()
+            self.ui.write_log("SYS: Vision frame discarded — access no longer permitted.")
+            return False
         self._pending_vision = None
         b64 = _b64.b64encode(img_b).decode("ascii")
         print(f"[Vision] 📤 {len(img_b):,} bytes (angle={angle}) → main session")
@@ -2248,13 +2295,17 @@ class JarvisLive:
         # label *means* is explained once, in the generated [SELF] block.
         src = ("[IMAGE SOURCE: WEBCAM]" if angle == "camera"
                else "[IMAGE SOURCE: SCREEN CAPTURE]")
-        await self.session.send_client_content(
-            turns={"role": "user", "parts": [
-                {"inline_data": {"mime_type": mime_t, "data": b64}},
-                {"text": f"{src}\n\n{question}"},
-            ]},
-            turn_complete=True,
-        )
+        try:
+            await self.session.send_client_content(
+                turns={"role": "user", "parts": [
+                    {"inline_data": {"mime_type": mime_t, "data": b64}},
+                    {"text": f"{src}\n\n{question}"},
+                ]},
+                turn_complete=True,
+            )
+        except BaseException:
+            self._discard_pending_vision()
+            raise
 
         if self._vision_cam_active:
             # Camera: stay busy until JARVIS has finished speaking the answer,
