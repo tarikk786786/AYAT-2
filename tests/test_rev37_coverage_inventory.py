@@ -1,4 +1,4 @@
-"""The 100% target is based on exact missing statements, not rounded percentages."""
+"""The 100% target requires exact statements and measured branches."""
 import json
 
 from tools.coverage_gate import write_gap_report
@@ -32,7 +32,7 @@ def test_rounding_cannot_pass_100_percent(tmp_path):
 
 
 def test_exact_complete_target(tmp_path):
-    report={"files":{"core/complete.py":{"summary":{"num_statements":1,"missing_lines":0,"percent_covered":100},"missing_lines":[]}},"totals":{"missing_lines":0,"percent_covered":100}}
+    report={"meta":{"branch_coverage":True},"files":{"core/complete.py":{"summary":{"num_statements":1,"missing_lines":0,"percent_covered":100,"num_branches":0,"missing_branches":0},"missing_lines":[],"missing_branches":[]}},"totals":{"missing_lines":0,"percent_covered":100,"num_branches":0,"missing_branches":0,"excluded_lines":0}}
     (tmp_path/"combined.json").write_text(json.dumps(report))
     assert write_gap_report(tmp_path) is True
     assert json.loads((tmp_path/"coverage-gaps.json").read_text())["target_met"]

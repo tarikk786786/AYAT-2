@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -31,9 +32,16 @@ def _default_pins_dir() -> Path:
     return Path(__file__).resolve().parent.parent / "docs" / "rev30_reference"
 
 
+def _is_reparse_or_link(path: Path, st: os.stat_result | None = None) -> bool:
+    # Windows junctions are reparse points even on versions where
+    # pathlib.is_junction() is not available. Reject redirects in pinned trees.
+    st = st if st is not None else os.lstat(path)
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
 def _is_plain_file(path: Path) -> os.stat_result:
     st = os.lstat(path)
-    if path.is_symlink() or not os.path.isfile(path):
+    if _is_reparse_or_link(path, st) or not stat.S_ISREG(st.st_mode):
         raise ValueError(f"Unsafe or missing file: {path}")
     return st
 
@@ -74,13 +82,13 @@ def validate_runtime_pins(manifest: dict[str, Any], *, require_node: bool = Fals
         digest = entry.get("sha256")
         if (
             not isinstance(rel, str)
-            or not _RUNTIME_PATH_RE.match(rel)
+            or not _RUNTIME_PATH_RE.fullmatch(rel)
             or rel.endswith(".")
             or rel.endswith(" ")
             or type(size) is not int
             or not (0 < size < _MAX_RUNTIME_FILE_BYTES)
             or not isinstance(digest, str)
-            or not _SHA256_RE.match(digest)
+            or not _SHA256_RE.fullmatch(digest)
         ):
             raise ValueError(f"Invalid pinned runtime member: {rel!r}")
         low = rel.lower()
@@ -108,7 +116,7 @@ def verify_speech_runtime(
 ) -> dict[str, Any]:
     """Verify whisper/, models/, and optional licenses/ files against SHA-256 pins."""
     base = Path(runtime_dir) if runtime_dir is not None else default_rev30_runtime_dir()
-    if not base.exists() or base.is_symlink() or not base.is_dir():
+    if not base.exists() or _is_reparse_or_link(base) or not base.is_dir():
         return {"ok": False, "error": f"Runtime directory unavailable: {base}"}
 
     try:
@@ -122,9 +130,12 @@ def verify_speech_runtime(
         ]
         verified = 0
         total_bytes = 0
+        vad_model = None
         for entry in speech_entries:
             rel = entry["path"]
             p = base.joinpath(*rel.split("/"))
+            if _is_reparse_or_link(p.parent):
+                raise ValueError(f"Unsafe runtime directory: {p.parent}")
             st = _is_plain_file(p)
             if st.st_size != entry["bytes"]:
                 return {"ok": False, "error": f"Size mismatch: {rel}"}
@@ -133,6 +144,8 @@ def verify_speech_runtime(
                 return {"ok": False, "error": f"SHA-256 mismatch: {rel}"}
             verified += 1
             total_bytes += st.st_size
+            if rel.lower() == _VAD_MODEL:
+                vad_model = str(p)
         return {
             "ok": True,
             "runtime_dir": str(base),
@@ -140,7 +153,7 @@ def verify_speech_runtime(
             "bytes": total_bytes,
             "whisper_cli": str(base / "whisper" / "whisper-cli.exe"),
             "stt_model": str(base / "models" / "ggml-base.bin"),
-            "vad_model": str(base / "models" / "ggml-silero-v6.2.0.bin") if (base / "models" / "ggml-silero-v6.2.0.bin").is_file() else None,
+            "vad_model": vad_model,
         }
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
@@ -152,7 +165,7 @@ def verify_router_binary(
 ) -> dict[str, Any]:
     """Verify the optional, separately started OmniRoute Windows binary against pins."""
     base = Path(router_dir) if router_dir is not None else (default_rev30_runtime_dir() / "router")
-    if not base.exists() or base.is_symlink() or not base.is_dir():
+    if not base.exists() or _is_reparse_or_link(base) or not base.is_dir():
         return {"ok": False, "error": f"Router directory unavailable: {base}"}
 
     try:
@@ -165,8 +178,17 @@ def verify_router_binary(
             or len(m["files"]) != 2
         ):
             raise ValueError("Invalid router pin manifest")
+        expected_paths = {"OmniRoute.3.8.56.exe", "OMNIROUTE-LICENSE.txt"}
+        seen = set()
         for entry in m["files"]:
-            rel = entry.get("path", "")
+            if not isinstance(entry, dict):
+                raise ValueError("Invalid router pin entry")
+            rel, size, digest = entry.get("path"), entry.get("bytes"), entry.get("sha256")
+            if (not isinstance(rel, str) or rel not in expected_paths or rel in seen
+                    or type(size) is not int or not (0 < size < _MAX_RUNTIME_FILE_BYTES)
+                    or not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest)):
+                raise ValueError(f"Invalid pinned router member: {rel!r}")
+            seen.add(rel)
             p = base / rel
             st = _is_plain_file(p)
             if st.st_size != entry.get("bytes"):

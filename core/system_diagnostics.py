@@ -141,12 +141,14 @@ def full_diagnostics() -> dict[str, Any]:
 
 def _check_sqlite_dbs() -> dict[str, Any]:
     import sqlite3
+    from contextlib import closing
     results: dict[str, str] = {}
     for db in sorted((BASE_DIR / "memory").glob("*.db")):
         try:
-            con = sqlite3.connect(str(db), timeout=2.0)
-            row = con.execute("PRAGMA integrity_check").fetchone()
-            con.close()
+            # Windows locks database files until the connection is closed, including
+            # when integrity_check raises for a corrupt file.
+            with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=2.0)) as con:
+                row = con.execute("PRAGMA integrity_check").fetchone()
             results[db.name] = str(row[0]) if row else "unknown"
         except Exception as exc:
             results[db.name] = f"error: {exc}"

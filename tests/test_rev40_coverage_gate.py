@@ -47,3 +47,28 @@ def test_repository_config_has_no_user_exclusion_patterns():
     assert c.get_option("run:branch") is True
     assert c.get_option("report:exclude_lines")==[]
     assert c.get_option("report:partial_branches")==[]
+
+
+def test_statement_only_report_cannot_meet_strict_target(tmp_path):
+    evidence(tmp_path,branch_mode=False)
+    assert write_gap_report(tmp_path) is False
+    result=json.loads((tmp_path/"coverage-gaps.json").read_text())
+    assert result["target_met"] is False and "branch_percent" not in result
+
+
+def test_windows_paths_normalized_and_platform_reported(tmp_path):
+    p=evidence(tmp_path,lines=1,arcs=1)
+    data=json.loads(p.read_text())
+    data["files"]={"core\\windows.py":data["files"]["main.py"]}
+    p.write_text(json.dumps(data))
+    assert write_gap_report(tmp_path) is False
+    result=json.loads((tmp_path/"coverage-gaps.json").read_text())
+    assert result["uncovered_files"][0]["path"]=="core/windows.py"
+    assert set(result["areas"])=={"core"}
+    assert result["platform"] and result["python"]
+
+
+def test_incremental_floors_refuse_excluded_executable_lines(tmp_path):
+    p=evidence(tmp_path,excluded=1)
+    with pytest.raises(RuntimeError,match="Excluded executable lines"):
+        enforce_floors(p,0)

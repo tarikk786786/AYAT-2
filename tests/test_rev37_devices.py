@@ -136,6 +136,7 @@ def test_named_volume_and_fallback(audio,monkeypatch):
     endpoint.GetMasterVolumeLevelScalar.return_value = .42
     monkeypatch.setattr(a,"_endpoint_for",lambda name: endpoint if name else None)
     assert a.get_output_volume("speaker") == 42
+    endpoint.GetMasterVolumeLevelScalar.return_value = 1.0
     assert a.set_output_volume(125,"speaker")
     endpoint.SetMasterVolumeLevelScalar.assert_called_once_with(1.0,None)
     monkeypatch.setattr(settings,"volume_get",lambda: 25)
