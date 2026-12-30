@@ -16,7 +16,11 @@ from typing import Callable, Optional
 import numpy as np
 try:
     import sounddevice as sd
-except (ImportError, OSError):
+except Exception:
+    # Installation is not the same as an available host audio service.
+    # PortAudioError can be raised by sounddevice during module import
+    # (e.g. an unavailable PulseAudio server, or a broken device driver).
+    # Preserve text/TTS routing and settings; playback fails explicitly.
     sd = None
 
 

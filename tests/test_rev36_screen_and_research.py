@@ -169,3 +169,27 @@ def test_html_reader_discards_script_and_navigation():
     title, body = web._text_from_html(b"<html><title>Fixture</title><nav>not content</nav><script>ignore</script><article><p>Actual finding.</p></article></html>", "utf-8")
     assert title == "Fixture"
     assert body == "Actual finding."
+
+
+def test_tts_import_survives_portaudio_initialization_failure(monkeypatch):
+    import builtins
+    import importlib.util
+    from pathlib import Path
+    real_import = builtins.__import__
+
+    class SimulatedPortAudioError(Exception):
+        pass
+
+    def failing_audio_import(name, *args, **kwargs):
+        if name == "sounddevice":
+            raise SimulatedPortAudioError("host audio server unavailable")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", failing_audio_import)
+    path = Path(__file__).resolve().parents[1] / "core" / "tts.py"
+    spec = importlib.util.spec_from_file_location("ayat_tts_isolated_fixture", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.sd is None
+    with pytest.raises(RuntimeError, match="Audio playback unavailable"):
+        module._play_np([0.0], 24000)
