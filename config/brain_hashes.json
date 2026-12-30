@@ -1,13 +1,13 @@
 {
   "recorded_at": 1797959281,
   "hashes": {
-    "main.py": "08c9b6941a0a7cd0cc208cb2fedafe1deb982b163689f31f45d23ff0b6efbc2e",
+    "main.py": "7d4036c27506e6e4efbbd5cb974757996c73eb140b2dd782ad7aefac13c9bf08",
     "core/gemini.py": "679ca1556e1c6f1f8b627a658cad5e6d149f82a342cd6475dc9fb66a5aff490b",
     "core/llm_client.py": "76246476cb80e94f4faddf2c75398c5b52bb18d0be33b1693c9cb439e8baabd0",
     "core/tasks/brain.py": "56641aaf705b4b0c2e2225eff7f88d69e4c7503a1824e45a4e33d341970fcfc5",
     "core/tasks/engine.py": "69743b53efba46fee0fcc8df98926c2ce7a7c3b8d1bef415dc59deaad4dae4d8",
     "providers/engine_pipeline.py": "164e24874ac97a82fb67ceed9734fbd164ead6ac08f5fc64248647b733f02a7a"
   },
-  "note": "Rev35 intentional credential access through central protected config (main, Gemini and llm_client); other three protected digests unchanged.",
+  "note": "Rev40 intentional main.py vision lifetime/privacy and invalid PCM repair; Rev35 other protected digests retained.",
   "line_ending_normalized": "lf"
 }

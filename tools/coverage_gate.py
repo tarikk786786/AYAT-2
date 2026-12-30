@@ -1,4 +1,4 @@
-"""Reproducible, credential-free statement coverage of the AYAT production tree.
+"""Reproducible, credential-free statement and branch coverage of the AYAT production tree.
 
 Run only in a disposable checkout: legacy tests deliberately mutate local test
 state. Use --report-dir to retain both main-suite and combined evidence.
@@ -61,69 +61,110 @@ LIVE = [
 ]
 
 
+def statement_percent(total: int, missing: int) -> float:
+    return 100.0 * (total - missing) / total if total else 100.0
+
+
+def enforce_floors(path: Path, statement_floor: float, branch_floor: float | None = None) -> None:
+    """Compare exact line and branch ratios, never the mixed coverage percentage."""
+    report = json.loads(path.read_text(encoding="utf-8"))
+    totals = report["totals"]
+    if not report.get("meta", {}).get("branch_coverage") or "num_branches" not in totals:
+        raise RuntimeError(f"Branch evidence missing: {path}")
+    lines = statement_percent(totals["num_statements"], totals["missing_lines"])
+    branches = statement_percent(totals["num_branches"], totals["missing_branches"])
+    print(f"{path}: statements={lines:.2f}% branches={branches:.2f}%", flush=True)
+    if lines < statement_floor:
+        raise RuntimeError(f"Statement coverage {lines:.4f}% below {statement_floor}%: {path}")
+    if branch_floor is not None and branches < branch_floor:
+        raise RuntimeError(f"Branch coverage {branches:.4f}% below {branch_floor}%: {path}")
+
+
 def write_gap_report(out: Path) -> bool:
-    """Track every unexecuted statement; do not hide uncovered files."""
+    """Track each missing executable line and decision arc, including zero-hit files."""
     report = json.loads((out / "combined.json").read_text(encoding="utf-8"))
     files = []
     areas = {}
+    branch_measured = "num_branches" in report["totals"]
+    total_lines = 0
     for path, evidence in sorted(report["files"].items()):
         summary = evidence["summary"]
         total = summary["num_statements"]
         missing = summary["missing_lines"]
+        total_lines += total
         area = areas.setdefault(path.split("/")[0], {"statements": 0, "missing": 0})
         area["statements"] += total
         area["missing"] += missing
-        if missing:
-            files.append({
+        arc_missing = summary.get("missing_branches", 0)
+        if missing or arc_missing:
+            entry = {
                 "path": path, "statements": total, "missing": missing,
-                "coverage": summary["percent_covered"],
+                "coverage": statement_percent(total, missing),
                 "missing_line_numbers": evidence["missing_lines"],
-            })
-    files.sort(key=lambda f: (-f["missing"], f["path"]))
+            }
+            if branch_measured:
+                entry.update(branches=summary["num_branches"], missing_branches=arc_missing,
+                             missing_branch_arcs=evidence["missing_branches"])
+            files.append(entry)
+    files.sort(key=lambda f: (-f["missing"], -f.get("missing_branches", 0), f["path"]))
     totals = report["totals"]
+    exact_statements = totals["missing_lines"] == 0
+    exact_branches = branch_measured and totals["missing_branches"] == 0
+    excluded = totals.get("excluded_lines", 0)
     result = {
-        "metric": "production statement coverage",
+        "metric": "production statement and branch coverage" if branch_measured else "production statement coverage",
         "measured_files": len(report["files"]),
-        "excluded_lines": totals.get("excluded_lines", 0),
+        "excluded_lines": excluded,
         "target_percent": 100,
-        "measured_percent": totals["percent_covered"],
+        "measured_percent": statement_percent(total_lines, totals["missing_lines"]),
         "remaining_statements": totals["missing_lines"],
-        "target_met": totals["missing_lines"] == 0,
+        "target_met": exact_statements and (exact_branches if branch_measured else True) and excluded == 0,
         "areas": areas,
         "uncovered_files": files,
     }
-    (out / "coverage-gaps.json").write_text(
-        json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    if branch_measured:
+        result.update(total_branches=totals["num_branches"], remaining_branches=totals["missing_branches"],
+                      branch_percent=statement_percent(totals["num_branches"], totals["missing_branches"]))
+    (out / "coverage-gaps.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     lines = [
         "# Coverage gap inventory", "",
-        f"Target: 100%; measured: {result['measured_percent']:.2f}%; "
-        f"remaining statements: {result['remaining_statements']:,}.", "",
-        "Statement coverage is not branch, hardware, or feature acceptance.", "",
-        "| Production area | Executed | Total | Coverage |", "|---|---:|---:|---:|",
+        f"Statement target: 100%; measured: {result['measured_percent']:.2f}%; "
+        f"remaining statements: {result['remaining_statements']:,}.",
+        f"Excluded executable lines: {excluded}.",
     ]
+    if branch_measured:
+        lines.append(f"Branch target: 100%; measured: {result['branch_percent']:.2f}%; "
+                     f"remaining branches: {result['remaining_branches']:,}.")
+    lines += ["", "Automated coverage is not hardware, live provider or feature acceptance.", "",
+              "| Production area | Executed | Total | Statement coverage |", "|---|---:|---:|---:|"]
     for name, area in sorted(areas.items()):
         total = area["statements"]
         hit = total - area["missing"]
-        lines.append(f"| {name} | {hit} | {total} | {100*hit/max(1,total):.2f}% |")
-    lines += ["", "## Files with uncovered statements (largest gaps first)", "",
-              "| File | Missing | Total | Coverage |", "|---|---:|---:|---:|"]
+        lines.append(f"| {name} | {hit} | {total} | {statement_percent(total, area['missing']):.2f}% |")
+    lines += ["", "## Files with uncovered statements or branches", "",
+              "| File | Missing statements | Total | Statement coverage | Missing branches |",
+              "|---|---:|---:|---:|---:|"]
     lines.extend(f"| `{f['path']}` | {f['missing']} | {f['statements']} | "
-                 f"{f['coverage']:.2f}% |" for f in files)
+                 f"{f['coverage']:.2f}% | {f.get('missing_branches', 'not measured')} |" for f in files)
     (out / "coverage-gaps.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"100% target: {'MET' if result['target_met'] else 'NOT MET'}; "
-          f"{result['remaining_statements']:,} unexecuted statements", flush=True)
+          f"{result['remaining_statements']:,} unexecuted statements, "
+          f"{result.get('remaining_branches', 'unmeasured')} unexecuted branches, "
+          f"{excluded} excluded lines", flush=True)
     return result["target_met"]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report-dir", default="qa-coverage")
-    parser.add_argument("--main-floor", type=float, default=40)
-    parser.add_argument("--combined-floor", type=float, default=46)
-    parser.add_argument("--repo-main-floor", type=float, default=39)
-    parser.add_argument("--repo-combined-floor", type=float, default=45)
+    parser.add_argument("--main-floor", type=float, default=45)
+    parser.add_argument("--combined-floor", type=float, default=51)
+    parser.add_argument("--repo-main-floor", type=float, default=45)
+    parser.add_argument("--repo-combined-floor", type=float, default=50)
+    parser.add_argument("--combined-branch-floor", type=float, default=37)
+    parser.add_argument("--repo-combined-branch-floor", type=float, default=37)
     parser.add_argument("--require-complete", action="store_true",
-                        help="fail after retaining evidence unless all tracked application Python files have zero missing statements")
+                        help="fail after retaining evidence unless all tracked Python files have zero missing lines, decision branches and excluded executable lines")
     args = parser.parse_args()
     out = Path(args.report_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -157,8 +198,8 @@ def main():
         run("-m", "coverage", "json", broad, "-o", str(whole / "main.json"))
         validate_inventory(out / "main.json", scoped_paths)
         validate_inventory(whole / "main.json", all_paths)
-        run("-m", "coverage", "report", scoped, "--fail-under", str(args.main_floor))
-        run("-m", "coverage", "report", broad, "--fail-under", str(args.repo_main_floor))
+        enforce_floors(out / "main.json", args.main_floor)
+        enforce_floors(whole / "main.json", args.repo_main_floor)
         run("-m", "coverage", "run", "--append", "-m", "pytest", *LEGACY,
             *[x for item in LIVE for x in ("--deselect", item)], "-q")
         # Provider self-test modifies settings too; give it a separate home.
@@ -177,10 +218,10 @@ def main():
         run("-m", "coverage", "html", scoped, "-d", str(out / "html"))
         run("-m", "coverage", "xml", broad, "-o", str(whole / "coverage.xml"))
         run("-m", "coverage", "html", broad, "-d", str(whole / "html"))
-        run("-m", "coverage", "report", scoped, "--fail-under", str(args.combined_floor))
-        run("-m", "coverage", "report", broad, "--fail-under", str(args.repo_combined_floor))
+        enforce_floors(out / "combined.json", args.combined_floor, args.combined_branch_floor)
+        enforce_floors(whole / "combined.json", args.repo_combined_floor, args.repo_combined_branch_floor)
         if args.require_complete and not complete:
-            raise SystemExit("100% acceptance failed: see repository-wide/coverage-gaps.json for every missing statement.")
+            raise SystemExit("100% acceptance failed: see repository-wide/coverage-gaps.json for every missing statement and branch.")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,12 @@
 name: AYAT CI
 
 on:
+  workflow_dispatch:
+    inputs:
+      require_complete:
+        description: "Require 100% statements and branches (fails with gap evidence while incomplete)"
+        type: boolean
+        default: false
   push:
     branches: [main, ayat-upgrade, "codex/**"]
   pull_request:
@@ -55,7 +61,7 @@ jobs:
       - name: Install test-only dependencies
         run: python -m pip install -r requirements-test.txt
       - name: Run deterministic coverage gates
-        run: python tools/coverage_gate.py --report-dir qa-coverage
+        run: python tools/coverage_gate.py --report-dir qa-coverage ${{ inputs.require_complete && '--require-complete' || '' }}
       - name: Upload coverage evidence
         if: always()
         uses: actions/upload-artifact@v4
