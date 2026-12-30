@@ -92,9 +92,9 @@ def _preview(code: str, lines: int = 10) -> str:
 
 
 def _has_error(output: str) -> bool:
-    error_signals = ["error", "exception", "traceback", "syntaxerror",
-                     "nameerror", "typeerror", "stderr", "failed", "crash"]
-    return any(s in output.lower() for s in error_signals)
+    prefixes = ("execution failed", "execution error", "timed out",
+                "interpreter not found", "no interpreter", "could not save")
+    return output.lower().startswith(prefixes)
 
 
 def _take_screenshot() -> Path | None:
@@ -184,7 +184,11 @@ Code:"""
     response = model.generate_content(prompt)
     code     = _clean_code(response.text)
     path     = _resolve_save_path(output_path, lang)
-    _save_file(path, code)
+    if not code.strip():
+        raise RuntimeError("model returned no code")
+    status = _save_file(path, code)
+    if not status.startswith("Saved to:"):
+        raise OSError(status)
     return code, path
 
 
@@ -209,6 +213,7 @@ Fixed code:"""
 
 
 def _run_file(path: Path, args: list, timeout: int) -> str:
+    path = path.resolve()
     interpreters = {
         ".py":  [sys.executable],
         ".js":  ["node"],
@@ -234,6 +239,8 @@ def _run_file(path: Path, args: list, timeout: int) -> str:
         parts  = []
         if output: parts.append(f"Output:\n{output}")
         if error:  parts.append(f"Stderr:\n{error}")
+        if result.returncode != 0:
+            parts.insert(0, f"Execution failed (exit code {result.returncode}).")
         return "\n\n".join(parts) if parts else "Executed with no output."
 
     except subprocess.TimeoutExpired:
@@ -278,13 +285,19 @@ def _build(description, language, output_path, args, timeout, speak=None, player
             if speak: speak(msg)
             return f"{msg}\n\nOutput:\n{last_output}"
 
+        if attempt == MAX_BUILD_ATTEMPTS:
+            break  # never save a final untested repair and imply it was tested
         print(f"[Code] ⚠️ Error on attempt {attempt}, fixing...")
         if player:
             player.write_log(f"[Code] Fixing (attempt {attempt})...")
 
         try:
             code = _fix_code(code, last_output, description)
-            _save_file(path, code)
+            if not code.strip():
+                raise RuntimeError("model returned no corrected code")
+            status = _save_file(path, code)
+            if not status.startswith("Saved to:"):
+                raise OSError(status)
         except Exception as e:
             msg = f"Could not fix code on attempt {attempt}: {e}"
             if speak: speak(msg)
@@ -341,7 +354,11 @@ Updated code:"""
     except Exception as e:
         return f"Could not edit code: {e}"
 
+    if not edited.strip():
+        return "Could not edit code: model returned no code."
     status = _save_file(Path(file_path), edited)
+    if not status.startswith("Saved to:"):
+        return status
     print(f"[Code] ✅ Edited: {file_path}")
     return f"File edited. {status}\n\nPreview:\n{_preview(edited)}"
 
@@ -426,7 +443,11 @@ Optimized code:"""
     else:
         save_path = _resolve_save_path(output_path, lang)
 
+    if not optimized.strip():
+        return "Could not optimize code: model returned no code."
     status = _save_file(save_path, optimized)
+    if not status.startswith("Saved to:"):
+        return status
     print(f"[Code] ✅ Optimized: {save_path}")
 
     original_lines  = len(code.splitlines())
@@ -500,25 +521,20 @@ Be specific and actionable. If you see an error message, quote it exactly."""
         except Exception:
             pass
 
+        # Screen analysis may include a partial snippet, not a complete file.
+        # Leave the source untouched; an explicit edit can apply a reviewed fix.
         if file_path and file_content:
-
-            code_match = re.search(r"```[a-zA-Z]*\n(.*?)```", analysis, re.DOTALL)
-            if code_match:
-                fixed_code = code_match.group(1).strip()
-                save_path  = Path(file_path)
-                _save_file(save_path, fixed_code)
-                analysis += f"\n\n✅ Fixed code has been saved to: {file_path}"
-                print(f"[Code] ✅ Fixed code saved: {file_path}")
+            analysis += "\n\nSource file was not modified. Use the edit action to apply a reviewed fix."
 
         return analysis
 
     except Exception as e:
-
+        return f"Screen analysis failed: {e}"
+    finally:
         try:
-            screenshot_path.unlink()
+            screenshot_path.unlink(missing_ok=True)
         except Exception:
             pass
-        return f"Screen analysis failed: {e}"
 
 
 def code_helper(

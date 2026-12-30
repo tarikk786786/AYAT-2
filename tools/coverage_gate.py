@@ -31,7 +31,7 @@ LIVE = [
 ]
 
 
-def write_gap_report(out: Path) -> None:
+def write_gap_report(out: Path) -> bool:
     """Track every unexecuted statement; do not hide uncovered files."""
     report = json.loads((out / "combined.json").read_text(encoding="utf-8"))
     files = []
@@ -80,13 +80,16 @@ def write_gap_report(out: Path) -> None:
     (out / "coverage-gaps.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"100% target: {'MET' if result['target_met'] else 'NOT MET'}; "
           f"{result['remaining_statements']:,} unexecuted statements", flush=True)
+    return result["target_met"]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report-dir", default="qa-coverage")
-    parser.add_argument("--main-floor", type=float, default=38)
-    parser.add_argument("--combined-floor", type=float, default=44)
+    parser.add_argument("--main-floor", type=float, default=40)
+    parser.add_argument("--combined-floor", type=float, default=46)
+    parser.add_argument("--require-complete", action="store_true",
+                        help="fail after retaining evidence unless combined coverage has zero missing statements")
     args = parser.parse_args()
     out = Path(args.report_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -121,10 +124,12 @@ def main():
                    XDG_CONFIG_HOME=str(Path(provider_home) / ".config"))
         run("-m", "coverage", "run", "--append", "-m", "providers._tests")
         run("-m", "coverage", "json", "-o", str(out / "combined.json"))
-        write_gap_report(out)
+        complete = write_gap_report(out)
         run("-m", "coverage", "xml", "-o", str(out / "coverage.xml"))
         run("-m", "coverage", "html", "-d", str(out / "html"))
         run("-m", "coverage", "report", "--fail-under", str(args.combined_floor))
+        if args.require_complete and not complete:
+            raise SystemExit("100% acceptance failed: see coverage-gaps.json for every missing statement.")
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ def test_gap_inventory_keeps_uncovered_files_and_exact_total(tmp_path):
         "totals":{"missing_lines":5,"percent_covered":100*12/17},
     }
     (tmp_path/"combined.json").write_text(json.dumps(report))
-    write_gap_report(tmp_path)
+    assert not write_gap_report(tmp_path)
     gaps=json.loads((tmp_path/"coverage-gaps.json").read_text())
     assert gaps["target_percent"]==100
     assert not gaps["target_met"] and gaps["remaining_statements"]==5
@@ -29,3 +29,10 @@ def test_rounding_cannot_pass_100_percent(tmp_path):
     (tmp_path/"combined.json").write_text(json.dumps(report))
     write_gap_report(tmp_path)
     assert not json.loads((tmp_path/"coverage-gaps.json").read_text())["target_met"]
+
+
+def test_exact_complete_target(tmp_path):
+    report={"files":{"core/complete.py":{"summary":{"num_statements":1,"missing_lines":0,"percent_covered":100},"missing_lines":[]}},"totals":{"missing_lines":0,"percent_covered":100}}
+    (tmp_path/"combined.json").write_text(json.dumps(report))
+    assert write_gap_report(tmp_path) is True
+    assert json.loads((tmp_path/"coverage-gaps.json").read_text())["target_met"]
