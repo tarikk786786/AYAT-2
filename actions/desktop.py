@@ -575,7 +575,7 @@ def organize_desktop(mode: str = "by_type") -> str:
     moved, skipped = [], []
 
     for item in desktop.iterdir():
-        if item.is_dir() or item.name.startswith("."):
+        if item.is_symlink() or item.is_dir() or item.name.startswith("."):
             continue
         if item.suffix.lower() in skip_exts:
             continue
@@ -592,10 +592,13 @@ def organize_desktop(mode: str = "by_type") -> str:
                     break
 
         target_dir = desktop / folder_name
+        if target_dir.is_symlink() or (target_dir.exists() and not target_dir.is_dir()):
+            skipped.append(item.name)
+            continue
         target_dir.mkdir(exist_ok=True)
         new_path = target_dir / item.name
 
-        if new_path.exists():
+        if new_path.exists() or new_path.is_symlink():
             skipped.append(item.name)
             continue
 
@@ -642,16 +645,18 @@ def clean_desktop() -> str:
     skip_exts   = _SKIP_EXTENSIONS.get(_OS, set())
     today       = datetime.now().strftime("%Y-%m-%d")
     archive_dir = desktop / f"Desktop Archive {today}"
+    if archive_dir.is_symlink() or (archive_dir.exists() and not archive_dir.is_dir()):
+        return outcome.failed("desktop_control", "archive destination is not a safe directory")
     archive_dir.mkdir(exist_ok=True)
 
     moved = 0
     for item in desktop.iterdir():
-        if item.is_dir() or item.name.startswith("."):
+        if item.is_symlink() or item.is_dir() or item.name.startswith("."):
             continue
         if item.suffix.lower() in skip_exts:
             continue
         new_path = archive_dir / item.name
-        if not new_path.exists():
+        if not new_path.exists() and not new_path.is_symlink():
             shutil.move(str(item), str(new_path))
             moved += 1
 

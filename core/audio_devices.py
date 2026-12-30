@@ -202,9 +202,11 @@ def configure(input_rate: int, output_rate: int) -> None:
     Drops any cached list: which devices are usable depends on the rate, so a
     list built under the old rates would be stale."""
     global _cache
-    _RATES["input"]  = int(input_rate)
-    _RATES["output"] = int(output_rate)
     with _cache_lock:
+        _RATES["input"] = int(input_rate)
+        _RATES["output"] = int(output_rate)
+        _probe_results.clear()
+        _chosen_api.update(input=None, output=None)
         _cache = None
 
 
@@ -285,7 +287,7 @@ def _query() -> dict[str, list[str]]:
                 if dev.get(chan, 0) <= 0:
                     continue
                 if api_filter is not None:
-                    api = apis[dev["hostapi"]].lower() if dev.get("hostapi", -1) < len(apis) else ""
+                    api = apis[dev["hostapi"]].lower() if 0 <= dev.get("hostapi", -1) < len(apis) else ""
                     if api_filter not in api:
                         continue
                 if not _usable(idx, kind):
@@ -380,7 +382,7 @@ def resolve(name: str, kind: str):
                 if dev.get(chan_key, 0) <= 0:
                     continue
                 if api_filter is not None:
-                    api = apis[dev["hostapi"]].lower() if dev.get("hostapi", -1) < len(apis) else ""
+                    api = apis[dev["hostapi"]].lower() if 0 <= dev.get("hostapi", -1) < len(apis) else ""
                     if api_filter not in api:
                         continue
                 yield idx, (dev.get("name") or "").strip()
@@ -407,8 +409,9 @@ def resolve(name: str, kind: str):
                     if _usable(idx, kind):
                         return idx
                     continue
-                if partial is None and (dev_name.startswith(wanted[:24])
-                                        or wanted.startswith(dev_name[:24])):
+                if (partial is None and len(dev_name) >= 24 and len(wanted) >= 24
+                        and (dev_name.startswith(wanted[:24])
+                             or wanted.startswith(dev_name[:24]))):
                     if _usable(idx, kind):
                         partial = idx
             if partial is not None:
@@ -477,7 +480,7 @@ def measure_input(name: str, seconds: float = 3.0, on_level=None) -> dict:
         rate = _RATES.get("input", 16000)
 
         def _cb(indata, _frames, _t, _status):
-            block = int(np.abs(np.frombuffer(indata, dtype="int16")).max())                 if len(indata) else 0
+            block = int(np.abs(np.frombuffer(indata, dtype="int16").astype(np.int32)).max())                 if len(indata) else 0
             if block > peak_seen[0]:
                 peak_seen[0] = block
             if on_level is not None:

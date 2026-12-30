@@ -359,18 +359,22 @@ class Client:
             raise LinkError(_network_sentence(self.host, self.port, e)) from None
         finally:
             conn.close()
-        try:
-            data = json.loads(raw.decode("utf-8") or "{}")
-        except ValueError:
-            data = {}
         if resp.status == 401:
             raise LinkError("The server rejected the secret in this pairing code.", 401)
         if resp.status == 429:
             raise LinkError("The server is refusing this address for a while after too many "
                             "failed attempts.", 429)
+        if len(raw) > MAX_BODY:
+            raise LinkError("The server response exceeded the maximum allowed size.", resp.status)
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            data = None
         if resp.status >= 400:
-            raise LinkError(str(data.get("error") or f"server answered {resp.status}"),
-                            resp.status)
+            reason = data.get("error") if isinstance(data, dict) else None
+            raise LinkError(str(reason or f"server answered {resp.status}"), resp.status)
+        if not isinstance(data, dict):
+            raise LinkError("The server did not return a valid JSON object.", resp.status)
         return data
 
 
@@ -1378,10 +1382,13 @@ class ToolBox:
         from core import outcome
 
         action, rel, root = str(a.get("action") or "list").lower(), str(a.get("path") or ""), self.workspace
+        if ctx.get("origin") != "telegram" and action in ("delete", "send"):
+            return outcome.failed("workspace", "background work cannot delete or send workspace files")
         if action == "list":
             base = _inside(root, rel)
             rows = [f"{p.relative_to(root.resolve()).as_posix()}  ({p.stat().st_size:,} B)"
-                    for p in sorted(base.rglob("*"))[:200] if p.is_file()] if base.exists() else []
+                    for p in sorted(base.rglob("*"))[:200]
+                    if not p.is_symlink() and p.is_file() and p.resolve().is_relative_to(root.resolve())] if base.exists() else []
             return "\n".join(rows) or "The workspace is empty."
         if action == "read":
             p = _inside(root, rel)

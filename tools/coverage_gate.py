@@ -6,6 +6,7 @@ state. Use --report-dir to retain both main-suite and combined evidence.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -30,11 +31,62 @@ LIVE = [
 ]
 
 
+def write_gap_report(out: Path) -> None:
+    """Track every unexecuted statement; do not hide uncovered files."""
+    report = json.loads((out / "combined.json").read_text(encoding="utf-8"))
+    files = []
+    areas = {}
+    for path, evidence in sorted(report["files"].items()):
+        summary = evidence["summary"]
+        total = summary["num_statements"]
+        missing = summary["missing_lines"]
+        area = areas.setdefault(path.split("/")[0], {"statements": 0, "missing": 0})
+        area["statements"] += total
+        area["missing"] += missing
+        if missing:
+            files.append({
+                "path": path, "statements": total, "missing": missing,
+                "coverage": summary["percent_covered"],
+                "missing_line_numbers": evidence["missing_lines"],
+            })
+    files.sort(key=lambda f: (-f["missing"], f["path"]))
+    totals = report["totals"]
+    result = {
+        "metric": "production statement coverage",
+        "target_percent": 100,
+        "measured_percent": totals["percent_covered"],
+        "remaining_statements": totals["missing_lines"],
+        "target_met": totals["missing_lines"] == 0,
+        "areas": areas,
+        "uncovered_files": files,
+    }
+    (out / "coverage-gaps.json").write_text(
+        json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    lines = [
+        "# Coverage gap inventory", "",
+        f"Target: 100%; measured: {result['measured_percent']:.2f}%; "
+        f"remaining statements: {result['remaining_statements']:,}.", "",
+        "Statement coverage is not branch, hardware, or feature acceptance.", "",
+        "| Production area | Executed | Total | Coverage |", "|---|---:|---:|---:|",
+    ]
+    for name, area in sorted(areas.items()):
+        total = area["statements"]
+        hit = total - area["missing"]
+        lines.append(f"| {name} | {hit} | {total} | {100*hit/max(1,total):.2f}% |")
+    lines += ["", "## Files with uncovered statements (largest gaps first)", "",
+              "| File | Missing | Total | Coverage |", "|---|---:|---:|---:|"]
+    lines.extend(f"| `{f['path']}` | {f['missing']} | {f['statements']} | "
+                 f"{f['coverage']:.2f}% |" for f in files)
+    (out / "coverage-gaps.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"100% target: {'MET' if result['target_met'] else 'NOT MET'}; "
+          f"{result['remaining_statements']:,} unexecuted statements", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report-dir", default="qa-coverage")
-    parser.add_argument("--main-floor", type=float, default=33)
-    parser.add_argument("--combined-floor", type=float, default=39)
+    parser.add_argument("--main-floor", type=float, default=38)
+    parser.add_argument("--combined-floor", type=float, default=44)
     args = parser.parse_args()
     out = Path(args.report_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -69,6 +121,7 @@ def main():
                    XDG_CONFIG_HOME=str(Path(provider_home) / ".config"))
         run("-m", "coverage", "run", "--append", "-m", "providers._tests")
         run("-m", "coverage", "json", "-o", str(out / "combined.json"))
+        write_gap_report(out)
         run("-m", "coverage", "xml", "-o", str(out / "coverage.xml"))
         run("-m", "coverage", "html", "-d", str(out / "html"))
         run("-m", "coverage", "report", "--fail-under", str(args.combined_floor))

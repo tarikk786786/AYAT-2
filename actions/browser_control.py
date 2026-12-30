@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+from urllib.parse import quote_plus
 import asyncio
 import concurrent.futures
 import importlib.util
@@ -823,14 +824,19 @@ class _BrowserSession:
         page     = await self._get_page()
         prev_url = page.url
 
+        navigation_error = False
+
         async def _do_goto(p: Page) -> str:
             """Attempt navigation and return the resulting URL (may still be blank)."""
+            nonlocal navigation_error
+            navigation_error = False
             try:
                 await p.goto(url, wait_until="domcontentloaded", timeout=30_000)
                 await asyncio.sleep(0.3)
             except PlaywrightTimeout:
-                pass   # page may have partially loaded — check URL below
+                navigation_error = True  # page may have partially loaded — check URL below
             except Exception as e:
+                navigation_error = True
                 print(f"[Browser] goto exception (non-fatal): {e}")
             return p.url
 
@@ -845,6 +851,8 @@ class _BrowserSession:
             except Exception as e:
                 print(f"[Browser] New-tab retry failed: {e}")
 
+        if navigation_error and result_url == prev_url and result_url != url:
+            return outcome.failed("browser_control", "navigation failed and the previous page is still open", url=url)
         if result_url and result_url not in ("about:blank", "", None):
             # Verified, and cheaply: this is the page's OWN url read back after
             # navigation, not the one we asked for. A redirect, a login wall or
@@ -876,7 +884,7 @@ class _BrowserSession:
 
     async def search(self, query: str, engine: str = "google") -> str:
         base = _SEARCH_ENGINES.get(engine.lower(), _SEARCH_ENGINES["google"])
-        return await self.go_to(base + query.replace(" ", "+"))
+        return await self.go_to(base + quote_plus(query))
 
     async def click(self, selector: str = None, text: str = None) -> str:
         page = await self._get_page()
@@ -1021,8 +1029,11 @@ class _BrowserSession:
     async def screenshot(self, path: str = None) -> str:
         page = await self._get_page()
         try:
-            save_path = path or str(Path.home() / "Desktop" / "jarvis_screenshot.png")
-            await page.screenshot(path=save_path, full_page=False)
+            save_path = Path(path or Path.home() / "Desktop" / "jarvis_screenshot.png").expanduser().resolve()
+            if not save_path.is_relative_to(Path.home().resolve()):
+                return outcome.failed("browser_control", "screenshot path must stay inside the home folder")
+            save_path.parent.mkdir(parents=True, exist_ok=True)
+            await page.screenshot(path=str(save_path), full_page=False)
             return f"Screenshot saved: {save_path}"
         except Exception as e:
             return f"Screenshot error: {e}"
@@ -1104,6 +1115,7 @@ class _SessionRegistry:
         return f"Active browser → {browser_name}"
 
     def close_one(self, browser_name: str) -> str:
+        browser_name = _ALIASES.get(browser_name.lower().strip(), browser_name.lower().strip())
         with self._lock:
             sess = self._sessions.pop(browser_name, None)
         if sess:
@@ -1184,7 +1196,9 @@ def browser_control(
     params  = parameters or {}
     action  = params.get("action", "").lower().strip()
     browser = params.get("browser", "").lower().strip() or None
-    result  = _unknown_action(action)
+    if action not in _ACTIONS:
+        return _unknown_action(action)
+    result = ""
 
     if action == "switch":
         target = browser or params.get("target", "").lower().strip()
@@ -1251,7 +1265,7 @@ def browser_control(
         if action == "search":
             base    = _SEARCH_ENGINES.get(params.get("engine", "google").lower(),
                                           _SEARCH_ENGINES["google"])
-            nav_url = base + params.get("query", "").replace(" ", "+")
+            nav_url = base + quote_plus(params.get("query", ""))
         else:
             nav_url = params.get("url", "").strip()
 
