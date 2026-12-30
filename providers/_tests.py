@@ -971,6 +971,7 @@ def test_panel_settings_survive():
 
     section("[10] The settings panel remembers")
     try:
+        from PyQt6.QtCore import QCoreApplication, QEvent
         from PyQt6.QtWidgets import QApplication, QComboBox
     except Exception as e:
         check("PyQt6 available", False, str(e))
@@ -986,13 +987,25 @@ def test_panel_settings_survive():
 
     # Never modify or temporarily expose the owner's actual settings.
     import tempfile
+    from contextlib import ExitStack
+    from unittest.mock import patch
     from memory import config_manager as cm
     config_dir = tempfile.TemporaryDirectory(prefix="ayat-provider-qa-")
     original_file, original_dir = cm.CONFIG_FILE, cm.CONFIG_DIR
     cfg_file = Path(config_dir.name) / "api_keys.json"
     cm.CONFIG_FILE, cm.CONFIG_DIR = cfg_file, cfg_file.parent
+    overlays = []
+    boundary = ExitStack()
 
     try:
+        # This is a settings round-trip, not live provider discovery. In
+        # particular, no daemon may retain a Qt signal belonging to a widget
+        # or QApplication that this test is about to destroy. Provider HTTP
+        # behavior is covered by the independent local/mock tests above.
+        boundary.enter_context(patch("providers.tts_piper.prefetch"))
+        boundary.enter_context(patch("providers.tts_system.prefetch"))
+        boundary.enter_context(patch.object(UI.ProvidersOverlay, "_fetch_models"))
+        boundary.enter_context(patch.object(UI.ProvidersOverlay, "_prepare"))
         save_provider_mode("gemini")
         save_pipeline(stt="", llm="", tts="")
         save_sidecar_provider("")
@@ -1003,6 +1016,7 @@ def test_panel_settings_survive():
 
         # -- a provider chosen for background requests is configurable --------
         ov = UI.ProvidersOverlay()
+        overlays.append(ov)
         box = ov._sidecar_combo
         i = box.findData(OLLAMA)
         check("named services are offered for background requests", i > 0)
@@ -1032,7 +1046,6 @@ def test_panel_settings_survive():
                          "tts": "elevenlabs@elevenlabs"})
         ov._rebuild_body()
 
-        from unittest.mock import patch
         writes = [0]
         real = os.replace
 
@@ -1052,6 +1065,7 @@ def test_panel_settings_survive():
               str(get_pipeline()))
 
         ov2 = UI.ProvidersOverlay()
+        overlays.append(ov2)
         check("reopening shows MY OWN SETUP", ov2._mode == "pipeline", ov2._mode)
         check("the local card is the selected one", ov2._card_local.isChecked())
         check("Ollama is remembered", ov2._pipe.get("llm") == OLLAMA,
@@ -1065,8 +1079,18 @@ def test_panel_settings_survive():
         check(f"all {len(combos)} boxes ignore the wheel unless focused",
               combos and all(isinstance(c, UI._ScrollSafeCombo) for c in combos))
     finally:
-        cm.CONFIG_FILE, cm.CONFIG_DIR = original_file, original_dir
-        config_dir.cleanup()
+        try:
+            # Run deferred rebuilds while the overlays and isolated config
+            # still exist, then destroy every widget before releasing Qt.
+            app.processEvents()
+            for overlay in reversed(overlays):
+                overlay.close()
+                overlay.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        finally:
+            boundary.close()
+            cm.CONFIG_FILE, cm.CONFIG_DIR = original_file, original_dir
+            config_dir.cleanup()
 
 
 # ─────────────────────────────────────────────────────────────────────────────

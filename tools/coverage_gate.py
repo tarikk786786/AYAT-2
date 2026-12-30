@@ -14,6 +14,36 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+SCOPED_PACKAGES = frozenset(("core", "memory", "gui", "providers", "actions", "dashboard"))
+
+
+def tracked_production_paths(root: Path = ROOT) -> list[str]:
+    """Inventory source from Git, including never-imported modules and entry points."""
+    raw = subprocess.check_output(["git", "ls-files", "-z", "--", "*.py"], cwd=root)
+    paths = []
+    for path in raw.decode("utf-8").split("\0"):
+        if not path:
+            continue
+        p = Path(path)
+        if "tests" in p.parts or p.name.startswith("test_") or p.name == "_tests.py":
+            continue
+        if not (root / p).is_file():
+            raise RuntimeError(f"Tracked Python source is missing: {path}")
+        paths.append(p.as_posix())
+    if not paths:
+        raise RuntimeError("No application Python files found in Git")
+    return sorted(set(paths))
+
+
+def validate_inventory(report: Path, expected: list[str]) -> None:
+    """Never report 100% when discovery silently drops an application file."""
+    data = json.loads(report.read_text(encoding="utf-8"))
+    actual = {p.replace("\\", "/") for p in data["files"]}
+    expected_set = set(expected)
+    if actual != expected_set:
+        raise RuntimeError(f"Coverage inventory mismatch: missing={sorted(expected_set-actual)}, "
+                           f"unexpected={sorted(actual-expected_set)}")
+
 LEGACY = [
     "tools/test_activepieces_gateway.py", "tools/test_api_hub.py",
     "tools/test_asterisk_bridge.py", "tools/test_ayat_upgrade.py",
@@ -53,6 +83,8 @@ def write_gap_report(out: Path) -> bool:
     totals = report["totals"]
     result = {
         "metric": "production statement coverage",
+        "measured_files": len(report["files"]),
+        "excluded_lines": totals.get("excluded_lines", 0),
         "target_percent": 100,
         "measured_percent": totals["percent_covered"],
         "remaining_statements": totals["missing_lines"],
@@ -88,11 +120,19 @@ def main():
     parser.add_argument("--report-dir", default="qa-coverage")
     parser.add_argument("--main-floor", type=float, default=40)
     parser.add_argument("--combined-floor", type=float, default=46)
+    parser.add_argument("--repo-main-floor", type=float, default=39)
+    parser.add_argument("--repo-combined-floor", type=float, default=45)
     parser.add_argument("--require-complete", action="store_true",
-                        help="fail after retaining evidence unless combined coverage has zero missing statements")
+                        help="fail after retaining evidence unless all tracked application Python files have zero missing statements")
     args = parser.parse_args()
     out = Path(args.report_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
+    whole = out / "repository-wide"
+    whole.mkdir(exist_ok=True)
+    all_paths = tracked_production_paths()
+    scoped_paths = [p for p in all_paths if p.split("/")[0] in SCOPED_PACKAGES]
+    scoped = "--include=" + ",".join(scoped_paths)
+    broad = "--include=" + ",".join(all_paths)
     env = os.environ.copy()
     # Never inherit service proxy credentials; all HTTP in the suite is
     # in-process, local loopback, or mocked. No live integration tests here.
@@ -100,7 +140,7 @@ def main():
         if key.lower() in {"all_proxy", "http_proxy", "https_proxy"}:
             env.pop(key)
     env.update(QT_QPA_PLATFORM="offscreen", COVERAGE_FILE=str(out / ".coverage"),
-               PYTHONIOENCODING="utf-8", CI="1")
+               PYTHONIOENCODING="utf-8", PYTHONFAULTHANDLER="1", CI="1")
     with tempfile.TemporaryDirectory(prefix="ayat-coverage-home-") as tmp:
         env.update(HOME=tmp, USERPROFILE=tmp, XDG_CONFIG_HOME=str(Path(tmp)/".config"))
 
@@ -113,8 +153,12 @@ def main():
         run("-c", "import pandas, openpyxl, PIL.Image, docx, pptx, fastapi, multipart, bs4, requests, google.genai")
         run("-m", "coverage", "erase")
         run("-m", "coverage", "run", "-m", "pytest", "tests/", "-q")
-        run("-m", "coverage", "json", "-o", str(out / "main.json"))
-        run("-m", "coverage", "report", "--fail-under", str(args.main_floor))
+        run("-m", "coverage", "json", scoped, "-o", str(out / "main.json"))
+        run("-m", "coverage", "json", broad, "-o", str(whole / "main.json"))
+        validate_inventory(out / "main.json", scoped_paths)
+        validate_inventory(whole / "main.json", all_paths)
+        run("-m", "coverage", "report", scoped, "--fail-under", str(args.main_floor))
+        run("-m", "coverage", "report", broad, "--fail-under", str(args.repo_main_floor))
         run("-m", "coverage", "run", "--append", "-m", "pytest", *LEGACY,
             *[x for item in LIVE for x in ("--deselect", item)], "-q")
         # Provider self-test modifies settings too; give it a separate home.
@@ -123,13 +167,20 @@ def main():
         env.update(HOME=provider_home, USERPROFILE=provider_home,
                    XDG_CONFIG_HOME=str(Path(provider_home) / ".config"))
         run("-m", "coverage", "run", "--append", "-m", "providers._tests")
-        run("-m", "coverage", "json", "-o", str(out / "combined.json"))
-        complete = write_gap_report(out)
-        run("-m", "coverage", "xml", "-o", str(out / "coverage.xml"))
-        run("-m", "coverage", "html", "-d", str(out / "html"))
-        run("-m", "coverage", "report", "--fail-under", str(args.combined_floor))
+        run("-m", "coverage", "json", scoped, "-o", str(out / "combined.json"))
+        run("-m", "coverage", "json", broad, "-o", str(whole / "combined.json"))
+        validate_inventory(out / "combined.json", scoped_paths)
+        validate_inventory(whole / "combined.json", all_paths)
+        write_gap_report(out)
+        complete = write_gap_report(whole)
+        run("-m", "coverage", "xml", scoped, "-o", str(out / "coverage.xml"))
+        run("-m", "coverage", "html", scoped, "-d", str(out / "html"))
+        run("-m", "coverage", "xml", broad, "-o", str(whole / "coverage.xml"))
+        run("-m", "coverage", "html", broad, "-d", str(whole / "html"))
+        run("-m", "coverage", "report", scoped, "--fail-under", str(args.combined_floor))
+        run("-m", "coverage", "report", broad, "--fail-under", str(args.repo_combined_floor))
         if args.require_complete and not complete:
-            raise SystemExit("100% acceptance failed: see coverage-gaps.json for every missing statement.")
+            raise SystemExit("100% acceptance failed: see repository-wide/coverage-gaps.json for every missing statement.")
 
 
 if __name__ == "__main__":

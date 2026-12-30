@@ -325,7 +325,7 @@ class FileDropZone(QWidget):
         self._canvas.update()
 
     def dragEnterEvent(self, e: QDragEnterEvent):
-        if e.mimeData().hasUrls():
+        if any(url.isLocalFile() and url.toLocalFile() for url in e.mimeData().urls()):
             e.acceptProposedAction()
             self._drag_over = True; self._canvas.update()
 
@@ -334,11 +334,12 @@ class FileDropZone(QWidget):
 
     def dropEvent(self, e: QDropEvent):
         self._drag_over = False
-        urls = e.mimeData().urls()
-        if urls:
-            path = urls[0].toLocalFile()
-            if Path(path).is_file() or Path(path).is_dir():
+        for url in e.mimeData().urls():
+            path = url.toLocalFile() if url.isLocalFile() else ""
+            if path and (Path(path).is_file() or Path(path).is_dir()):
                 self._set_file(path)
+                e.acceptProposedAction()
+                break
         self._canvas.update()
 
     def mousePressEvent(self, e):
@@ -355,7 +356,9 @@ class FileDropZone(QWidget):
         return self._current_file
 
     def clear_file(self):
-        self._current_file = None; self._canvas.update()
+        self._current_file = None
+        self._folder_files = 0
+        self._canvas.update()
 
     def _browse(self):
         # Qt has no single dialog that picks "a file or a folder", so the click
@@ -528,7 +531,7 @@ class _CameraPreview(QWidget):
             f"color: {C.TEXT_DIM}; background: transparent; border: none;"
         )
         close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        close_btn.clicked.connect(self.hide)
+        close_btn.clicked.connect(self._clear_frame)
         hdr.addWidget(close_btn)
         lay.addLayout(hdr)
 
@@ -539,23 +542,31 @@ class _CameraPreview(QWidget):
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
-        self._timer.timeout.connect(self.hide)
+        self._timer.timeout.connect(self._clear_frame)
 
+        self.hide()
+
+    def _clear_frame(self):
+        self._timer.stop()
+        self._img_lbl.clear()
         self.hide()
 
     def show_frame(self, img_bytes: bytes) -> None:
         px = QPixmap()
         px.loadFromData(img_bytes)
-        if not px.isNull():
-            max_w = self._W - 12
-            scaled = px.scaled(
-                max_w, 160,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            self._img_lbl.setPixmap(scaled)
-            self._img_lbl.setFixedSize(scaled.width(), scaled.height())
-            self.adjustSize()
+        if px.isNull():
+            # Invalid/empty capture must not re-display an older private image.
+            self._clear_frame()
+            return
+        max_w = self._W - 12
+        scaled = px.scaled(
+            max_w, 160,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        self._img_lbl.setPixmap(scaled)
+        self._img_lbl.setFixedSize(scaled.width(), scaled.height())
+        self.adjustSize()
         self.show()
         self.raise_()
         self._timer.start(6_000)   # auto-dismiss after 6 s

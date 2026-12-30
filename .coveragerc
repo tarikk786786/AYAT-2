@@ -1,16 +1,12 @@
 [run]
-source =
-    core
-    memory
-    gui
-    providers
-    actions
-    dashboard
+source = .
 omit =
+    */tests/*
     */_tests.py
     */test_*.py
     */__pycache__/*
 
 [report]
+include_namespace_packages = True
 precision = 2
 show_missing = True

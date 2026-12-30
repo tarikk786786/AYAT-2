@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import shutil
+import shlex
 import threading
 import time
 from pathlib import Path
@@ -81,10 +82,17 @@ def _parse_traceback(output: str, project_files: list[str]) -> tuple[str | None,
     matches = pattern.findall(output)
 
     for raw_path, line_str in reversed(matches):
-        raw_name = Path(raw_path).name
-        for pf in project_files:
-            if Path(pf).name == raw_name or pf == raw_path or raw_path.endswith(pf):
-                return pf, int(line_str)
+        raw = raw_path.replace("\\", "/").casefold()
+        exact = [pf for pf in project_files if raw == pf.replace("\\", "/").casefold()
+                 or raw.endswith("/" + pf.replace("\\", "/").casefold())]
+        if exact:
+            # A nested file is more specific than a same-name root file.
+            return max(exact, key=len), int(line_str)
+        basename = raw.rsplit("/", 1)[-1]
+        candidates = [pf for pf in project_files
+                      if pf.replace("\\", "/").rsplit("/", 1)[-1].casefold() == basename]
+        if len(candidates) == 1:
+            return candidates[0], int(line_str)
 
     return None, None
 
@@ -93,7 +101,7 @@ def _classify_error(output: str) -> str:
 
     low = output.lower()
 
-    if any(x in low for x in ("no module named", "modulenotfounderror", "importerror")):
+    if any(x in low for x in ("no module named", "modulenotfounderror")):
         return "dependency_error"
 
     if "syntaxerror" in low or "invalid syntax" in low:
@@ -116,11 +124,11 @@ def _has_error(output: str, run_command: str) -> bool:
     
     low = output.lower()
 
-    if "timed out" in low:
-        return False
+    if any(marker in low for marker in ("timed out", "run failed", "command not found", "run error")):
+        return True
 
     if not output.strip():
-        return False
+        return True
 
     error_type = _classify_error(output)
     return error_type != "none"
@@ -170,7 +178,10 @@ JSON:"""
     try:
         response = model.generate_content(prompt)
         raw = _strip_fences(response.text)
-        return json.loads(raw)
+        plan = json.loads(raw)
+        if not isinstance(plan, dict):
+            raise ValueError("Planner must return a project object")
+        return plan
     except json.JSONDecodeError as e:
         raise ValueError(f"Planner returned invalid JSON: {e}\nRaw: {response.text[:300]}")
     except Exception as e:
@@ -189,6 +200,15 @@ def _write_file(
     model = _get_model(MODEL_WRITER)
 
     file_path = file_info["path"]
+    safe = _safe_rel(project_dir.resolve(), file_path)
+    if not safe or safe == ".":
+        raise ValueError("Unsafe project file path")
+    from core.code_checks import Protection
+    if Protection(project_dir).reason(safe):
+        raise ValueError("Protected project file path")
+    full_path = project_dir / safe
+    if full_path.exists() or full_path.is_symlink():
+        raise FileExistsError("Refusing to overwrite an existing project file")
     file_desc = file_info.get("description", "")
     file_imports = file_info.get("imports", [])
 
@@ -250,9 +270,13 @@ Code for {file_path}:"""
         response = model.generate_content(prompt)
         code = _strip_fences(response.text)
 
-        full_path = project_dir / file_path
+        if not code.strip() or _syntax_error(safe, code):
+            raise ValueError("Generated file is empty or invalid")
+        if _safe_rel(project_dir.resolve(), safe) is None:
+            raise ValueError("Project path changed during generation")
         full_path.parent.mkdir(parents=True, exist_ok=True)
-        full_path.write_text(code, encoding="utf-8")
+        with full_path.open("x", encoding="utf-8", newline="") as stream:
+            stream.write(code)
 
         print(f"[DevAgent] ✅ Written: {file_path} ({len(code)} chars)")
         return code
@@ -262,13 +286,22 @@ Code for {file_path}:"""
             raise RateLimitError(str(e))
         raise
 
+def _valid_dependency(dependency: str) -> bool:
+    return isinstance(dependency, str) and bool(re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9_.-]*(?:\[[A-Za-z0-9_,.-]+\])?"
+        r"(?:(?:===|==|!=|~=|>=|<=|>|<)[A-Za-z0-9.*+!_-]+(?:,(?:===|==|!=|~=|>=|<=|>|<)[A-Za-z0-9.*+!_-]+)*)?",
+        dependency))
+
+
 def _install_dependencies(dependencies: list[str], project_dir: Path) -> str:
+    if any(not _valid_dependency(dep) for dep in dependencies):
+        return "Install refused: dependency must be a named package, not an option, URL or local path."
     if not dependencies:
         return "No external dependencies."
 
     to_install = []
     for dep in dependencies:
-        pkg_name = re.split(r"[>=<!]", dep)[0].strip()
+        pkg_name = re.split(r"[\[>=<!~]", dep)[0].strip()
         result = subprocess.run(
             [sys.executable, "-m", "pip", "show", pkg_name],
             capture_output=True, text=True
@@ -321,7 +354,9 @@ def _open_vscode(project_dir: Path) -> bool:
 def _run_project(run_command: str, project_dir: Path, timeout: int = 30) -> str:
     print(f"[DevAgent] 🚀 Running: {run_command}")
     try:
-        parts = run_command.split()
+        parts = shlex.split(str(run_command or ""))
+        if not parts:
+            return "Run error: no run command was supplied."
         if parts[0].lower() == "python":
             parts[0] = sys.executable
 
@@ -342,10 +377,13 @@ def _run_project(run_command: str, project_dir: Path, timeout: int = 30) -> str:
         if stderr:
             combined_parts.append(f"STDERR:\n{stderr}")
 
-        return "\n\n".join(combined_parts) if combined_parts else "Ran with no output."
+        output = "\n\n".join(combined_parts) if combined_parts else "Ran with no output."
+        if result.returncode:
+            return f"Run failed (exit code {result.returncode}).\n{output}"
+        return output
 
     except subprocess.TimeoutExpired:
-        return f"Timed out after {timeout}s — long-running app (server/GUI) is likely working."
+        return f"Timed out after {timeout}s — startup or completion was not verified."
     except FileNotFoundError as e:
         return f"Command not found: {e}"
     except Exception as e:
@@ -448,9 +486,14 @@ Fixed code for {fix_path}:"""
             response = model.generate_content(prompt)
             fixed = _strip_fences(response.text)
 
-            full_path = project_dir / fix_path
-            full_path.parent.mkdir(parents=True, exist_ok=True)
-            full_path.write_text(fixed, encoding="utf-8")
+            safe = _safe_rel(project_dir.resolve(), fix_path)
+            if not safe or safe not in file_codes or not fixed.strip() or _syntax_error(safe, fixed):
+                continue
+            from core.code_checks import Protection
+            full_path = project_dir / safe
+            if Protection(project_dir).reason(safe) or not full_path.is_file():
+                continue
+            full_path.write_text(fixed, encoding="utf-8", newline="")
 
             updated_codes[fix_path] = fixed
             print(f"[DevAgent] 🔧 Fixed: {fix_path}")
@@ -461,6 +504,48 @@ Fixed code for {fix_path}:"""
             print(f"[DevAgent] ⚠️ Could not fix {fix_path}: {e}")
 
     return updated_codes
+
+def _approve_build_run(project_dir: Path, command: str, dependencies: list[str],
+                       file_codes: dict[str, str], player=None) -> bool:
+    """Owner must approve generated executable content and exact dependencies."""
+    from core import confirm
+    from core.security_hub import tool_execution_blocked
+    if tool_execution_blocked():
+        return False
+    event = threading.Event()
+    decision = [False]
+    key = f"dev-build-{time.monotonic_ns()}"
+
+    def accepted():
+        decision[0] = True
+        event.set()
+        return "Approval received; verifying the generated files before executing."
+
+    def cancelled():
+        event.set()
+
+    _log(player, "Generated project saved. Waiting for owner confirmation before installing or running it.")
+    confirm.request(key, "Run generated project?",
+                    f"Folder: {project_dir}\nCommand: {command}\n"
+                    f"Install dependencies: {', '.join(dependencies) or 'none'}\n"
+                    "Generated code runs with your account's permissions. Approve only if you trust it.",
+                    accepted, on_cancel=cancelled)
+    try:
+        deadline = time.monotonic() + confirm.TIMEOUT_SECONDS
+        while not event.wait(0.2):
+            if time.monotonic() >= deadline or tool_execution_blocked():
+                return False
+        if not decision[0] or tool_execution_blocked():
+            return False
+        # Do not authorize a different file after the user approved the plan.
+        return all(_safe_rel(project_dir.resolve(), rel) == rel and
+                   (project_dir / rel).read_bytes() == code.encode("utf-8")
+                   for rel, code in file_codes.items())
+    except OSError:
+        return False
+    finally:
+        confirm.withdraw(key)
+
 
 def _build_project(
     description: str,
@@ -490,16 +575,33 @@ def _build_project(
         if speak: speak(msg)
         return msg
 
-    proj_name    = project_name or plan.get("project_name", "jarvis_project")
-    proj_name    = re.sub(r"[^\w\-]", "_", proj_name)
-    project_dir  = PROJECTS_DIR / proj_name
-    project_dir.mkdir(parents=True, exist_ok=True)
-
-    files        = plan.get("files", [])
-    entry_point  = plan.get("entry_point", "main.py")
-    run_command  = plan.get("run_command", f"python {entry_point}")
+    proj_name = re.sub(r"[^\w\-]", "_", str(project_name or plan.get("project_name") or "jarvis_project"))
+    project_dir = PROJECTS_DIR.resolve() / proj_name
+    files = plan.get("files")
+    entry_point = plan.get("entry_point", "main.py")
+    if (not isinstance(files, list) or not files or
+            any(not isinstance(f, dict) or not isinstance(f.get("path"), str)
+                or not isinstance(f.get("imports", []), list) for f in files)):
+        return "Planning failed: invalid project file list."
+    safe_paths = [_safe_rel(project_dir, f["path"]) for f in files]
+    from core.code_checks import Protection
+    if project_dir.exists() or project_dir.is_symlink():
+        return "Planning failed: the project directory already exists."
+    protection = Protection(project_dir)
+    if (any(not p or p == "." or protection.reason(p) for p in safe_paths)
+            or len({p.casefold() for p in safe_paths}) != len(safe_paths)
+            or entry_point not in safe_paths):
+        return "Planning failed: unsafe, duplicate or missing entry-point path."
     dependencies = plan.get("dependencies", [])
-
+    if not isinstance(dependencies, list) or any(not _valid_dependency(d) for d in dependencies):
+        return "Planning failed: invalid dependency list."
+    # A build is a new project, never an implicit overwrite of an existing one.
+    try:
+        project_dir.mkdir(parents=True, exist_ok=False)
+    except OSError:
+        return "Planning failed: the project directory already exists or cannot be created."
+    files = [{**f, "path": p} for f, p in zip(files, safe_paths)]
+    run_command = str(plan.get("run_command") or f"python {shlex.quote(entry_point)}")
     log(f"Project: {proj_name} | Files: {len(files)} | Entry: {entry_point}")
     with _state_lock:
         if _JOB:
@@ -557,6 +659,14 @@ def _build_project(
         if speak: speak(msg)
         return msg
 
+    if len(file_codes) != len(files):
+        return f"Project partially saved to {project_dir}; some files could not be generated. It was not run."
+
+    if not _approve_build_run(project_dir, run_command, dependencies, file_codes, player):
+        return f"Project saved at {project_dir}. Execution and installation not approved; tests not run."
+    from core.security_hub import tool_execution_blocked
+    if tool_execution_blocked():
+        return f"Project saved at {project_dir}. Emergency stop; tests not run."
     if dependencies:
         _update("installing")
         log(f"Installing {', '.join(dependencies)}...")
@@ -566,18 +676,21 @@ def _build_project(
     _open_vscode(project_dir)
 
     last_output   = ""
-    auto_installs = 0  
 
     _update("testing")
     for attempt in range(1, MAX_FIX_ATTEMPTS + 1):
+        if tool_execution_blocked():
+            return f"Project saved at {project_dir}. Emergency stop; tests not completed."
+        if attempt > 1 and not _approve_build_run(project_dir, run_command, [], file_codes, player):
+            return f"Project saved at {project_dir}. Changed code not approved; tests not completed."
         log(f"Running project (attempt {attempt}/{MAX_FIX_ATTEMPTS})...")
         last_output = _run_project(run_command, project_dir, timeout)
         log(f"Output preview: {last_output[:150]}")
 
         if not _has_error(last_output, run_command):
             msg = (
-                f"Project '{proj_name}' is working, sir. "
-                f"Built in {attempt} attempt{'s' if attempt > 1 else ''}. "
+                f"Project '{proj_name}' completed its smoke run, sir. "
+                f"Verified process completion in {attempt} attempt{'s' if attempt > 1 else ''}. "
                 f"Saved to: {project_dir}"
             )
             if speak: speak(msg)
@@ -587,13 +700,10 @@ def _build_project(
             break
 
         error_type = _classify_error(last_output)
-        if error_type == "dependency_error" and auto_installs < 3:
-            installed = _try_auto_install(last_output, project_dir)
-            if installed:
-                auto_installs += 1
-                log("Missing dependency installed, retrying...")
-                time.sleep(1)
-                continue
+        if error_type == "dependency_error":
+            # Traceback text is untrusted: never turn it into an unapproved pip install.
+            log("Missing dependency: install it explicitly after reviewing the project.")
+            break
 
         log(f"Fixing errors (type: {error_type})...")
         try:
@@ -917,7 +1027,10 @@ def _safe_rel(folder: Path, rel: str) -> str | None:
     if not rel or rel.startswith(("~", "/")) or ":" in rel:
         return None
     parts = Path(rel).parts
-    if ".." in parts or any(p in _SKIP_DIRS for p in parts):
+    if not parts or any(p in (".", "..") or p.casefold() in _SKIP_DIRS or
+                        p.endswith((".", " ")) or re.search(r'[<>|"\x00-\x1f?*]', p) or
+                        re.fullmatch(r"(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?", p, re.I)
+                        for p in parts):
         return None
     try:
         target = folder / rel
@@ -1214,7 +1327,7 @@ def _test_and_fix(folder: Path, written: dict[str, str], changes: list,
                                       static_problems, test_regressions)
     except Exception as e:
         _log(player, f"Testing unavailable: {str(e)[:120]}")
-        return {}
+        return {r: "Testing unavailable; changes not verified." for r in written}
     stack = stack or detect_stack(folder)
     originals = originals or {}
     _update("testing")
@@ -1545,23 +1658,31 @@ def _run_job(job, name: str, who: str, speak=None, player=None) -> str:
     the work, and the result comes back into the conversation when it is done.
     The caller must already hold `_job_lock`; it is released here."""
     def work():
-        status = "done"
+        status = "failed"
+        result = "Coding worker was interrupted before completion."
         try:
             result = job()
+            status = "done"
             with _state_lock:
                 wrote = any(f.get("state") == "done" for f in _JOB["files"].values())
             if not wrote:
                 status = "nothing changed"
             elif ("couldn't fully fix" in result or "could not" in result.lower()
-                  or "still fail their test" in result):
+                  or "still fail their test" in result or "partially saved" in result
+                  or "planning failed" in result.lower() or "not approved" in result.lower()
+                  or "tests not" in result.lower()):
                 status = "finished with problems"
         except Exception as e:
             status = "failed"
             result = f"The coding job on '{name}' failed: {type(e).__name__}: {str(e)[:200]}"
             _log(player, result)
         finally:
-            _job_lock.release()
-        _update(status, result=result, finished=time.time())
+            # Publish the terminal state before releasing the lock; a new job
+            # must not have its state overwritten by the previous worker.
+            try:
+                _update(status, result=result, finished=time.time())
+            finally:
+                _job_lock.release()
         if speak:
             speak(f"[DEV_AGENT_DONE] {result[:900]} | Tell the user briefly, in one "
                   f"or two sentences, what was done. Do not read file paths aloud.")
@@ -1609,7 +1730,12 @@ def dev_agent(
         return _start_improve(folder, description, speak=speak, player=player)
     language     = p.get("language", "python").strip()
     project_name = p.get("project_name", "").strip()
-    timeout      = int(p.get("timeout", 30))
+    try:
+        timeout = int(p.get("timeout", 30))
+    except (TypeError, ValueError):
+        return "Use a timeout between 1 and 120 seconds."
+    if not 1 <= timeout <= 120:
+        return "Use a timeout between 1 and 120 seconds."
 
     if not description:
         return "Please describe the project you want me to build, sir."
