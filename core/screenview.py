@@ -1234,7 +1234,9 @@ def _element_from_uia(info: Any, eid: int, depth: int, scale: float) -> Optional
         raw = getattr(info, "element", None)
         protected = bool(getattr(raw, "CurrentIsPassword", False))
     except Exception:
-        protected = False
+        # A failed cross-process password check is not permission to read
+        # a text field. Fail closed when we cannot determine its sensitivity.
+        protected = role in _TEXTUAL_ROLES
 
     value = "" if protected else _uia_value(info, role, name)
 
@@ -1365,7 +1367,7 @@ def _element_from_ax(AS: Any, node: Any, eid: int, depth: int
     subrole = str(_ax_attr(AS, node, "AXSubrole") or "")
     protected = "secure" in subrole.lower()
 
-    value_raw = _ax_attr(AS, node, "AXValue")
+    value_raw = None if protected else _ax_attr(AS, node, "AXValue")
     value = str(value_raw) if isinstance(value_raw, (str, int, float)) else ""
     if value == name or protected:
         value = ""
@@ -1632,6 +1634,8 @@ def _digest_elements(app: str, title: str, elements: list[Element]) -> str:
         h.update(b"\x03")
         h.update(("" if el.protected else el.value).encode("utf-8", "ignore"))
         h.update(b"\x04" if el.enabled else b"\x05")
+        h.update(bytes((2 if el.checked is None else int(el.checked),
+                        2 if el.selected is None else int(el.selected))))
     return h.hexdigest()
 
 

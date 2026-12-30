@@ -478,7 +478,8 @@ def _ensure_steam_running(steam_path: Path) -> bool:
 
 def _search_steam_appid(game_name: str) -> tuple[str | None, str | None]:
     name_lower = game_name.lower().strip()
-
+    if not name_lower:
+        return None, None
 
     steam_path = _find_steam_path()
     if steam_path:
@@ -512,7 +513,7 @@ def _search_steam_appid(game_name: str) -> tuple[str | None, str | None]:
 
     return None, None
 
-def _update_steam_games(steam_path: Path, game_name: str = None) -> str:
+def _update_steam_games(steam_path: Path, game_name: str = None, app_id: str = None) -> str:
     if not _ensure_steam_running(steam_path):
         return "Could not start Steam."
 
@@ -521,7 +522,11 @@ def _update_steam_games(steam_path: Path, game_name: str = None) -> str:
     if not games:
         return "No Steam games found."
 
-    if game_name:
+    if app_id:
+        targets = [g for g in games if g["id"] == str(app_id)]
+        if not targets:
+            return f"Steam game with AppID {app_id} is not installed."
+    elif game_name:
         name_lower = game_name.lower()
         targets    = [g for g in games if name_lower in g["name"].lower()]
         if not targets:
@@ -566,6 +571,10 @@ def _update_steam_games(steam_path: Path, game_name: str = None) -> str:
 
 def _install_steam_game(steam_path: Path, game_name: str = None,
                         app_id: str = None) -> str:
+    if app_id and not str(app_id).isdigit():
+        return "Invalid Steam AppID: digits only."
+    if not app_id and not game_name:
+        return "Please specify a game name or AppID."
     if not _ensure_steam_running(steam_path):
         return "Could not start Steam."
 
@@ -640,32 +649,50 @@ def _system_shutdown() -> None:
 
 
 def _watch_and_shutdown(steam_path: Path, speak=None,
-                        check_interval: int = 30, timeout_hours: int = 12):
-    print("[GameUpdater]...")
+                        check_interval: int = 30, timeout_hours: int = 12,
+                        game_name: str | None = None, app_id: str | None = None):
+    from core.security_hub import tool_execution_blocked
+
     deadline = time.time() + timeout_hours * 3600
+    observed: set[str] = set()
+
+    def active_targets(games):
+        return {g["id"] for g in games if g["state"] == 1026
+                and (not app_id or g["id"] == app_id)
+                and (app_id or not game_name or game_name.lower() in g["name"].lower())}
 
     for _ in range(24):
+        if tool_execution_blocked() or time.time() >= deadline:
+            return
         time.sleep(5)
-        active = [g for g in _get_steam_games(steam_path) if g["state"] == 1026]
-        if active:
-            names = ", ".join(g["name"] for g in active)
+        observed = active_targets(_get_steam_games(steam_path))
+        if observed:
             if speak:
-                speak(f"Download started for {names}. I'll shut down when done.")
+                speak("Download started. I will verify all observed downloads before shutting down.")
             break
     else:
-        return  
+        return
 
     while time.time() < deadline:
         time.sleep(check_interval)
-        if not any(g["state"] == 1026 for g in _get_steam_games(steam_path)):
+        if tool_execution_blocked():
+            return
+        games = _get_steam_games(steam_path)
+        observed.update(active_targets(games))
+        statuses = {g["id"]: g["state"] for g in games}
+        # A pause, an error or a missing manifest is not completion. Do not
+        # power off unless observed targets all report installed/up-to-date,
+        # and no download is active or pending in any Steam library.
+        if (all(statuses.get(i) == 4 for i in observed)
+                and not any(g["state"] in (1026, 6, 516) for g in games)):
             if speak:
-                speak("Download complete. Shutting down now.")
-            time.sleep(5)
-            _system_shutdown()
+                speak("Download completion verified. Shutting down now.")
+            if not tool_execution_blocked():
+                _system_shutdown()
             return
 
     if speak:
-        speak("Download taking too long. Cancelling auto-shutdown.")
+        speak("Download completion could not be verified. Cancelling auto-shutdown.")
 
 
 def _find_epic_exe() -> Path | None:
@@ -804,6 +831,8 @@ def _update_epic_games(epic_exe: Path, game_name: str = None) -> str:
             return f"Epic launch failed: {e}"
 
 def _schedule_daily_update(hour: int = 3, minute: int = 0) -> str:
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return "Invalid schedule: hour must be 0–23 and minute 0–59."
     if is_windows(): return _schedule_windows(hour, minute)
     if is_mac():     return _schedule_mac(hour, minute)
     return _schedule_linux(hour, minute)
@@ -812,14 +841,12 @@ def _schedule_daily_update(hour: int = 3, minute: int = 0) -> str:
 def _schedule_windows(hour: int, minute: int) -> str:
     task_name   = "JARVIS_GameUpdater"
     script_path = Path(__file__).resolve()
-    subprocess.run(["schtasks", "/Delete", "/TN", task_name, "/F"], capture_output=True, **_CNW)
-    for extra in (["/RL", "HIGHEST", "/RU", "SYSTEM"], []):
-        cmd    = ["schtasks", "/Create", "/TN", task_name,
-                  "/TR", f'"{sys.executable}" "{script_path}" --scheduled',
-                  "/SC", "DAILY", "/ST", f"{hour:02d}:{minute:02d}", "/F", *extra]
-        result = subprocess.run(cmd, capture_output=True, text=True, **_CNW)
-        if result.returncode == 0:
-            return f"Daily game update scheduled at {hour:02d}:{minute:02d}."
+    cmd = ["schtasks", "/Create", "/TN", task_name,
+           "/TR", f'"{sys.executable}" "{script_path}" --scheduled',
+           "/SC", "DAILY", "/ST", f"{hour:02d}:{minute:02d}", "/F"]
+    result = subprocess.run(cmd, capture_output=True, text=True, **_CNW)
+    if result.returncode == 0:
+        return f"Daily game update scheduled at {hour:02d}:{minute:02d}."
     return f"Scheduling failed: {result.stderr.strip()}"
 
 
@@ -935,14 +962,36 @@ def _get_schedule_status() -> str:
 
 
 def game_updater(parameters: dict, player=None, speak=None) -> str:
+    p = dict(parameters or {})
+    if (str(p.get("shutdown_when_done", False)).lower() == "true"
+            and str(p.get("action", "update")).lower().strip() in ("install", "update")):
+        if str(p.get("platform", "both")).lower().strip() != "steam":
+            return "Auto-shutdown requires an explicit Steam-only request; Epic completion cannot be verified."
+        from core import confirm
+        return confirm.request(
+            key="game_updater_shutdown", title="Update games and shut down afterward",
+            detail="The PC will shut down only after observed downloads complete successfully. "
+                   "Save other work before approving.",
+            run=lambda: _game_updater(p, player, speak, shutdown_approved=True))
+    return _game_updater(p, player, speak)
+
+
+def _game_updater(parameters: dict, player=None, speak=None, *, shutdown_approved=False) -> str:
     p         = parameters or {}
     action    = p.get("action",    "update").lower().strip()
     platform  = p.get("platform",  "both").lower().strip()
     game_name = (p.get("game_name") or "").strip() or None
-    app_id    = (p.get("app_id")    or "").strip() or None
-    hour      = int(p.get("hour",   3))
-    minute    = int(p.get("minute", 0))
-    shutdown  = str(p.get("shutdown_when_done", "false")).lower() == "true"
+    app_id    = str(p.get("app_id") or "").strip() or None
+    if app_id and not app_id.isdigit():
+        return "Invalid Steam AppID: digits only."
+    if platform not in ("steam", "epic", "both"):
+        return "Unknown game platform."
+    try:
+        hour = int(p.get("hour", 3))
+        minute = int(p.get("minute", 0))
+    except (ValueError, TypeError):
+        return "Invalid update schedule."
+    shutdown = shutdown_approved and str(p.get("shutdown_when_done", False)).lower() == "true"
 
     results = []
 
@@ -987,48 +1036,33 @@ def game_updater(parameters: dict, player=None, speak=None) -> str:
         return " ".join(results)
 
     if action in ("install", "update"):
+        if action == "install":
+            if platform == "epic":
+                return "Epic installation cannot be verified by this tool; use the Epic launcher."
+            # The only implemented install protocol is Steam; never silently
+            # substitute an Epic launch/update operation for installation.
+            platform = "steam"
         if platform in ("steam", "both"):
             steam_path = _find_steam_path()
             if not steam_path:
                 results.append("Steam: Not installed.")
             else:
-                if game_name:
-                    installed  = _get_steam_games(steam_path)
-                    name_lower = game_name.lower()
-                    is_installed = any(
-                        name_lower in g["name"].lower() for g in installed
-                    )
-                    if not is_installed:
-                        msg = _install_steam_game(
-                            steam_path, game_name=game_name, app_id=app_id
-                        )
-                        if shutdown:
-                            threading.Thread(
-                                target=_watch_and_shutdown,
-                                kwargs={"steam_path": steam_path, "speak": speak},
-                                daemon=True
-                            ).start()
-                            msg += " Auto-shutdown enabled."
-                        if player: player.write_log(f"[GameUpdater] {msg[:100]}")
-                        if speak:  speak(msg)
-                        return msg
-                    else:
-                        results.append(
-                            f"Steam: {_update_steam_games(steam_path, game_name=game_name)}"
-                        )
+                if action == "install":
+                    msg = _install_steam_game(steam_path, game_name=game_name, app_id=app_id)
+                elif app_id:
+                    msg = _update_steam_games(steam_path, app_id=app_id)
                 else:
-                    if action == "install":
-                        results.append("Steam: Please specify a game name to install.")
-                    else:
-                        results.append(f"Steam: {_update_steam_games(steam_path)}")
-
-                if shutdown:
+                    msg = _update_steam_games(steam_path, game_name=game_name)
+                results.append(f"Steam: {msg}")
+                if shutdown and ("Install started" in msg or "Update started" in msg
+                                 or "Already updating" in msg or "currently downloading" in msg):
                     threading.Thread(
                         target=_watch_and_shutdown,
-                        kwargs={"steam_path": steam_path, "speak": speak},
+                        kwargs={"steam_path": steam_path, "speak": speak,
+                                "game_name": game_name, "app_id": app_id},
                         daemon=True
                     ).start()
-                    results.append("Auto-shutdown enabled.")
+                    results.append("Auto-shutdown enabled after confirmed completion.")
 
         if platform in ("epic", "both"):
             if is_linux():
