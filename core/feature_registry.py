@@ -12,6 +12,7 @@ TRUTHFUL_STATES = frozenset({
     "available",
     "not_installed",
     "not_configured",
+    "configured_unverified",
     "connecting",
     "connected",
     "verified",
@@ -55,6 +56,9 @@ def _runtime_state(feature_id: str) -> str:
     if feature_id == "whisper_cpp_vad":
         return "available" if (rt / "whisper" / "whisper-cli.exe").is_file() else "not_installed"
     if feature_id == "omniroute_router":
+        from core.multi_brain import configured_omniroute_model
+        if configured_omniroute_model():
+            return "configured_unverified"
         return "not_configured" if (rt / "router" / "OmniRoute.3.8.56.exe").is_file() else "not_installed"
     if feature_id == "encrypted_recovery":
         return "available" if importlib.util.find_spec("cryptography") is not None else "not_installed"

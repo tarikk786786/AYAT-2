@@ -55,7 +55,9 @@ def test_language_policy_and_female_voices() -> None:
 
 def test_barge_in_enabled_in_main() -> None:
     src = (ROOT / "main.py").read_text(encoding="utf-8")
-    assert "_barge_streak" in src and "loop.call_soon_threadsafe(self.interrupt)" in src
+    assert "barge_frames = deque(maxlen=3)" in src
+    assert "loop.call_soon_threadsafe(enqueue_pcm, tuple(barge_frames), True)" in src
+    assert "if interrupt:\n                    self.interrupt()" in src
     assert "call_tarik" in src
     print("PASS  Desktop voice barge-in & call_tarik tool active in main.py")
 

@@ -29,9 +29,8 @@ from datetime import datetime
 from core import gemini
 
 def _get_api_key() -> str:
-    config_path = Path(__file__).resolve().parent.parent / "config" / "api_keys.json"
-    with open(config_path, "r", encoding="utf-8") as f:
-        return json.load(f)["gemini_api_key"]
+    from memory.config_manager import get_gemini_key
+    return get_gemini_key() or ""
 
 
 def _gemini_client(tier: str = gemini.SMART):
@@ -82,8 +81,15 @@ def _file_size_str(path: Path) -> str:
 
 def _output_path(src: Path, suffix: str, new_ext: str = None) -> Path:
     ext  = new_ext or src.suffix
-    name = f"{src.stem}_{suffix}{ext}"
-    return src.parent / name
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", suffix) or (ext and not re.fullmatch(r"\.[A-Za-z0-9.]+", ext)):
+        raise ValueError("Invalid output filename components.")
+    name = f"{src.stem}_{suffix}"
+    output = src.parent / f"{name}{ext}"
+    for index in range(2, 1002):
+        if not output.exists() and not output.is_symlink():
+            return output
+        output = src.parent / f"{name}_{index}{ext}"
+    raise ValueError("Too many output files with this name.")
 
 def _process_image(path: Path, action: str, params: dict, speak=None) -> str:
     try:
@@ -328,7 +334,7 @@ def _process_data(path: Path, file_type: str, action: str,
 
     try:
         if file_type == "csv":
-            df = pd.read_csv(path, encoding="utf-8", errors="replace")
+            df = pd.read_csv(path, encoding="utf-8", encoding_errors="replace", sep="\t" if path.suffix.lower() == ".tsv" else ",")
         else:
             df = pd.read_excel(path)
     except Exception as e:
@@ -371,6 +377,8 @@ def _process_data(path: Path, file_type: str, action: str,
             elif fmt == "json":
                 out = _output_path(path, "converted", ".json")
                 df.to_json(out, orient="records", force_ascii=False, indent=2)
+            else:
+                return f"Unsupported data format: {fmt}"
             return f"Converted to {fmt.upper()}. Saved: {out.name}"
         except Exception as e:
             return f"Convert failed: {e}"
@@ -383,7 +391,7 @@ def _process_data(path: Path, file_type: str, action: str,
             return f"Column '{col}' not found. Available: {', '.join(df.columns)}"
         try:
             if condition == "equals":     filtered = df[df[col] == value]
-            elif condition == "contains": filtered = df[df[col].astype(str).str.contains(str(value), case=False)]
+            elif condition == "contains": filtered = df[df[col].astype(str).str.contains(str(value), case=False, regex=False, na=False)]
             elif condition == "gt":       filtered = df[df[col] > float(value)]
             elif condition == "lt":       filtered = df[df[col] < float(value)]
             else:                         filtered = df[df[col] == value]
@@ -398,8 +406,12 @@ def _process_data(path: Path, file_type: str, action: str,
         asc = params.get("ascending", True)
         try:
             sorted_df = df.sort_values(col, ascending=asc)
-            out = _output_path(path, "sorted", path.suffix)
-            sorted_df.to_csv(out, index=False)
+            # Match the actual serialization to the output filename.
+            out = _output_path(path, "sorted", ".xlsx" if file_type == "excel" else ".csv")
+            if file_type == "excel":
+                sorted_df.to_excel(out, index=False)
+            else:
+                sorted_df.to_csv(out, index=False)
             return f"Sorted by '{col}'. Saved: {out.name}"
         except Exception as e:
             return f"Sort failed: {e}"
@@ -457,6 +469,36 @@ def _process_json(path: Path, action: str, params: dict, speak=None) -> str:
 
     return _process_json(path, "analyze", {"instruction": action})
 
+def _process_xml(path: Path, action: str, params: dict, speak=None) -> str:
+    """Parse a bounded XML document without DTD/entity expansion."""
+    import xml.etree.ElementTree as ET
+
+    class NoDTD(ET.TreeBuilder):
+        def doctype(self, name, pubid, system):
+            raise ValueError("XML document type declarations are not allowed")
+
+    try:
+        with path.open("rb") as file:
+            data = file.read(8 * 1024 * 1024 + 1)
+        if len(data) > 8 * 1024 * 1024:
+            raise ValueError("XML exceeds the maximum processing size")
+        root = ET.fromstring(data, parser=ET.XMLParser(target=NoDTD()))
+    except Exception as exc:
+        return f"Invalid XML: {exc}"
+    if action == "validate":
+        return f"Valid XML. Root: {root.tag}, size: {_file_size_str(path)}"
+    if action == "format":
+        ET.indent(root)
+        output = _output_path(path, "formatted", ".xml")
+        ET.ElementTree(root).write(output, encoding="utf-8", xml_declaration=True)
+        return f"Formatted XML saved: {output.name}"
+    try:
+        prompt = f"Task: {params.get('instruction') or action or 'analyze'} this XML:\n{ET.tostring(root, encoding='unicode')[:8000]}"
+        return _gemini_client().generate_content(prompt).text.strip()
+    except Exception as exc:
+        return f"AI processing failed: {exc}"
+
+
 def _process_code(path: Path, action: str, params: dict, speak=None) -> str:
     action  = action or "explain"
     content = path.read_text(encoding="utf-8", errors="ignore")
@@ -470,6 +512,8 @@ def _process_code(path: Path, action: str, params: dict, speak=None) -> str:
                     capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30
                 )
                 out = result.stdout or result.stderr
+                if result.returncode != 0:
+                    return f"Execution failed (exit {result.returncode}):\n{out[:2000]}"
                 return f"Output:\n{out[:2000]}" if out else "No output."
             except subprocess.TimeoutExpired:
                 return "Execution timed out (30s)."
@@ -592,7 +636,7 @@ def _process_video(path: Path, action: str, params: dict, speak=None) -> str:
 
     def _ffmpeg_available() -> bool:
         try:
-            subprocess.run(["ffmpeg", "-version"], capture_output=True, timeout=3)
+            subprocess.run(["ffmpeg", "-version"], check=True, capture_output=True, timeout=3)
             return True
         except Exception:
             return False
@@ -602,7 +646,7 @@ def _process_video(path: Path, action: str, params: dict, speak=None) -> str:
             result = subprocess.run(
                 ["ffprobe", "-v", "quiet", "-print_format", "json",
                  "-show_format", "-show_streams", str(path)],
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10
+                check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10
             )
             data     = json.loads(result.stdout)
             fmt      = data.get("format", {})
@@ -625,8 +669,10 @@ def _process_video(path: Path, action: str, params: dict, speak=None) -> str:
         try:
             subprocess.run(
                 ["ffmpeg", "-i", str(path), "-q:a", "0", "-map", "a", str(out), "-y"],
-                capture_output=True, timeout=300
+                check=True, capture_output=True, timeout=300
             )
+            if not out.is_file() or not out.stat().st_size:
+                return "Extract audio failed: no output was created."
             return f"Audio extracted. Saved: {out.name}"
         except Exception as e:
             return f"Extract audio failed: {e}"
@@ -642,7 +688,9 @@ def _process_video(path: Path, action: str, params: dict, speak=None) -> str:
             if end:
                 cmd += ["-to", str(end)]
             cmd += ["-c", "copy", str(out), "-y"]
-            subprocess.run(cmd, capture_output=True, timeout=600)
+            subprocess.run(cmd, check=True, capture_output=True, timeout=600)
+            if not out.is_file() or not out.stat().st_size:
+                return "Trim failed: no output was created."
             return f"Trimmed video saved: {out.name}"
         except Exception as e:
             return f"Trim failed: {e}"
@@ -656,8 +704,10 @@ def _process_video(path: Path, action: str, params: dict, speak=None) -> str:
             subprocess.run(
                 ["ffmpeg", "-i", str(path), "-ss", timestamp,
                  "-vframes", "1", str(out), "-y"],
-                capture_output=True, timeout=30
+                check=True, capture_output=True, timeout=30
             )
+            if not out.is_file() or not out.stat().st_size:
+                return "Extract frame failed: no output was created."
             return f"Frame extracted at {timestamp}. Saved: {out.name}"
         except Exception as e:
             return f"Extract frame failed: {e}"
@@ -673,7 +723,7 @@ def _process_video(path: Path, action: str, params: dict, speak=None) -> str:
                  "-c:v", "libx264", "-crf", str(crf),
                  "-preset", "medium", "-c:a", "copy",
                  str(out), "-y"],
-                capture_output=True, timeout=1800
+                check=True, capture_output=True, timeout=1800
             )
             before = _file_size_str(path)
             after  = _file_size_str(out)
@@ -684,20 +734,28 @@ def _process_video(path: Path, action: str, params: dict, speak=None) -> str:
     if action == "transcribe":
         if not _ffmpeg_available():
             return "ffmpeg not found. Needed for video transcription."
-        tmp_audio = Path(tempfile.mktemp(suffix=".mp3"))
+        folder = tempfile.TemporaryDirectory(prefix="ayat-audio-")
+        tmp_audio = Path(folder.name) / "audio.mp3"
         try:
             subprocess.run(
                 ["ffmpeg", "-i", str(path), "-q:a", "0", "-map", "a",
                  str(tmp_audio), "-y"],
-                capture_output=True, timeout=300
+                check=True, capture_output=True, timeout=300
             )
-            result = _process_audio(tmp_audio, "transcribe", params, speak)
+            if not tmp_audio.is_file() or not tmp_audio.stat().st_size:
+                return "Video transcription failed: audio extraction produced no output."
+            # Save any requested transcript beside the original video, not in
+            # the disposable extraction folder.
+            result = _process_audio(tmp_audio, "transcribe", {**params, "save": False}, speak)
+            if params.get("save", True) and not result.startswith(("Transcription failed:", "Video transcription failed:")):
+                out = _output_path(path, "transcript", ".txt")
+                out.write_text(result, encoding="utf-8")
+                return f"Transcription saved: {out.name}\n\nPreview: {result[:300]}"
             return result
         except Exception as e:
             return f"Video transcription failed: {e}"
         finally:
-            if tmp_audio.exists():
-                tmp_audio.unlink()
+            folder.cleanup()
 
     if action == "convert":
         fmt = params.get("format", "mp4").lstrip(".")
@@ -707,13 +765,85 @@ def _process_video(path: Path, action: str, params: dict, speak=None) -> str:
         try:
             subprocess.run(
                 ["ffmpeg", "-i", str(path), str(out), "-y"],
-                capture_output=True, timeout=1800
+                check=True, capture_output=True, timeout=1800
             )
+            if not out.is_file() or not out.stat().st_size:
+                return "Convert failed: no output was created."
             return f"Converted to {fmt.upper()}. Saved: {out.name}"
         except Exception as e:
             return f"Convert failed: {e}"
 
     return f"Unknown video action: '{action}'. Try: info, trim, extract_audio, extract_frame, compress, transcribe, convert"
+
+_ARCHIVE_LIMIT_FILES = 10_000
+_ARCHIVE_LIMIT_BYTES = 256 * 1024 * 1024
+
+
+def _extract_archive(path: Path, dest: Path) -> None:
+    """Reject unsafe entries before publishing anything to a fresh destination."""
+    import stat
+    import tarfile
+    import zipfile
+    from pathlib import PurePosixPath
+
+    if dest.exists() or dest.is_symlink():
+        raise ValueError("Destination already exists; choose a new folder.")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".ayat-extract-", dir=dest.parent) as folder:
+        stage = Path(folder) / "contents"
+        stage.mkdir()
+        seen = set()
+        total = 0
+
+        def target(name, size, is_dir):
+            nonlocal total
+            normalized = name.replace("\\", "/")
+            entry = PurePosixPath(normalized)
+            pieces = entry.parts
+            if (not pieces or entry.is_absolute() or any(part in ("..", ".") or ":" in part
+                    or part.rstrip(" .") != part
+                    or part.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+                    for part in pieces)):
+                raise ValueError("Unsafe archive path.")
+            key = "/".join(pieces).casefold()
+            if key in seen:
+                raise ValueError("Duplicate archive path.")
+            seen.add(key)
+            total += size
+            if len(seen) > _ARCHIVE_LIMIT_FILES or total > _ARCHIVE_LIMIT_BYTES or size < 0:
+                raise ValueError("Archive exceeds extraction limits.")
+            f = stage.joinpath(*pieces)
+            if is_dir:
+                f.mkdir(parents=True, exist_ok=True)
+            else:
+                f.parent.mkdir(parents=True, exist_ok=True)
+            return f
+
+        if zipfile.is_zipfile(path):
+            with zipfile.ZipFile(path) as archive:
+                for member in archive.infolist():
+                    mode = stat.S_IFMT(member.external_attr >> 16)
+                    if mode not in (0, stat.S_IFREG, stat.S_IFDIR):
+                        raise ValueError("Links and special archive entries are not supported.")
+                    out = target(member.filename, member.file_size, member.is_dir())
+                    if not member.is_dir():
+                        with archive.open(member) as source, out.open("xb") as target_file:
+                            shutil.copyfileobj(source, target_file, 64 * 1024)
+        elif tarfile.is_tarfile(path):
+            with tarfile.open(path) as archive:
+                for member in archive:
+                    if not (member.isfile() or member.isdir()):
+                        raise ValueError("Links and special archive entries are not supported.")
+                    out = target(member.name, member.size, member.isdir())
+                    if member.isfile():
+                        with archive.extractfile(member) as source, out.open("xb") as target_file:
+                            shutil.copyfileobj(source, target_file, 64 * 1024)
+        else:
+            raise ValueError("Unsupported archive format.")
+        if dest.exists() or dest.is_symlink():
+            raise ValueError("Destination appeared during extraction; nothing overwritten.")
+        stage.rename(dest)
+
 
 def _process_archive(path: Path, action: str, params: dict, speak=None) -> str:
     action = action or "list"
@@ -738,9 +868,8 @@ def _process_archive(path: Path, action: str, params: dict, speak=None) -> str:
 
     if action == "extract":
         dest = Path(params.get("destination", str(path.parent / path.stem)))
-        dest.mkdir(parents=True, exist_ok=True)
         try:
-            shutil.unpack_archive(path, dest)
+            _extract_archive(path, dest)
             return f"Extracted to: {dest}"
         except Exception as e:
             return f"Extract failed: {e}"
@@ -811,7 +940,7 @@ def file_processor(parameters: dict, player=None, speak=None) -> str:
             model   = _gemini_client()
             prompt  = f"File: {path.name}\nContent preview:\n{content}\n\nTask: {action or instruction or 'Describe what this file contains and what can be done with it.'}"
             response = model.generate_content(prompt)
-            return response.text.strip()
+            return outcome.untrusted(f"file:{path.suffix.lstrip('.') or 'unknown'}", response.text.strip())
         except Exception as e:
             return f"Unknown file type ({path.suffix}). Could not process: {e}"
 
@@ -823,7 +952,7 @@ def file_processor(parameters: dict, player=None, speak=None) -> str:
         "csv":     lambda p, a, pm, s: _process_data(p, "csv",   a, pm, s),
         "excel":   lambda p, a, pm, s: _process_data(p, "excel", a, pm, s),
         "json":    _process_json,
-        "xml":     lambda p, a, pm, s: _process_json(p, a, pm, s),  
+        "xml":     _process_xml,
         "code":    _process_code,
         "audio":   _process_audio,
         "video":   _process_video,

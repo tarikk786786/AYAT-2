@@ -2,6 +2,7 @@ import functools
 import json
 import os
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -46,45 +47,147 @@ def _locked(fn):
     return wrapper
 
 
-def _write_config(data: dict) -> None:
-    ensure_config_dir()
-    tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=4), encoding="utf-8")
-    for attempt in range(20):
+class CredentialStorageError(RuntimeError):
+    """A credential could not be safely stored or opened."""
+
+
+def _credential_name(name: str) -> bool:
+    name = name.lower().replace("-", "_")
+    return (name in {"key", "keys", "ntfy_topic", "authorization", "cookie", "cookies",
+                     "credentials", "credential", "password", "secret", "token", "api_keys"}
+            or name.startswith(("mcp_token_", "api_key_", "provider_key_"))
+            or name.endswith(("_api_key", "_api_keys", "_key", "_token", "_tokens",
+                              "_secret", "_password", "_credentials", "_cookie", "_pass")))
+
+
+def _map_credentials(value, transform, path=(), sensitive=False):
+    """Apply a transformation only to credential leaves (including nested lists)."""
+    if isinstance(value, dict):
+        return {k: _map_credentials(v, transform, path + (k,),
+                                    sensitive or _credential_name(str(k)))
+                for k, v in value.items()}
+    if isinstance(value, list):
+        return [_map_credentials(v, transform, path + (i,), sensitive)
+                for i, v in enumerate(value)]
+    if isinstance(value, str) and value and sensitive:
+        return transform(value, "settings:" + json.dumps(path, separators=(",", ":")))
+    return value
+
+
+def _encode_credentials(data: dict) -> dict:
+    from core import secretstore
+
+    def encode(value, name):
+        protected = secretstore.protect(value, name)
+        if protected == value or not secretstore.is_protected(protected):
+            raise CredentialStorageError("Credential protection unavailable; settings not changed.")
+        return protected
+
+    return _map_credentials(data, encode)
+
+
+def _decode_credentials(data: dict, *, strict: bool = True) -> dict:
+    from core import secretstore
+
+    def decode(value, name):
+        if not secretstore.is_protected(value):
+            return value
+        plain = secretstore.reveal(value, name)
+        if not plain and strict:
+            raise CredentialStorageError("A stored credential cannot be opened; settings not changed.")
+        return plain
+
+    return _map_credentials(data, decode)
+
+
+def _has_legacy_credentials(data: dict) -> bool:
+    from core import secretstore
+    found = False
+
+    def check(value, _name):
+        nonlocal found
+        found |= not secretstore.is_protected(value)
+        return value
+
+    _map_credentials(data, check)
+    return found
+
+
+def _write_config(data: dict, path: Path | None = None) -> None:
+    # Encrypt before creating a temp file; never leave cleartext in either file.
+    encoded = _encode_credentials(data)
+    path = CONFIG_FILE if path is None else path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp",
+                                dir=path.parent)
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(encoded, handle, indent=4, ensure_ascii=False)
+            handle.flush()
+            os.fsync(handle.fileno())
+        for attempt in range(20):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt == 19:
+                    raise
+                time.sleep(0.05)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _read_raw() -> dict:
+    if not CONFIG_FILE.exists():
+        return {}
+    for attempt in range(3):
         try:
-            os.replace(tmp, CONFIG_FILE)
-            return
-        except PermissionError:
-            # Windows: an antivirus scan or a reader can hold the file for a
-            # moment. Worth a short wait, never a lost setting.
-            if attempt == 19:
+            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("settings must be an object")
+            return data
+        except (OSError, ValueError):
+            if attempt == 2:
                 raise
             time.sleep(0.05)
+    return {}
 
 
 def _read_for_write() -> dict:
-    """The current settings, for a setter to change one of them.
-
-    A file that exists but cannot be parsed is set aside as
-    api_keys.json.broken-<time> rather than silently replaced by one key — it
-    may be a hand edit with a missing comma, and it still holds the user's key."""
-    if not CONFIG_FILE.exists():
-        return {}
-    last = None
-    for _ in range(3):
-        try:
-            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except (OSError, ValueError) as e:
-            last = e
-            time.sleep(0.05)
-    backup = CONFIG_FILE.with_name(f"{CONFIG_FILE.name}.broken-{int(time.time())}")
+    # A corrupt or inaccessible file must never be silently replaced by a
+    # single setting. Keep the original intact for recovery.
     try:
-        os.replace(CONFIG_FILE, backup)
-        print(f"[Config] api_keys.json could not be read ({last}) - kept as {backup.name}")
-    except Exception:
-        pass
-    return {}
+        return _decode_credentials(_read_raw())
+    except (OSError, ValueError):
+        raise CredentialStorageError("Settings cannot be read; original left intact.") from None
+
+
+@_locked
+def protected_config_snapshot(path: Path) -> bytes:
+    """Export only protected credential fields, including legacy config files."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise CredentialStorageError("Invalid settings file.")
+    return json.dumps(_encode_credentials(_decode_credentials(raw)), indent=4,
+                      ensure_ascii=False).encode("utf-8")
+
+
+@_locked
+def validate_config_restore(raw: bytes) -> dict:
+    data = json.loads(raw.decode("utf-8"))
+    if not isinstance(data, dict):
+        raise CredentialStorageError("Invalid settings file.")
+    plain = _decode_credentials(data)
+    # Verify protection is available before starting any other restore writes.
+    _encode_credentials(plain)
+    return plain
+
+
+@_locked
+def restore_config_snapshot(data: dict, path: Path) -> None:
+    _write_config(data, path)
+
 
 @_locked
 def update_config_values(updates: dict, *, remove: tuple[str, ...] = ()) -> None:
@@ -107,21 +210,27 @@ def save_api_keys(gemini_api_key: str) -> None:
         data.pop("local_only", None)     # a key given is a choice to use Gemini again
     _write_config(data)
 
+@_locked
 def load_api_keys() -> dict:
-    if not CONFIG_FILE.exists():
+    try:
+        raw = _read_raw()
+        if _has_legacy_credentials(raw):
+            # Upgrade once, under the same lock as settings writers. If any
+            # credential cannot be opened or encrypted, retain the original.
+            try:
+                data = _decode_credentials(raw)
+                _write_config(data)
+                return data
+            except (CredentialStorageError, OSError):
+                print("[Config] Credential migration blocked; original settings retained.")
+                from core import secretstore
+                return _map_credentials(raw, lambda v, n: secretstore.reveal(v, n)
+                                        if secretstore.is_protected(v) else "")
+        return _decode_credentials(raw, strict=False)
+    except (OSError, ValueError):
+        print("[Config] Settings could not be read; original settings retained.")
         return {}
-    for attempt in range(3):
-        try:
-            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except Exception as e:
-            if attempt == 2:
-                # Plain text: an emoji here raised UnicodeEncodeError on a
-                # Windows console, turning a failed read into a crash.
-                print(f"[Config] Failed to load api_keys.json: {e}")
-                return {}
-            time.sleep(0.05)
-    return {}
+
 
 def get_gemini_key() -> str | None:
     return load_api_keys().get("gemini_api_key")

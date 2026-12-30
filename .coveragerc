@@ -1,0 +1,16 @@
+[run]
+source =
+    core
+    memory
+    gui
+    providers
+    actions
+    dashboard
+omit =
+    */_tests.py
+    */test_*.py
+    */__pycache__/*
+
+[report]
+precision = 2
+show_missing = True

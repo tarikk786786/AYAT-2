@@ -58,13 +58,20 @@ def check_url(url: str) -> str:
     host = parts.hostname
     if not host:
         raise Refused("the address has no host")
+    if parts.username is not None or parts.password is not None:
+        raise Refused("URLs containing credentials are not allowed")
     try:
-        infos = socket.getaddrinfo(host, parts.port or (443 if parts.scheme == "https" else 80))
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        infos = socket.getaddrinfo(host, port)
+    except ValueError:
+        raise Refused("invalid URL port") from None
     except socket.gaierror:
         raise Refused(f"'{host}' does not resolve") from None
+    if not infos:
+        raise Refused(f"'{host}' does not resolve")
     for info in infos:
         ip = ipaddress.ip_address(info[4][0].split("%")[0])
-        if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
+        if (not ip.is_global or ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
                 or ip.is_multicast or ip.is_unspecified):
             raise Refused(f"'{host}' points at a local or private network address")
     return url
@@ -130,7 +137,7 @@ def fetch_document(url: str) -> dict:
                 nxt = resp.headers.get("Location")
                 resp.close()
                 if not nxt:
-                    break
+                    raise FetchError("redirect provided no destination")
                 current = check_url(urljoin(current, nxt))
                 continue
             break
@@ -152,8 +159,10 @@ def fetch_document(url: str) -> dict:
         for chunk in resp.iter_content(65536):
             size += len(chunk)
             if size > limit:
-                break
+                raise FetchError("page exceeds the maximum download size")
             chunks.append(chunk)
+    except FetchError:
+        raise
     except Exception as e:
         raise FetchError(f"the download broke off ({type(e).__name__})") from None
     finally:

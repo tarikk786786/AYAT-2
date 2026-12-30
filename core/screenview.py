@@ -440,7 +440,7 @@ class Element:
         """What this element would be called out loud. The name if it has one,
         otherwise its current value, otherwise nothing — never a placeholder,
         because a placeholder is a string a matcher can accidentally find."""
-        return self.name or self.value
+        return self.name or ("" if self.protected else self.value)
 
     def to_dict(self, *, verbose: bool = False) -> dict:
         """Compact enough to send a few hundred of these without regret.
@@ -471,6 +471,8 @@ class Element:
             d["protected"] = True
         if self.checked is not None:
             d["checked"] = self.checked
+        if self.selected is not None:
+            d["selected"] = self.selected
         if verbose:
             d["depth"] = self.depth
         return d
@@ -543,7 +545,7 @@ class View:
                 continue
 
             hay_name = fold(el.name)
-            hay_value = fold(el.value)
+            hay_value = "" if el.protected else fold(el.value)
             rank = None
             if hay_name and hay_name == want:
                 rank = 0
@@ -606,7 +608,7 @@ class View:
             if want in fold(window_title):
                 return True
         for el in self.elements:
-            if want in fold(el.name) or want in fold(el.value):
+            if want in fold(el.name) or (not el.protected and want in fold(el.value)):
                 return True
         return False
 
@@ -1628,7 +1630,7 @@ def _digest_elements(app: str, title: str, elements: list[Element]) -> str:
         h.update(b"\x02")
         h.update(el.name.encode("utf-8", "ignore"))
         h.update(b"\x03")
-        h.update(el.value.encode("utf-8", "ignore"))
+        h.update(("" if el.protected else el.value).encode("utf-8", "ignore"))
         h.update(b"\x04" if el.enabled else b"\x05")
     return h.hexdigest()
 

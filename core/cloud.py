@@ -184,7 +184,8 @@ def parse_pair_code(code: str) -> dict:
     hostport, _, secret = rest.partition("/")
     host, _, port = hostport.rpartition(":")
     fp = fp.strip().lower().replace(":", "")
-    if not host or not port.isdigit() or len(secret) < 20 or len(fp) != 64:
+    if (not host or not port.isdigit() or not 1 <= int(port) <= 65535
+            or len(secret) < 20 or not re.fullmatch(r"[0-9a-f]{64}", fp)):
         raise ValueError("That pairing code is incomplete. Print it again on the server "
                          "with:  python -m core.cloud --pair-code")
     return {"host": host.strip("[]"), "port": int(port), "secret": secret, "fingerprint": fp}
@@ -661,12 +662,13 @@ class _Doc:
 
     def update(self, fn):
         with self._lock:
-            data = self._load()
+            data = json.loads(json.dumps(self._load()))
             result = fn(data)
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp, self.path)
+            self._data = data
             return result
 
 
@@ -837,7 +839,7 @@ class CloudState:
 
     def last_reminder(self, chat) -> dict | None:
         last = self._meta.read().get("last_reminder") or {}
-        return last.get(str(chat)) or last.get("_any")
+        return last.get(str(chat)) if chat is not None else last.get("_any")
 
     def last_brief_ts(self) -> float:
         return float(self._meta.read().get("last_brief_ts") or 0)

@@ -62,7 +62,7 @@ def test_p04_nearby_signal_and_sources():
 
     app = QApplication.instance() or QApplication([])
     hub = AyatControlCenter()
-    assert hasattr(hub, "_nearby_sig"), "AyatControlCenter missing _nearby_sig"
+    assert callable(hub._run_async), "AyatControlCenter missing shared background worker path"
     sig = inspect.signature(fetch_nearby_news_and_alerts)
     assert "sources" in sig.parameters, "fetch_nearby_news_and_alerts missing sources filter"
     hub.close()

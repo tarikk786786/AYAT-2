@@ -71,7 +71,11 @@ def create_backup(label: str = "manual", include_api_keys: bool = False) -> dict
                         if not src.is_file():
                             continue
                         frozen = stage / f"data-{index}"
-                        _snapshot(src, frozen)
+                        if rel == "config/api_keys.json":
+                            from memory.config_manager import protected_config_snapshot
+                            frozen.write_bytes(protected_config_snapshot(src))
+                        else:
+                            _snapshot(src, frozen)
                         total += frozen.stat().st_size
                         if total > _MAX_BYTES:
                             raise ValueError("Backup exceeds 512 MiB safety limit")
@@ -141,6 +145,12 @@ def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False) -> d
                 files = _validate(zf)
                 skipped = sorted(set(files) & (_LEGACY_CODE | {"config/permissions.json"} |
                                                (set() if include_api_keys else {"config/api_keys.json"})))
+                config_data = None
+                if include_api_keys and "config/api_keys.json" in files:
+                    from memory.config_manager import validate_config_restore
+                    if zf.getinfo("config/api_keys.json").file_size > 8 * 1024 * 1024:
+                        raise ValueError("Settings archive entry is too large")
+                    config_data = validate_config_restore(zf.read("config/api_keys.json"))
                 prior = create_backup("pre-restore", include_api_keys=include_api_keys)
                 if not prior.get("ok"):
                     return {"ok": False, "error": "Pre-restore snapshot failed"}
@@ -151,6 +161,11 @@ def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False) -> d
                             continue
                         dst = safe_resolve_path(BASE_DIR, rel)
                         dst.parent.mkdir(parents=True, exist_ok=True)
+                        if rel == "config/api_keys.json" and config_data is not None:
+                            from memory.config_manager import restore_config_snapshot
+                            restore_config_snapshot(config_data, dst)
+                            restored.append(rel)
+                            continue
                         temp = Path(folder) / f"item-{i}"
                         with zf.open(rel) as src, temp.open("wb") as out:
                             shutil.copyfileobj(src, out)

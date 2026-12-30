@@ -1,0 +1,28 @@
+# Test-only tooling and fixtures. Not installed by AYAT's runtime setup.
+coverage>=7.6,<8
+pytest>=8,<10
+pytest-asyncio>=0.25,<2
+ruff
+psutil
+httpx
+numpy
+PyQt6>=6.6,<7
+miniaudio
+mcp>=1,<2
+cryptography>=42,<50
+uvicorn
+fastapi>=0.110,<1
+python-multipart>=0.0.9,<1
+pandas>=2.2,<3
+openpyxl>=3.1,<4
+Pillow>=10,<14
+python-docx>=1.1,<2
+python-pptx>=1.0,<2
+requests>=2.31,<3
+beautifulsoup4>=4.12,<5
+PyYAML>=6,<7
+truststore>=0.10,<1
+# Real provider request-shape fixtures and local audio adapters; no API keys.
+google-genai>=2.8,<3
+edge-tts>=7,<8
+sounddevice>=0.4,<1

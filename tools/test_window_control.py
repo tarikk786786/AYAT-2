@@ -15,6 +15,13 @@ import time
 import uuid
 from pathlib import Path
 
+# Interactive desktop acceptance is deliberately a standalone script; never
+# create real windows or exit the process during pytest collection.
+if __name__ != "__main__":
+    import pytest
+    pytest.skip("Run tools/test_window_control.py on the owner Windows desktop",
+                allow_module_level=True)
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)

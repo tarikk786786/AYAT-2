@@ -55,6 +55,8 @@ def test_audiosocket_loopback_and_callmanager() -> None:
     from core.call_manager import CALL_MANAGER, CallState
 
     CALL_MANAGER.emergency_stop()
+    from core.security_hub import reset_emergency_stop
+    reset_emergency_stop()
     srv = AudioSocketServer(host="127.0.0.1", port=0)
     # Bind ephemeral port via a quick probe, then start on that port
     probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -93,19 +95,30 @@ def test_audiosocket_loopback_and_callmanager() -> None:
 
 
 def test_asterisk_config_and_ntfy_fallback() -> None:
-    from core.asterisk_bridge import ASTERISK_DIR, setup_asterisk_config
+    from core.asterisk_bridge import setup_asterisk_config
+    from tempfile import TemporaryDirectory
     from core.call_manager import CALL_MANAGER, notify_by_call
 
     CALL_MANAGER.emergency_stop()
-    res = setup_asterisk_config(enable=False)
-    assert res["ok"] is True
-    for fname in ("pjsip.conf", "extensions.conf", "ari.conf", "http.conf", "rtp.conf", "install_asterisk_wsl.sh"):
-        assert (ASTERISK_DIR / fname).exists(), f"missing {fname}"
-
-    pjsip_txt = (ASTERISK_DIR / "pjsip.conf").read_text(encoding="utf-8")
-    assert "[1001]" in pjsip_txt and "[1002]" in pjsip_txt
-    ext_txt = (ASTERISK_DIR / "extensions.conf").read_text(encoding="utf-8")
-    assert "AudioSocket(" in ext_txt
+    from core.security_hub import reset_emergency_stop
+    reset_emergency_stop()
+    # Never write the caller's real settings or Asterisk instance files.
+    with TemporaryDirectory(prefix="ayat-asterisk-qa-") as folder:
+        base = Path(folder)
+        cfg_dir = base / "config"
+        asterisk_dir = cfg_dir / "asterisk"
+        with patch("memory.config_manager.CONFIG_FILE", cfg_dir / "api_keys.json"), \
+             patch("memory.config_manager.CONFIG_DIR", cfg_dir), \
+             patch("core.asterisk_bridge.BASE_DIR", base), \
+             patch("core.asterisk_bridge.ASTERISK_DIR", asterisk_dir):
+            res = setup_asterisk_config(enable=False)
+            assert res["ok"] is True
+            for fname in ("pjsip.conf", "extensions.conf", "ari.conf", "http.conf", "rtp.conf", "install_asterisk_wsl.sh"):
+                assert (asterisk_dir / fname).exists(), f"missing {fname}"
+            pjsip_txt = (asterisk_dir / "pjsip.conf").read_text(encoding="utf-8")
+            assert "[1001]" in pjsip_txt and "[1002]" in pjsip_txt
+            ext_txt = (asterisk_dir / "extensions.conf").read_text(encoding="utf-8")
+            assert "AudioSocket(" in ext_txt
 
     with patch("memory.config_manager.load_api_keys", return_value={"asterisk_enabled": True, "ntfy_topic": "ayat-test"}), \
          patch("core.asterisk_bridge.ARI_CLIENT.originate_to_mobile", return_value={"ok": False, "error": "Asterisk offline"}), \
