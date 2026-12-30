@@ -165,3 +165,16 @@ def test_female_voice_default_and_male_rejection():
     with patch("core.tts.EdgeTTSEngine") as edge:
         create_tts_player({})
         edge.assert_called_once_with(voice="en-IN-NeerjaNeural")
+
+def test_asterisk_fails_closed_when_secure_store_cannot_write(config, tmp_path, monkeypatch):
+    from core import asterisk_bridge, secretstore
+    config.CONFIG_FILE.write_text('{"gemini_api_key":"test-legacy-credential"}')
+    original = config.CONFIG_FILE.read_bytes()
+    monkeypatch.setattr(asterisk_bridge, "BASE_DIR", tmp_path)
+    monkeypatch.setattr(asterisk_bridge, "ASTERISK_DIR", tmp_path / "config" / "asterisk")
+    with patch.object(secretstore, "protect", side_effect=lambda value, name: value):
+        result = asterisk_bridge.setup_asterisk_config(enable=False)
+    assert result["ok"] is False
+    assert "storage unavailable" in result["error"]
+    assert config.CONFIG_FILE.read_bytes() == original
+    assert not asterisk_bridge.ASTERISK_DIR.exists()

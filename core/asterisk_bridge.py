@@ -457,9 +457,14 @@ def setup_asterisk_config(enable: bool = True) -> dict[str, Any]:
     if not cfg.get("ntfy_topic"):
         updates["ntfy_topic"] = f"ayat-tarik-{secrets.token_hex(6)}"
     if updates:
-        from memory.config_manager import update_config_values
-        update_config_values(updates)
+        from memory.config_manager import CredentialStorageError, update_config_values
+        try:
+            update_config_values(updates)
+        except (CredentialStorageError, OSError):
+            return {"ok": False, "error": "Secure credential storage unavailable; existing settings retained."}
         cfg = load_api_keys()
+        if not all(cfg.get(key) for key in ("asterisk_password", "sip_ayat_secret", "sip_mobile_secret")):
+            return {"ok": False, "error": "Asterisk credentials could not be opened; existing settings retained."}
 
     ari_user = str(cfg.get("asterisk_user"))
     ari_pass = str(cfg.get("asterisk_password"))
