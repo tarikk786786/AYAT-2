@@ -43,3 +43,5 @@ Preserve the legacy coverage gate and add exact Git-tracked Python coverage alon
 ### 2026-12-30 — Rev40 runtime privacy and branch acceptance
 
 Keep one runtime and protect historical brain/GUI structure. Change only the reviewed runtime's non-finite audio and queued vision lifecycle; re-pin only `main.py` after comparing all original digests. Treat capture and transmission as separate permission boundaries and discard private frames on failure rather than claiming capture success. Use actual runtime methods and native Qt with isolated service/device fixtures. Enable branch mode and eliminate reporting pragma exclusions; compare exact statement and branch floors independently and make strict CI explicitly require both. Never report the incremental green CI as 100% coverage, live provider validation or installed-PC acceptance.
+
+Treat optional audio backend initialization failures (including PortAudio host errors beyond `ImportError`/`OSError`) as unavailable local hardware at startup, not a fatal app import. Report the limitation and exercise the real runtime with explicit failure fixtures. Re-pin only the deliberately edited `main.py`.

@@ -81,7 +81,11 @@ migrate_legacy_runtime()
 
 try:
     import sounddevice as sd
-except (ImportError, OSError):
+except Exception as e:
+    # An installed optional module can fail initializing the host audio API
+    # (PortAudioError is neither ImportError nor OSError). Preserve text and
+    # phone operation; _listen_audio/_play_audio report unavailable hardware.
+    print(f"[Audio] Local audio backend unavailable: {type(e).__name__}")
     sd = None
 import numpy as np
 from google import genai

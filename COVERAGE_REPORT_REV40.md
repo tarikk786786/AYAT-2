@@ -2,7 +2,7 @@
 
 Baseline: merged Rev39 `58e77a311494c3fc4a28a7d039ed4a5cb1fb1294`.
 
-## Verified local evidence (Linux, fixture-only)
+## Initial verified local evidence (Linux, fixture-only)
 
 Run in a disposable checkout with the existing test-only dependencies:
 
@@ -27,6 +27,10 @@ python tools/ayat_doctor.py --mode security
 | main.py | 6.04% | 52.42% |
 | gui/overlays.py | 14.74% | 77.02% |
 | Repository-wide | 47.23% | 51.30% |
+
+## Headless CI audio follow-up
+
+Both first Windows jobs passed. Both first Linux coverage jobs uncovered a genuine startup failure: `sounddevice` can raise a host API `PortAudioError` at module import even when the library is installed; `main.py` previously only caught `ImportError` and `OSError`. Added three isolated import-failure tests (missing module, missing library, host initialization error); reproduced the host-error failure before changing production and verified all 94 Rev40 targeted tests after fixing it. The runtime now logs the unavailable optional audio backend, retains text/phone behavior, and the existing microphone unavailable path reports the limitation. No hardware or live provider test was replaced or skipped. The reviewed `main.py` digest was updated again; other five protected digests are untouched. The full final gates are rerun on this correction; the numbers above describe the initial local evidence.
 
 ## Root defects reproduced and fixed
 

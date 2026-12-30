@@ -17,8 +17,7 @@ from core import paths, security_hub
 from memory import config_manager as cm
 
 
-@pytest.fixture(scope="module")
-def runtime_module():
+def load_runtime_module():
     # Import the real source including the class, not AST snippets. Contain
     # startup's process-global TLS/Popen/console/env setup and legacy migration.
     import truststore
@@ -31,6 +30,11 @@ def runtime_module():
           patch.object(sys, "stdout", io.StringIO()), patch.object(sys, "stderr", io.StringIO())):
         spec.loader.exec_module(module)
     return module
+
+
+@pytest.fixture(scope="module")
+def runtime_module():
+    return load_runtime_module()
 
 
 @pytest.fixture
@@ -608,3 +612,21 @@ async def test_startup_briefing_greeting_only(live,runtime_module,monkeypatch):
     text=live.session.send_client_content.call_args.kwargs["turns"]["parts"][0]["text"]
     assert "Greet the user once" in text and "Fixture" in text and "Urdu" in text
     news.assert_not_called()
+
+
+@pytest.mark.parametrize("exception",[ImportError("missing sounddevice"), OSError("library unavailable"), RuntimeError("PortAudio host API unavailable")])
+@pytest.mark.asyncio
+async def test_runtime_import_survives_optional_audio_backend_errors(monkeypatch,exception):
+    import builtins
+    original=builtins.__import__
+    def failing_import(name,*args,**kwargs):
+        if name=="sounddevice":raise exception
+        return original(name,*args,**kwargs)
+    with monkeypatch.context() as m:
+        m.setattr(builtins,"__import__",failing_import)
+        module=load_runtime_module()
+    assert module.sd is None
+    fixture=module.JarvisLive.__new__(module.JarvisLive);fixture.ui=Mock()
+    await fixture._listen_audio()
+    assert "microphone unavailable" in fixture.ui.write_log.call_args.args[0]
+    assert "text and phone remain available" in fixture.ui.write_log.call_args.args[0]
