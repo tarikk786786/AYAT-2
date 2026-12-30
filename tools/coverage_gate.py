@@ -55,7 +55,7 @@ def main():
 
         # Fail immediately if required fixture dependencies are absent: the
         # individual tests can still be run on a minimal developer install.
-        run("-c", "import pandas, openpyxl, PIL.Image, docx, pptx, fastapi, multipart, bs4, requests")
+        run("-c", "import pandas, openpyxl, PIL.Image, docx, pptx, fastapi, multipart, bs4, requests, google.genai")
         run("-m", "coverage", "erase")
         run("-m", "coverage", "run", "-m", "pytest", "tests/", "-q")
         run("-m", "coverage", "json", "-o", str(out / "main.json"))

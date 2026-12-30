@@ -22,3 +22,7 @@ requests>=2.31,<3
 beautifulsoup4>=4.12,<5
 PyYAML>=6,<7
 truststore>=0.10,<1
+# Real provider request-shape fixtures and local audio adapters; no API keys.
+google-genai>=2.8,<3
+edge-tts>=7,<8
+sounddevice>=0.4,<1
