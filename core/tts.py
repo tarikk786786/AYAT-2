@@ -110,12 +110,22 @@ def _play_audio_bytes(audio_bytes: bytes) -> None:
 # ---------------------------------------------------------------------------
 
 def pick_indian_female_edge_voice(text: str, default: str = "en-IN-NeerjaNeural") -> str:
-    """Select the best Indian female Edge-TTS voice for Hindi, Urdu, or Hinglish."""
+    """Select only an allowed Indian female neural voice for the text."""
+    from core.language_policy import FEMALE_EDGE_VOICES
+    from core.voice_routing_policy import resolve_voice_route
+    voices = {"hi-IN": FEMALE_EDGE_VOICES["hi"],
+              "ur-IN": FEMALE_EDGE_VOICES["ur"],
+              "en-IN": FEMALE_EDGE_VOICES["hinglish"]}
     if any("\u0900" <= ch <= "\u097f" for ch in text):
-        return "hi-IN-SwaraNeural"
-    if any("\u0600" <= ch <= "\u06ff" for ch in text):
-        return "ur-IN-GulNeural"
-    return default
+        locale = "hi-IN"
+    elif any("\u0600" <= ch <= "\u06ff" for ch in text):
+        locale = "ur-IN"
+    else:
+        locale = next((k for k, v in voices.items() if v == default), "en-IN")
+    # This caller is the explicitly selected Edge cloud adapter, not a silent
+    # machine-voice fallback. The policy maps locale to the exact neural route.
+    route = resolve_voice_route(locale, neural_cloud_authorized=True)
+    return voices[route["locale"]]
 
 
 class EdgeTTSEngine:
@@ -132,9 +142,22 @@ class EdgeTTSEngine:
             loop.close()
         if not audio_bytes:
             raise RuntimeError("Neural voice returned no audio.")
-        _play_audio_bytes(audio_bytes)
+        from core.event_bus import EVENT_BUS
+        from core.security_hub import is_emergency_stopped
+        if is_emergency_stopped():
+            raise RuntimeError("Speech stopped by owner.")
+        EVENT_BUS.emit("SPEAKING", source="edge_tts", message="Neural audio playback started")
+        try:
+            _play_audio_bytes(audio_bytes)
+        except Exception:
+            EVENT_BUS.emit("FAILED", source="edge_tts", message="Neural audio playback failed")
+            raise
+        EVENT_BUS.emit("COMPLETED", source="edge_tts", message="Neural audio playback finished")
 
     async def _synth(self, text: str) -> bytes:
+        from core.security_hub import is_emergency_stopped
+        if is_emergency_stopped():
+            raise RuntimeError("Speech stopped by owner.")
         import edge_tts
         chosen_voice = pick_indian_female_edge_voice(text, self.voice)
         comm = edge_tts.Communicate(normalize_hinglish_urdu(text), chosen_voice)
@@ -514,6 +537,6 @@ def create_tts_player(config: dict) -> TTSPlayer:
         voice_id = config.get("tts_voice", "pNInz6obpgDQGcFmaJgB")
         engine   = ElevenLabsTTSEngine(api_key=api_key, voice_id=voice_id)
     else:   # edgetts (default)
-        voice  = config.get("tts_voice", "en-US-GuyNeural")
+        voice  = config.get("tts_voice", "en-IN-NeerjaNeural")
         engine = EdgeTTSEngine(voice=voice)
     return TTSPlayer(engine)

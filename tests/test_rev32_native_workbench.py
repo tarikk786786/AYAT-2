@@ -54,7 +54,9 @@ class TestRev32NativeWorkbench(unittest.TestCase):
         for rel, expected in baseline.items():
             if rel == "gui/ayat_hub.py":
                 continue
-            actual = hashlib.sha256((ROOT / rel).read_bytes()).hexdigest()
+            raw = (ROOT / rel).read_bytes()
+            # The original manifest was created from a Windows CRLF checkout.
+            actual = hashlib.sha256(raw.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")).hexdigest()
             self.assertEqual(actual, expected, f"Protected frontend file modified: {rel}")
 
     @unittest.skipUnless(_HAS_QT, "PyQt6 not installed in this environment")

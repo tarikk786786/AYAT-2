@@ -55,6 +55,8 @@ def test_audiosocket_loopback_and_callmanager() -> None:
     from core.call_manager import CALL_MANAGER, CallState
 
     CALL_MANAGER.emergency_stop()
+    from core.security_hub import reset_emergency_stop
+    reset_emergency_stop()
     srv = AudioSocketServer(host="127.0.0.1", port=0)
     # Bind ephemeral port via a quick probe, then start on that port
     probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -97,6 +99,8 @@ def test_asterisk_config_and_ntfy_fallback() -> None:
     from core.call_manager import CALL_MANAGER, notify_by_call
 
     CALL_MANAGER.emergency_stop()
+    from core.security_hub import reset_emergency_stop
+    reset_emergency_stop()
     res = setup_asterisk_config(enable=False)
     assert res["ok"] is True
     for fname in ("pjsip.conf", "extensions.conf", "ari.conf", "http.conf", "rtp.conf", "install_asterisk_wsl.sh"):

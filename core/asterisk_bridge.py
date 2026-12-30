@@ -457,14 +457,8 @@ def setup_asterisk_config(enable: bool = True) -> dict[str, Any]:
     if not cfg.get("ntfy_topic"):
         updates["ntfy_topic"] = f"ayat-tarik-{secrets.token_hex(6)}"
     if updates:
-        api_file = BASE_DIR / "config" / "api_keys.json"
-        api_file.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            existing = json.loads(api_file.read_text(encoding="utf-8")) if api_file.exists() else {}
-        except Exception:
-            existing = {}
-        existing.update(updates)
-        api_file.write_text(json.dumps(existing, indent=2), encoding="utf-8")
+        from memory.config_manager import update_config_values
+        update_config_values(updates)
         cfg = load_api_keys()
 
     ari_user = str(cfg.get("asterisk_user"))

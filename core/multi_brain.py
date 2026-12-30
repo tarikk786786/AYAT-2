@@ -247,13 +247,13 @@ def get_brain_dashboard() -> dict[str, Any]:
     rows = []
     for pid, meta in PROVIDERS.items():
         keys = _get_keys(pid)
-        configured = bool(keys) or pid == "ollama"
+        configured = bool(configured_omniroute_model()) if pid == "omniroute" else bool(keys)
         rows.append({
             "id": pid,
             "label": meta["label"],
             "configured": configured,
             "key_count": len(keys),
-            "default_model": meta["default_model"],
+            "default_model": configured_omniroute_model() if pid == "omniroute" else meta["default_model"],
             "free_or_local": meta["free_or_local"],
             "caps": list(meta["caps"]),
             "stats": stats.get(pid, {}),
@@ -337,6 +337,13 @@ def select_provider_chain(task_type: str = "reasoning") -> list[str]:
     return usable
 
 
+def configured_omniroute_model() -> str:
+    """No inferred model or automatic activation from an environment key."""
+    from memory.config_manager import load_api_keys
+    model = str(load_api_keys().get("omniroute_model") or "").strip()
+    return model if _ROUTABLE_MODEL_RE.fullmatch(model) and _get_keys("omniroute") else ""
+
+
 def chat_with_fallback(
     prompt: str,
     task_type: str = "reasoning",
@@ -350,7 +357,19 @@ def chat_with_fallback(
 ) -> dict[str, Any]:
     """Execute prompt through intelligent task routing + bounded non-recursive fallback."""
     from core.adaptive_intelligence import ACCURACY_POLICY, plan_turn
-    use_cache = bool(use_cache and not images and not plan_turn(prompt).fresh
+    from core.event_bus import EVENT_BUS
+    import uuid
+    request_id = uuid.uuid4().hex[:12]
+    def emit(state, message):
+        EVENT_BUS.emit(state, source="multi_brain", message=message, request_id=request_id)
+
+    from core.security_hub import is_emergency_stopped
+    emit("REQUEST_RECEIVED", "AI routing request received")
+    if is_emergency_stopped():
+        emit("FAILED", "Emergency stop active")
+        return {"ok": False, "error": "Emergency stop active"}
+    router_model = configured_omniroute_model() if not images and task_type not in ("offline", "vision", "voice") else ""
+    use_cache = bool(use_cache and not router_model and not images and not plan_turn(prompt).fresh
                      and not excluded_providers and not preferred)
     sys_prompt = _shared_system_prompt() + "\n" + ACCURACY_POLICY
     cache_key = ""
@@ -362,15 +381,19 @@ def chat_with_fallback(
             if cache_key in _cache:
                 ts, val = _cache[cache_key]
                 if now - ts < _CACHE_TTL:
+                    emit("COMPLETED", "Cached AI response returned")
                     return {**val, "cached": True}
 
-    active_set: set[str] = getattr(_tls, "active_providers", None) or set()
-    if getattr(_tls, "active_providers", None) is None:
+    active_set = getattr(_tls, "active_providers", None)
+    if active_set is None:
+        active_set = set()
         _tls.active_providers = active_set
     excluded = set(excluded_providers or ()) | active_set
 
     chain = [p for p in select_provider_chain(task_type) if p != "sarvam" and p not in excluded]
-    if preferred and preferred in PROVIDERS and preferred not in excluded and preferred != "sarvam":
+    if router_model and "omniroute" not in excluded and _cooldowns.get("omniroute", 0) <= time.monotonic():
+        chain.insert(0, "omniroute")
+    if preferred and preferred in PROVIDERS and preferred not in excluded and preferred != "sarvam" and (preferred != "omniroute" or router_model):
         if _cooldowns.get(preferred, 0) <= time.monotonic() and (_next_key(preferred) or preferred == "ollama"):
             chain = [preferred] + [p for p in chain if p != preferred]
     if images:
@@ -378,10 +401,12 @@ def chat_with_fallback(
         # downgrade to text-only or pretend an image was seen.
         chain = [p for p in chain if p != "gemini" and "vision" in PROVIDERS[p]["caps"]]
     if not chain:
+        emit("FAILED", "No usable AI provider configured")
         return {"ok": False, "error": (
             "No usable configured image provider; image was not analyzed." if images else
             "No configured AI providers available (all excluded or unavailable).")}
     if images and len(images) > 4:
+        emit("FAILED", "Image count exceeds limit")
         return {"ok": False, "error": "At most four images per request; no partial analysis performed."}
 
     errors: list[str] = []
@@ -389,6 +414,9 @@ def chat_with_fallback(
     attempts = 0
 
     for pid in chain:
+        if is_emergency_stopped():
+            emit("INTERRUPTED", "Emergency stop active")
+            return {"ok": False, "error": "Emergency stop active"}
         if attempts >= max_attempts or time.monotonic() >= deadline:
             errors.append("bounded budget/deadline reached")
             break
@@ -397,8 +425,20 @@ def chat_with_fallback(
         if rem_timeout <= 0:
             break
         active_set.add(pid)
+        emit("THINKING", f"Trying provider: {pid}")
         t0 = time.perf_counter()
         try:
+            if pid == "omniroute":
+                r = omniroute_chat(prompt, router_model, system_prompt=sys_prompt, timeout=rem_timeout)
+                if r.get("ok"):
+                    emit("COMPLETED", "OmniRoute returned a text response")
+                    return {**r, "model": router_model, "cached": False}
+                if r.get("status") == 429:
+                    _cooldowns[pid] = time.monotonic() + 120
+                _record_stat(pid, False, (time.perf_counter() - t0) * 1000)
+                errors.append("omniroute: request unsuccessful")
+                emit("RECOVERING", "OmniRoute unavailable; checking permitted fallback")
+                continue
             if pid == "gemini":
                 try:
                     from core import gemini
@@ -415,10 +455,11 @@ def chat_with_fallback(
                         res = {"ok": True, "provider": "gemini", "model": tier, "latency_ms": dt, "text": txt, "cached": False}
                         if use_cache and not images:
                             _store_cache(cache_key, res)
+                        emit("COMPLETED", "Gemini returned a response")
                         return res
                     errors.append("gemini: empty response")
                 except Exception as e:
-                    errors.append(f"gemini: {e}")
+                    errors.append(f"gemini: {type(e).__name__}")
                     _record_stat("gemini", False, (time.perf_counter() - t0) * 1000)
                 continue
 
@@ -478,14 +519,18 @@ def chat_with_fallback(
                     res = {"ok": True, "provider": pid, "model": meta["default_model"], "latency_ms": dt, "text": txt, "cached": False}
                     if use_cache and not images:
                         _store_cache(cache_key, res)
+                    emit("COMPLETED", f"Provider {pid} returned a response")
                     return res
+                errors.append(f"{pid}: empty response")
+                _record_stat(pid, False, dt)
             except Exception as e:
                 dt = round((time.perf_counter() - t0) * 1000, 1)
                 _record_stat(pid, False, dt)
-                errors.append(f"{pid}: {e}")
+                errors.append(f"{pid}: {type(e).__name__}")
         finally:
             active_set.discard(pid)
 
+    emit("FAILED", "AI routing budget exhausted or all providers failed")
     return {"ok": False, "error": "All providers in fallback chain failed", "details": errors}
 
 
@@ -579,6 +624,9 @@ def _omniroute_config(port: int | None = None, client_key: str | None = None) ->
 
 def omniroute_discover(*, port: int | None = None, client_key: str | None = None, timeout: float = 8.0) -> dict[str, Any]:
     """Discover bounded model IDs from an owner-started `127.0.0.1` OmniRoute server."""
+    from core.security_hub import is_emergency_stopped
+    if is_emergency_stopped():
+        return {"ok": False, "error": "Emergency stop active"}
     try:
         p, key = _omniroute_config(port, client_key)
     except ValueError as exc:
@@ -626,9 +674,13 @@ def omniroute_chat(
     port: int | None = None,
     client_key: str | None = None,
     timeout: float = 20.0,
+    system_prompt: str | None = None,
 ) -> dict[str, Any]:
     """Send a bounded text-only completion request to loopback OmniRoute (no retry, no fallback)."""
-    if not isinstance(model, str) or not _ROUTABLE_MODEL_RE.match(model):
+    from core.security_hub import is_emergency_stopped
+    if is_emergency_stopped():
+        return {"ok": False, "error": "Emergency stop active"}
+    if not isinstance(model, str) or not _ROUTABLE_MODEL_RE.fullmatch(model):
         return {"ok": False, "error": "Invalid OmniRoute model ID."}
     try:
         p, key = _omniroute_config(port, client_key)
@@ -644,7 +696,7 @@ def omniroute_chat(
         "messages": [
             {
                 "role": "system",
-                "content": (
+                "content": system_prompt or (
                     "You are AYAT, Tarik's warm, respectful personal assistant. "
                     "Match the user's Hindi, Urdu, Hinglish or English. Be conversational and concise. "
                     "Explain limitations honestly."

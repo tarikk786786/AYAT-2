@@ -8,6 +8,11 @@ from memory.config_manager import load_api_keys, update_config_values
 
 # (config key, label, endpoint type); all values may be sensitive.
 SERVICES = {
+    "omniroute": ("OmniRoute / AI router (opt-in)", (
+        ("omniroute_port", "Loopback port (default 20128)", ""),
+        ("omniroute_model", "Owner-selected model alias", ""),
+        ("provider_omniroute_api_key", "Router-issued client key", ""),
+    ), "Only enable a trusted localhost router with free routes configured. Text may be forwarded upstream, where quotas and costs apply. Model discovery does not prove a free or available completion."),
     "activepieces": ("Activepieces / connectors", (
         ("activepieces_url", "Server URL (optional)", "http"),
         ("activepieces_mcp_url", "MCP endpoint URL", "http"),
@@ -68,12 +73,22 @@ def save_service(service: str, values: dict[str, str]) -> dict:
         value = value.strip()
         if not value:
             continue  # blank keeps an existing entry; disconnect explicitly clears
+        if key == "omniroute_port" and (not value.isascii() or not value.isdecimal()
+                                         or not 1024 <= int(value) <= 65535):
+            return {"ok": False, "error": "Enter loopback port 1024-65535."}
+        if key == "omniroute_model":
+            from core.multi_brain import _ROUTABLE_MODEL_RE
+            if not _ROUTABLE_MODEL_RE.fullmatch(value):
+                return {"ok": False, "error": "Enter a valid router model alias."}
         if fields[key] and not valid_endpoint(value, fields[key]):
             return {"ok": False, "error": "Use a secure endpoint or a local loopback address."}
         updates[key] = value
     if not updates:
         return {"ok": False, "error": "Enter at least one value."}
-    update_config_values(updates)
+    try:
+        update_config_values(updates)
+    except (RuntimeError, OSError):
+        return {"ok": False, "error": "Secure settings storage failed; previous configuration retained."}
     if service == "activepieces":
         from core.mcp_registry import remove_server
         # Force a fresh discovery after an explicit owner configuration change.
@@ -98,6 +113,16 @@ def check_service(service: str) -> dict:
     if tool_execution_blocked():
         return {"ok": False, "status": "emergency_stopped"}
     try:
+        if service == "omniroute":
+            from core.multi_brain import omniroute_discover, configured_omniroute_model
+            model = configured_omniroute_model()
+            if not model:
+                return {"ok": False, "status": "not_configured"}
+            r = omniroute_discover()
+            models = r.get("models") or []
+            verified = bool(r.get("ok") and model in models)
+            return {"ok": verified, "status": "model_list_verified" if verified else "not_verified",
+                    "model_count": len(models), "note": "Catalog verification only; test a text turn separately."}
         if service == "activepieces":
             from core.activepieces_gateway import get_gateway_status
             r = get_gateway_status()

@@ -110,6 +110,20 @@ class TestRev30OmniRouteProvider(unittest.TestCase):
         tc = multi_brain.omniroute_chat("salaam", "free/llama-3", port=self.port, client_key="rk-test-key-12345")
         self.assertFalse(tc["ok"])
 
+    def test_configured_router_is_used_by_authoritative_controller(self):
+        from unittest.mock import patch
+        _MockRouterHandler.mode = "ok"
+        config = {"omniroute_model": "free/llama-3", "omniroute_port": str(self.port),
+                  "provider_omniroute_api_key": _MockRouterHandler.expected_key}
+        with patch("memory.config_manager.load_api_keys", return_value=config), \
+             patch("core.security_hub.is_emergency_stopped", return_value=False), \
+             patch.dict("os.environ", {"OMNIROUTE_PORT": str(self.port)}):
+            result = multi_brain.chat_with_fallback("salaam")
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["provider"], "omniroute")
+            self.assertEqual(result["model"], "free/llama-3")
+            self.assertFalse(result["model_identity_verified"])
+
     def test_omniroute_not_selected_automatically_in_default_chains(self):
         for chain in multi_brain.TASK_ROUTING.values():
             self.assertNotIn("omniroute", chain)

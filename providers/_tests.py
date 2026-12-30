@@ -533,7 +533,8 @@ def test_costs_nothing_when_unused():
         # a fresh install that has none yet).
         "p=pathlib.Path(tempfile.mkdtemp())/'api_keys.json';"
         "p.write_text('{}',encoding='utf-8');"
-        "g._KEY_FILE=p;"
+        "from memory import config_manager as cm;"
+        "cm.CONFIG_FILE=p;cm.CONFIG_DIR=p.parent;g._KEY_FILE=p;"
         "t=time.perf_counter();"
         "[g._provider_rungs(g.FAST) for _ in range(1000)];"
         "dt=(time.perf_counter()-t)/1000*1e6;"
@@ -983,12 +984,13 @@ def test_panel_settings_survive():
                                        save_provider_mode,
                                        save_sidecar_provider)
 
-    # The test writes the real config and puts it back. A fresh install has
-    # none yet: then the file it made is removed again afterwards.
-    cfg_file = Path(__file__).resolve().parent.parent / "config" / "api_keys.json"
-    had_config = cfg_file.exists()
-    restore = json.loads(cfg_file.read_text(encoding="utf-8")).get("providers") \
-        if had_config else None
+    # Never modify or temporarily expose the owner's actual settings.
+    import tempfile
+    from memory import config_manager as cm
+    config_dir = tempfile.TemporaryDirectory(prefix="ayat-provider-qa-")
+    original_file, original_dir = cm.CONFIG_FILE, cm.CONFIG_DIR
+    cfg_file = Path(config_dir.name) / "api_keys.json"
+    cm.CONFIG_FILE, cm.CONFIG_DIR = cfg_file, cfg_file.parent
 
     try:
         save_provider_mode("gemini")
@@ -1030,22 +1032,17 @@ def test_panel_settings_survive():
                          "tts": "elevenlabs@elevenlabs"})
         ov._rebuild_body()
 
-        import pathlib
+        from unittest.mock import patch
         writes = [0]
-        real = pathlib.Path.write_text
+        real = os.replace
 
-        def counted(self, *a, **k):
-            # The config is written to api_keys.json.tmp and moved into place
-            # in one step (memory/config_manager.py), so either name is a write.
-            if self.name in ("api_keys.json", "api_keys.json.tmp"):
+        def counted(src, dst, *a, **k):
+            if Path(dst) == cfg_file:
                 writes[0] += 1
-            return real(self, *a, **k)
+            return real(src, dst, *a, **k)
 
-        pathlib.Path.write_text = counted
-        try:
+        with patch("memory.config_manager.os.replace", side_effect=counted):
             ov._apply()
-        finally:
-            pathlib.Path.write_text = real
 
         check("APPLY writes the config once", writes[0] == 1, str(writes[0]))
         check("the mode was stored", get_provider_mode() == "pipeline",
@@ -1068,10 +1065,8 @@ def test_panel_settings_survive():
         check(f"all {len(combos)} boxes ignore the wheel unless focused",
               combos and all(isinstance(c, UI._ScrollSafeCombo) for c in combos))
     finally:
-        from memory.config_manager import _patch_config
-        _patch_config(providers=restore or {})
-        if not had_config:
-            cfg_file.unlink(missing_ok=True)
+        cm.CONFIG_FILE, cm.CONFIG_DIR = original_file, original_dir
+        config_dir.cleanup()
 
 
 # ─────────────────────────────────────────────────────────────────────────────

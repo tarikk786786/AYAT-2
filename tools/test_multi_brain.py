@@ -21,7 +21,7 @@ def test_registry_rotation_and_missing_providers():
         sarvam_tts, select_provider_chain,
     )
 
-    expected = {"gemini", "ollama", "groq", "openrouter", "deepseek", "nvidia", "huggingface", "aimlapi", "sarvam"}
+    expected = {"gemini", "ollama", "groq", "openrouter", "deepseek", "nvidia", "huggingface", "aimlapi", "sarvam", "omniroute"}
     assert expected.issubset(set(PROVIDERS.keys()))
 
     # Multi-key rotation
@@ -42,26 +42,28 @@ def test_registry_rotation_and_missing_providers():
     assert "AYAT" in sp and "[AYAT STYLE]" in sp
 
     dash = get_brain_dashboard()
-    assert len(dash["providers"]) == 9
+    assert {row["id"] for row in dash["providers"]} == set(PROVIDERS)
     chain = select_provider_chain("reasoning")
-    assert "ollama" in chain
-    print("PASS  9-provider brain, key rotation, shared memory & missing-key safety")
+    assert "ollama" not in chain
+    assert "omniroute" not in chain
+    print("PASS  Registered provider brain, key rotation, shared memory & missing-key safety")
 
 
 def test_live_fallback_and_cache():
     from core.multi_brain import chat_with_fallback
     from plugins import ayat_suite
 
-    res1 = chat_with_fallback("Reply with exactly one word: Salam", task_type="fast")
+    res1 = chat_with_fallback("Reply with exactly one word: Salam", task_type="fast", use_cache=True)
     if res1.get("ok"):
-        res2 = chat_with_fallback("Reply with exactly one word: Salam", task_type="fast")
+        res2 = chat_with_fallback("Reply with exactly one word: Salam", task_type="fast", use_cache=True)
         assert res2["ok"] is True and res2["cached"] is True
         print(f"PASS  Live multi-brain ({res1['provider']}, {res1['latency_ms']} ms) + cache hit")
     else:
         print(f"INFO  Live provider skipped (offline/no quota): {res1}")
 
     bs = json.loads(ayat_suite.run({"action": "brain_status"}))
-    assert len(bs["providers"]) == 9
+    from core.multi_brain import PROVIDERS
+    assert {row["id"] for row in bs["providers"]} == set(PROVIDERS)
     print("PASS  ayat_suite brain_status")
 
 

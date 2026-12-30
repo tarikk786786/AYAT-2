@@ -73,10 +73,12 @@ def test_04_unified_brain_and_kokoro_providers():
 def test_05_model_routing_and_failover():
     from core.multi_brain import select_provider_chain
 
-    coding = select_provider_chain("coding")
-    reasoning = select_provider_chain("reasoning")
+    from unittest.mock import patch
+    with patch("core.multi_brain._get_keys", side_effect=lambda pid: ["test-provider"] if pid == "groq" else []):
+        coding = select_provider_chain("coding")
+        reasoning = select_provider_chain("reasoning")
     offline = select_provider_chain("offline")
-    assert len(coding) >= 1 and len(reasoning) >= 1
+    assert coding == reasoning == ["groq"]
     assert "ollama" in offline
 
 

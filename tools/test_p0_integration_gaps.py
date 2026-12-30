@@ -80,7 +80,9 @@ for line in sys.stdin:
 
 def test_main_fallback_tts_present() -> None:
     src = (ROOT / "main.py").read_text(encoding="utf-8")
-    assert "EdgeTTSEngine().speak" in src and "SAPI.SpVoice" in src
+    assert "EdgeTTSEngine().speak" in src and "SAPI.SpVoice" not in src
+    from core.tts import pick_indian_female_edge_voice
+    assert pick_indian_female_edge_voice("Hello", "en-US-GuyNeural") == "en-IN-NeerjaNeural"
     print("PASS  main.py offline MultiBrain fallback synthesizes female speech")
 
 

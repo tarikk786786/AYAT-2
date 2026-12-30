@@ -53,10 +53,8 @@ def get_llm_provider() -> str:
 
 
 def _load_config() -> dict:
-    try:
-        return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
+    from memory.config_manager import load_api_keys
+    return load_api_keys()
 
 
 def ensure_ollama_running(timeout: int = 15) -> bool:
