@@ -26,47 +26,30 @@ jobs:
         run: python -m py_compile main.py core/settings_service.py core/livekit_calling.py core/call_manager.py core/resource_governor.py core/security_hub.py core/nearby_alerts.py core/activepieces_gateway.py core/mcp_registry.py
       - name: Ruff critical lint
         run: ruff check core providers memory gui main.py --select F821,PLW0127,B006,E711,E712
-      - name: Run pytest suites
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: python -m pytest tests/ -v
       - name: Require native Hub test coverage
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
           python -c "import PyQt6.QtWidgets, miniaudio, mcp, uvicorn"
           python -m pytest tests/test_ayat_hub_deep.py::HubQtTests tests/test_native_workspaces.py::NativeWorkspaceQtTests tests/test_connection_management.py::ConnectionsQtJourney tests/test_remote_mcp_acceptance.py -v
-      - name: Capture native desktop acceptance evidence
-        env:
-          QT_QPA_PLATFORM: windows
-        run: python tools/native_acceptance.py --out qa-native
-      - name: Upload native desktop evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: AYAT-native-acceptance
-          path: qa-native/
-          if-no-files-found: warn
-          retention-days: 7
 
   coverage:
-    runs-on: ubuntu-latest
+    # Windows is the supported desktop release platform. Measure real Windows paths.
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install headless Qt runtime
-        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libportaudio2
       - name: Install test-only dependencies
         run: python -m pip install -r requirements-test.txt
-      - name: Run deterministic coverage gates
-        run: python tools/coverage_gate.py --report-dir qa-coverage ${{ inputs.require_complete && '--require-complete' || '' }}
+      - name: Run deterministic Windows coverage gates
+        run: python tools/coverage_gate.py --report-dir qa-coverage --native-windows ${{ inputs.require_complete && '--require-complete' || '' }}
       - name: Upload coverage evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: AYAT-coverage
+          name: AYAT-windows-coverage
           path: |
             qa-coverage/main.json
             qa-coverage/combined.json
@@ -75,5 +58,6 @@ jobs:
             qa-coverage/coverage.xml
             qa-coverage/html/
             qa-coverage/repository-wide/
+            qa-coverage/native/
           if-no-files-found: warn
           retention-days: 14

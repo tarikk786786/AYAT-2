@@ -9,6 +9,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import platform
 import subprocess
 import sys
 import tempfile
@@ -71,6 +72,8 @@ def enforce_floors(path: Path, statement_floor: float, branch_floor: float | Non
     totals = report["totals"]
     if not report.get("meta", {}).get("branch_coverage") or "num_branches" not in totals:
         raise RuntimeError(f"Branch evidence missing: {path}")
+    if totals.get("excluded_lines", 0):
+        raise RuntimeError(f"Excluded executable lines: {path}")
     lines = statement_percent(totals["num_statements"], totals["missing_lines"])
     branches = statement_percent(totals["num_branches"], totals["missing_branches"])
     print(f"{path}: statements={lines:.2f}% branches={branches:.2f}%", flush=True)
@@ -85,9 +88,10 @@ def write_gap_report(out: Path) -> bool:
     report = json.loads((out / "combined.json").read_text(encoding="utf-8"))
     files = []
     areas = {}
-    branch_measured = "num_branches" in report["totals"]
+    branch_measured = report.get("meta", {}).get("branch_coverage") is True and "num_branches" in report["totals"]
     total_lines = 0
     for path, evidence in sorted(report["files"].items()):
+        path = path.replace("\\", "/")  # Windows coverage.py can emit backslash paths.
         summary = evidence["summary"]
         total = summary["num_statements"]
         missing = summary["missing_lines"]
@@ -114,11 +118,13 @@ def write_gap_report(out: Path) -> bool:
     result = {
         "metric": "production statement and branch coverage" if branch_measured else "production statement coverage",
         "measured_files": len(report["files"]),
+        "platform": platform.system(),
+        "python": platform.python_version(),
         "excluded_lines": excluded,
         "target_percent": 100,
         "measured_percent": statement_percent(total_lines, totals["missing_lines"]),
         "remaining_statements": totals["missing_lines"],
-        "target_met": exact_statements and (exact_branches if branch_measured else True) and excluded == 0,
+        "target_met": exact_statements and exact_branches and excluded == 0,
         "areas": areas,
         "uncovered_files": files,
     }
@@ -128,6 +134,7 @@ def write_gap_report(out: Path) -> bool:
     (out / "coverage-gaps.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     lines = [
         "# Coverage gap inventory", "",
+        f"Measured on {result['platform']} (Python {result['python']}).", "",
         f"Statement target: 100%; measured: {result['measured_percent']:.2f}%; "
         f"remaining statements: {result['remaining_statements']:,}.",
         f"Excluded executable lines: {excluded}.",
@@ -165,7 +172,10 @@ def main():
     parser.add_argument("--repo-combined-branch-floor", type=float, default=37)
     parser.add_argument("--require-complete", action="store_true",
                         help="fail after retaining evidence unless all tracked Python files have zero missing lines, decision branches and excluded executable lines")
+    parser.add_argument("--native-windows", action="store_true", help="Measure the real native Windows Qt acceptance journey too")
     args = parser.parse_args()
+    if args.native_windows and sys.platform != "win32":
+        parser.error("--native-windows requires a Windows desktop runner")
     out = Path(args.report_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     whole = out / "repository-wide"
@@ -183,7 +193,16 @@ def main():
     env.update(QT_QPA_PLATFORM="offscreen", COVERAGE_FILE=str(out / ".coverage"),
                PYTHONIOENCODING="utf-8", PYTHONFAULTHANDLER="1", CI="1")
     with tempfile.TemporaryDirectory(prefix="ayat-coverage-home-") as tmp:
-        env.update(HOME=tmp, USERPROFILE=tmp, XDG_CONFIG_HOME=str(Path(tmp)/".config"))
+        def isolated_home(home):
+            # Keep Windows APPDATA/LOCALAPPDATA separate as well: optional
+            # providers and runtime pins otherwise resolve to the host profile.
+            home = Path(home)
+            for folder in ("AppData/Local", "AppData/Roaming", ".config"):
+                (home / folder).mkdir(parents=True, exist_ok=True)
+            env.update(HOME=str(home), USERPROFILE=str(home), XDG_CONFIG_HOME=str(home/".config"),
+                       LOCALAPPDATA=str(home/"AppData/Local"), APPDATA=str(home/"AppData/Roaming"))
+
+        isolated_home(tmp)
 
         def run(*args):
             print("+", *args, flush=True)
@@ -205,9 +224,12 @@ def main():
         # Provider self-test modifies settings too; give it a separate home.
         provider_home = str(Path(tmp) / "provider")
         Path(provider_home).mkdir()
-        env.update(HOME=provider_home, USERPROFILE=provider_home,
-                   XDG_CONFIG_HOME=str(Path(provider_home) / ".config"))
+        isolated_home(provider_home)
         run("-m", "coverage", "run", "--append", "-m", "providers._tests")
+        if args.native_windows:
+            isolated_home(Path(tmp) / "native")
+            env["QT_QPA_PLATFORM"] = "windows"
+            run("-m", "coverage", "run", "--append", "tools/native_acceptance.py", "--out", str(out / "native"))
         run("-m", "coverage", "json", scoped, "-o", str(out / "combined.json"))
         run("-m", "coverage", "json", broad, "-o", str(whole / "combined.json"))
         validate_inventory(out / "combined.json", scoped_paths)

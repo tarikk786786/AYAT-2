@@ -108,8 +108,12 @@ def _read_windows() -> list[App]:
              "Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress"],
             capture_output=True, timeout=15,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        rows = json.loads(out.stdout.decode("utf-8", "replace") or "[]")
+        if out.returncode != 0:
+            raise RuntimeError(f"Get-StartApps exited with status {out.returncode}")
+        rows = json.loads(out.stdout.decode("utf-8-sig", "replace") or "[]")
         for row in rows if isinstance(rows, list) else [rows]:
+            if not isinstance(row, dict):
+                continue
             name, appid = str(row.get("Name") or ""), str(row.get("AppID") or "")
             if not name or not appid:
                 continue

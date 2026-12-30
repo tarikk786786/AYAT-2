@@ -100,7 +100,8 @@ if _OS == "Windows":
 
 def _rect(hwnd) -> tuple[int, int, int, int]:
     r = wintypes.RECT()
-    _user32.GetWindowRect(hwnd, ctypes.byref(r))
+    if not _user32.GetWindowRect(hwnd, ctypes.byref(r)):
+        raise OSError("Window geometry unavailable")
     return r.left, r.top, r.right, r.bottom
 
 
@@ -137,7 +138,8 @@ def _monitors() -> list[tuple[int, int, int, int]]:
 def _work_area(hwnd) -> tuple[int, int, int, int]:
     info = _MONITORINFO()
     info.cbSize = ctypes.sizeof(_MONITORINFO)
-    _user32.GetMonitorInfoW(_user32.MonitorFromWindow(hwnd, 2), ctypes.byref(info))
+    if not _user32.GetMonitorInfoW(_user32.MonitorFromWindow(hwnd, 2), ctypes.byref(info)):
+        raise OSError("Window monitor work area unavailable")
     w = info.rcWork
     return w.left, w.top, w.right, w.bottom
 
@@ -318,29 +320,37 @@ def _app_volume(app: str, value) -> str:
     from core import appidentity
     from pycaw.pycaw import AudioUtilities
     pids = {m.pid for m in appidentity.running(app) if not m.is_self}
+    own = appidentity.own_pids()
     want = appidentity.fold(app)
+    if not want:
+        return outcome.ask("window_control", "which app's sound")
     sessions = [s for s in AudioUtilities.GetAllSessions()
-                if s.Process and (s.Process.pid in pids or want in appidentity.fold(s.Process.name()))]
+                if s.Process and s.Process.pid not in own
+                and (s.Process.pid in pids or want in appidentity.fold(s.Process.name()))]
     if not sessions:
         return outcome.failed("window_control", f"{app} is not playing any sound right now, "
                                                 f"so it has no volume to set", app=app)
     v = str(value if value is not None else "").strip().lower()
-    for s in sessions:
-        vol = s.SimpleAudioVolume
-        if v in ("mute", "off", "0"):
-            vol.SetMute(1, None)
-        elif v in ("unmute", "on"):
-            vol.SetMute(0, None)
-        else:
-            try:
-                level = max(0, min(100, int(float(v.rstrip("%")))))
-            except ValueError:
-                return outcome.ask("window_control", "what level (0-100), mute or unmute")
-            vol.SetMute(0, None)
+    level = None
+    mute = v in ("mute", "off", "0")
+    if not mute and v not in ("unmute", "on"):
+        try:
+            level = max(0, min(100, int(float(v.rstrip("%")))))
+        except (ValueError, OverflowError):
+            return outcome.ask("window_control", "what level (0-100), mute or unmute")
+    volumes = [s.SimpleAudioVolume for s in sessions]
+    for vol in volumes:
+        vol.SetMute(int(mute), None)
+        if level is not None:
             vol.SetMasterVolume(level / 100.0, None)
-    got = sessions[0].SimpleAudioVolume
-    return outcome.done("window_control", app=app, muted=bool(got.GetMute()),
-                        volume=round(got.GetMasterVolume() * 100), verified=True)
+    try:
+        states = [(bool(vol.GetMute()), round(vol.GetMasterVolume() * 100)) for vol in volumes]
+    except Exception:
+        return outcome.unverified("window_control", "could not read back all audio sessions", app=app)
+    if not all(mut == mute and (level is None or abs(actual - level) <= 3) for mut, actual in states):
+        return outcome.unverified("window_control", "one or more audio sessions did not reach the requested setting", app=app)
+    return outcome.done("window_control", app=app, muted=states[0][0],
+                        volume=states[0][1], verified=True)
 
 
 # ── closing all but what the user keeps ───────────────────────────────────────
