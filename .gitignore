@@ -84,3 +84,9 @@ config/api_keys.json.*
 memory/*.db-*
 .pytest_cache/
 .ruff_cache/
+
+# Local automated coverage artifacts
+.coverage
+.coverage.*
+qa-coverage/
+htmlcov/

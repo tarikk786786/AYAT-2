@@ -910,15 +910,25 @@ class DashboardServer:
             cl = req.headers.get("content-length")
             if cl is not None:
                 try:
+                    if int(cl) < 0:
+                        return None, JSONResponse({"error": "Invalid Content-Length"}, status_code=400)
                     if int(cl) > max_bytes:
                         return None, JSONResponse({"error": "Payload too large"}, status_code=413)
                 except ValueError:
                     return None, JSONResponse({"error": "Invalid Content-Length"}, status_code=400)
+            async def collect():
+                raw = bytearray()
+                async for chunk in req.stream():
+                    if len(raw) + len(chunk) > max_bytes:
+                        return None
+                    raw.extend(chunk)
+                return raw
+
             try:
-                raw = await asyncio.wait_for(req.body(), timeout=timeout_s)
+                raw = await asyncio.wait_for(collect(), timeout=timeout_s)
             except asyncio.TimeoutError:
                 return None, JSONResponse({"error": "Request body timeout"}, status_code=408)
-            if len(raw) > max_bytes:
+            if raw is None:
                 return None, JSONResponse({"error": "Payload too large"}, status_code=413)
             try:
                 data = _json.loads(raw.decode("utf-8"))
@@ -972,7 +982,9 @@ class DashboardServer:
                               f"{int(wait) + 1} seconds."},
                     status_code=429,
                 )
-            body    = await req.json()
+            body, err = await _read_bounded_json(req, max_bytes=4096)
+            if err is not None:
+                return err
             entered = str(body.get("pin", "")).strip().upper()
             now     = time.time()
             if entered in self._pending_keys and self._pending_keys[entered] > now:
@@ -1044,10 +1056,12 @@ class DashboardServer:
         async def device_login_ep(req: Request):
             """Return a fresh auth token for a previously paired device token."""
             try:
-                body = await req.json()
+                body, err = await _read_bounded_json(req, max_bytes=4096)
+                if err is not None:
+                    return err
             except Exception:
                 return JSONResponse({"ok": False}, status_code=400)
-            dev_tok = (body.get("device_token") or "").strip()
+            dev_tok = str(body.get("device_token") or "").strip()
             if not dev_tok or dev_tok not in self._device_sessions:
                 return JSONResponse({"ok": False}, status_code=401)
             session_key = self._device_sessions[dev_tok]["session_key"]
@@ -1098,7 +1112,9 @@ class DashboardServer:
             if _controller_epoch != epoch_at_admission:
                 return JSONResponse({"error": "Controller state changed during request"}, status_code=409)
             token = req.headers.get("authorization", "").removeprefix("Bearer ").strip()
-            enc   = body.get("enc", "")
+            enc = body.get("enc", "")
+            if not isinstance(enc, str) or not isinstance(body.get("text", ""), str):
+                return JSONResponse({"error": "Command text and ciphertext must be strings"}, status_code=400)
             if enc:
                 text = self._decrypt(token, enc)
                 if text is None:
@@ -1211,7 +1227,11 @@ class DashboardServer:
         async def call_start_ep(req: Request):
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            body = await req.json() if req.headers.get("content-type", "").startswith("application/json") else {}
+            body = {}
+            if req.headers.get("content-type", "").startswith("application/json"):
+                body, err = await _read_bounded_json(req)
+                if err is not None:
+                    return err
             from core.call_manager import CALL_MANAGER
             res = CALL_MANAGER.start_call(
                 direction=str(body.get("direction", "incoming")),
@@ -1393,7 +1413,9 @@ class DashboardServer:
         async def call_policy_set_ep(req: Request):
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            body = await req.json()
+            body, err = await _read_bounded_json(req)
+            if err is not None:
+                return err
             from core.call_manager import save_call_policy
             return JSONResponse(save_call_policy(body if isinstance(body, dict) else {}))
 
@@ -1443,7 +1465,9 @@ class DashboardServer:
         async def call_livekit_pair_ep(req: Request):
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            body = await req.json()
+            body, err = await _read_bounded_json(req)
+            if err is not None:
+                return err
             from core.livekit_calling import pair_mobile_device
             return JSONResponse(pair_mobile_device(str(body.get("device_name") or "Mobile"), str(body.get("platform") or "android")))
 
@@ -1451,7 +1475,9 @@ class DashboardServer:
         async def call_livekit_token_ep(req: Request):
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            body = await req.json()
+            body, err = await _read_bounded_json(req)
+            if err is not None:
+                return err
             from core.livekit_calling import issue_livekit_token
             res = issue_livekit_token(
                 str(body.get("device_id") or ""),
@@ -1464,7 +1490,9 @@ class DashboardServer:
         async def call_livekit_command_ep(req: Request):
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            body = await req.json()
+            body, err = await _read_bounded_json(req)
+            if err is not None:
+                return err
             from core.livekit_calling import verify_remote_command
             res = verify_remote_command(
                 str(body.get("device_id") or ""),
@@ -1493,14 +1521,14 @@ class DashboardServer:
                 dest = self._uploads_dir / safe
                 stem, suffix = Path(safe).stem, Path(safe).suffix
                 counter = 1
-                while dest.exists():
+                while dest.exists() or dest.is_symlink():
                     dest = self._uploads_dir / f"{stem}_{counter}{suffix}"
                     counter += 1
 
                 size = 0
                 max_bytes = MAX_UPLOAD_MB * 1024 * 1024
                 try:
-                    with open(dest, "wb") as fout:
+                    with open(dest, "xb") as fout:
                         while True:
                             chunk = await file.read(65536)
                             if not chunk:
@@ -1514,6 +1542,8 @@ class DashboardServer:
                                     status_code=413,
                                 )
                             fout.write(chunk)
+                except FileExistsError:
+                    return JSONResponse({"error": "Upload already exists; retry"}, status_code=409)
                 except Exception as exc:
                     try:
                         dest.unlink(missing_ok=True)
@@ -1543,7 +1573,7 @@ class DashboardServer:
             files = []
             try:
                 for f in sorted(
-                    (p for p in self._uploads_dir.iterdir() if p.is_file()),
+                    (p for p in self._uploads_dir.iterdir() if p.is_file() and not p.is_symlink()),
                     key=lambda p: p.stat().st_mtime,
                     reverse=True,
                 ):
@@ -1560,7 +1590,7 @@ class DashboardServer:
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             safe = re.sub(r'[/\\]', '', filename)
             path = self._uploads_dir / safe
-            if not path.exists() or not path.is_file():
+            if path.is_symlink() or not path.exists() or not path.is_file():
                 return JSONResponse({"error": "Not found"}, status_code=404)
             return FileResponse(str(path), filename=safe)
 

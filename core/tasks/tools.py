@@ -150,6 +150,9 @@ class TaskTools:
         if name not in self.names:
             return outcome.failed(name, "this tool is not available to this agent")
         try:
+            from core.security_hub import tool_execution_blocked
+            if tool_execution_blocked():
+                return outcome.failed(name, "emergency stop is active")
             if name == "fetch_page":
                 return self._fetch(args)
             if name == "search_web":
@@ -163,11 +166,13 @@ class TaskTools:
                 return search_memory(str(args.get("query") or ""), limit=8)
             from core.action_loader import _call_handler
             if name == "file_processor":
-                if str(args.get("action") or "").lower() in ("run", "test"):
+                if str(args.get("action") or "").strip().lower() in ("run", "test"):
                     return outcome.failed(name, "running code is not available to background tasks")
                 if not args.get("file_path"):
                     return outcome.failed(name, "file_path is required")
                 args["file_path"] = str(_inside(self.workdir, args["file_path"]))
+                if args.get("destination"):
+                    args["destination"] = str(_inside(self.workdir, args["destination"]))
             result = str(_call_handler(self._action(name)["handler"], args, {}) or "Done.")
             if "<<<UNTRUSTED" not in result and name in ("file_processor", "web_search"):
                 result = outcome.untrusted("file" if name == "file_processor" else "web", result)
@@ -212,7 +217,7 @@ class TaskTools:
         return outcome.untrusted("web", "\n".join(lines))
 
     def _notes(self, args: dict) -> str:
-        path = self.workdir / "notes.md"
+        path = _inside(self.workdir, "notes.md")
         if str(args.get("action") or "read").lower() == "add":
             text = " ".join(str(args.get("text") or "").split())
             if not text:
@@ -229,7 +234,8 @@ class TaskTools:
         content = str(args.get("content") or "")
         if len(content.encode("utf-8")) > _MAX_WRITE:
             return outcome.failed("write_file", "that is larger than 2 MB")
-        target = _inside(self.workdir / "files", str(args.get("path") or "").strip() or "output.txt")
+        target = _inside(self.workdir, "files")
+        target = _inside(target, str(args.get("path") or "").strip() or "output.txt")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
         return outcome.done("write_file", saved=str(target), bytes=target.stat().st_size)

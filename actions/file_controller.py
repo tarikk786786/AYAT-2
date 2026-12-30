@@ -25,6 +25,8 @@ def _undo_move(src: Path, dst: Path):
     def _fn():
         if not dst.exists():
             return f"'{dst.name}' is no longer there — nothing moved back."
+        if not _is_safe_path(src) or not _is_safe_path(dst) or src.exists() or src.is_symlink():
+            return f"Cannot safely restore '{src.name}': the original location is occupied or outside the allowed scope."
         src.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(dst), str(src))
         return f"'{src.name}' is back in {src.parent.name}/."
@@ -207,6 +209,8 @@ def list_files(path: str = "desktop", show_hidden: bool = False) -> str:
 
         items = []
         for item in sorted(target.iterdir()):
+            if not _is_safe_path(item):
+                continue
             if not show_hidden and item.name.startswith("."):
                 continue
             if item.is_dir():
@@ -313,6 +317,10 @@ def move_file(path: str, name: str = "", destination: str = "") -> str:
 
         if dst.is_dir():
             dst = dst / src.name
+        if not _is_safe_path(dst):
+            return f"Access denied (destination): {dst}"
+        if dst.exists() or dst.is_symlink():
+            return f"Destination already exists: {dst.name}; not overwritten."
 
         dst.parent.mkdir(parents=True, exist_ok=True)
         origin = src.resolve()
@@ -342,11 +350,15 @@ def copy_file(path: str, name: str = "", destination: str = "") -> str:
 
         if dst.is_dir():
             dst = dst / src.name
+        if not _is_safe_path(dst):
+            return f"Access denied (destination): {dst}"
+        if dst.exists() or dst.is_symlink():
+            return f"Destination already exists: {dst.name}; not overwritten."
 
         dst.parent.mkdir(parents=True, exist_ok=True)
 
         if src.is_dir():
-            shutil.copytree(str(src), str(dst))
+            shutil.copytree(str(src), str(dst), symlinks=True)
         else:
             shutil.copy2(str(src), str(dst))
 
@@ -379,8 +391,13 @@ def rename_file(path: str, name: str = "", new_name: str = "") -> str:
         if not new_name:
             return "No new name provided."
 
+        if (new_name in (".", "..") or "/" in new_name or "\\" in new_name
+                or ":" in new_name or Path(new_name).name != new_name):
+            return "Invalid new name: enter a single file or folder name."
         new_path = target.parent / new_name
-        if new_path.exists():
+        if not _is_safe_path(new_path):
+            return f"Access denied (destination): {new_path}"
+        if new_path.exists() or new_path.is_symlink():
             return f"A file named '{new_name}' already exists here."
 
         old_path = target.resolve()
@@ -469,7 +486,7 @@ def find_files(name: str = "", extension: str = "",
                 if dir_count > max_dirs:
                     break
                 continue
-            if not item.is_file():
+            if not item.is_file() or not _is_safe_path(item):
                 continue
             if extension and item.suffix.lower() != extension.lower():
                 continue
@@ -501,7 +518,7 @@ def get_largest_files(path: str = "downloads", count: int = 10) -> str:
 
         files = []
         for item in search_path.rglob("*"):
-            if item.is_file():
+            if item.is_file() and _is_safe_path(item):
                 try:
                     files.append((item.stat().st_size, item))
                 except Exception:
@@ -526,6 +543,8 @@ def get_largest_files(path: str = "downloads", count: int = 10) -> str:
 def get_disk_usage(path: str = "home") -> str:
     try:
         target = _resolve_path(path)
+        if not _is_safe_path(target):
+            return f"Access denied: {target}"
         usage  = shutil.disk_usage(target)
         pct    = usage.used / usage.total * 100
         return (
@@ -551,13 +570,15 @@ def organize_desktop() -> str:
     }
 
     desktop = _get_desktop()
+    if not _is_safe_path(desktop):
+        return f"Access denied: {desktop}"
     moved, skipped = [], []
     journal: list[tuple[Path, Path]] = []   # (where it was, where it went)
 
     try:
         for item in desktop.iterdir():
             # Leave folders, hidden files and organize-folders untouched
-            if item.is_dir() or item.name.startswith("."):
+            if item.is_dir() or item.is_symlink() or item.name.startswith(".") or not _is_safe_path(item):
                 continue
             if item.name in {k for k in type_map}:
                 continue
@@ -569,10 +590,13 @@ def organize_desktop() -> str:
                     target_dir = desktop / folder
                     break
 
-            target_dir.mkdir(exist_ok=True)
             new_path = target_dir / item.name
+            if not _is_safe_path(new_path) or target_dir.is_symlink():
+                skipped.append(item.name)
+                continue
+            target_dir.mkdir(exist_ok=True)
 
-            if new_path.exists():
+            if new_path.exists() or new_path.is_symlink():
                 skipped.append(item.name)
                 continue
 
@@ -590,7 +614,8 @@ def organize_desktop() -> str:
                 restored = 0
                 for origin, moved_to in entries:
                     try:
-                        if moved_to.exists():
+                        if (moved_to.exists() and not origin.exists() and not origin.is_symlink()
+                                and _is_safe_path(origin) and _is_safe_path(moved_to)):
                             origin.parent.mkdir(parents=True, exist_ok=True)
                             shutil.move(str(moved_to), str(origin))
                             restored += 1
