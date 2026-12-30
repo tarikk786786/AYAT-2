@@ -140,7 +140,7 @@ def main():
         if key.lower() in {"all_proxy", "http_proxy", "https_proxy"}:
             env.pop(key)
     env.update(QT_QPA_PLATFORM="offscreen", COVERAGE_FILE=str(out / ".coverage"),
-               PYTHONIOENCODING="utf-8", CI="1")
+               PYTHONIOENCODING="utf-8", PYTHONFAULTHANDLER="1", CI="1")
     with tempfile.TemporaryDirectory(prefix="ayat-coverage-home-") as tmp:
         env.update(HOME=tmp, USERPROFILE=tmp, XDG_CONFIG_HOME=str(Path(tmp)/".config"))
 
