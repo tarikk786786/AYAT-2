@@ -110,8 +110,12 @@ def test_opt_in_router_is_in_real_fallback_and_events_are_metadata_only(config):
     from core import multi_brain as mb
     from core.event_bus import EVENT_BUS
     EVENT_BUS.clear()
+    from core import connection_settings
     config.update_config_values({"omniroute_model": "free/model",
                                  "provider_omniroute_api_key": "test-router-credential"})
+    with patch.object(connection_settings, "tool_execution_blocked", return_value=False):
+        result = connection_settings.save_service("omniroute", {"omniroute_free_model_confirmation": "free/model"})
+    assert result["ok"], result
     with patch("core.security_hub.is_emergency_stopped", return_value=False), \
          patch.object(mb, "select_provider_chain", return_value=[]), \
          patch.object(mb, "omniroute_chat", return_value={"ok": True, "provider": "omniroute", "text": "hi"} ) as chat:
