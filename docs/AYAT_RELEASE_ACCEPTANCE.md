@@ -3,11 +3,13 @@
 Scope: Windows-first AYAT-2, zero mandatory paid services, existing frontend, no mandatory offline LLM. This is a release checklist, not a declaration of production readiness.
 
 ## Verified in isolated tests
-- [x] 25 targeted stdlib regression tests passed on Python 3.12 (Linux; mocked hardware, network, subprocesses and dependencies).
+- [x] 32 targeted tests passed on Python 3.12 (Linux): 25 isolated regression tests and 7 real FastAPI in-process route tests with simulated controller/devices.
 - [x] Patched files compile in Python 3.12.
 - [x] Direct upstream merges fail closed; discovery no longer activates unpriced model candidates.
 - [x] Default setup does not download Playwright browser binaries; opt in with `python setup.py --with-browsers`.
 - [x] Piper repairs incomplete model/config pairs and retries failed catalogs. This is not checksum verification or audio quality validation.
+
+- [x] Dashboard one-time login, unauthorized access, command payload limits, bounded queue, emergency stop/resume, websocket stop and stopped phone-mic rejection tested in-process.
 
 ## Blocking release gates
 - [ ] Provenance and license review: root LICENSE is CC BY-NC 4.0 (FatihMakes). Do not represent it as unrestricted open source or relicense without rights. Resolve before a strictly FOSS distribution.
@@ -28,6 +30,8 @@ From the repository root:
 py -3.12 -m unittest discover -s tests -p test_ayat_diagnostics_scheduler_regressions.py -v
 py -3.12 -m unittest discover -s tests -p test_discovery_piper_regressions.py -v
 py -3.12 -m unittest discover -s tests -p test_release_safety_regressions.py -v
+# With existing FastAPI/httpx/uvicorn/cryptography dependencies installed:
+py -3.12 -m unittest discover -s tests -p test_dashboard_ingress_regressions.py -v
 ```
 
-These tests do not start AYAT or verify Windows packaging. The full test suite and Windows executable remain pending. Keep the pull request draft until the relevant acceptance gates have evidence.
+These tests do not start AYAT or verify Windows packaging. The full test suite and Windows executable remain pending. Canonical development branch is main; do not publish a production release until the relevant acceptance gates have evidence.
