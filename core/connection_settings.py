@@ -12,7 +12,8 @@ SERVICES = {
         ("omniroute_port", "Loopback port (default 20128)", ""),
         ("omniroute_model", "Owner-selected model alias", ""),
         ("provider_omniroute_api_key", "Router-issued client key", ""),
-    ), "Only enable a trusted localhost router with free routes configured. Text may be forwarded upstream, where quotas and costs apply. Model discovery does not prove a free or available completion."),
+        ("omniroute_free_model_confirmation", "Repeat model alias after confirming free-only upstream and no paid fallback", ""),
+    ), "Use a trusted localhost router. Disable paid upstream routes/fallbacks and verify account spending controls, then repeat the exact alias. Changing port, key or alias clears confirmation. Catalog discovery does not prove pricing or completion availability."),
     "activepieces": ("Activepieces / connectors", (
         ("activepieces_url", "Server URL (optional)", "http"),
         ("activepieces_mcp_url", "MCP endpoint URL", "http"),
@@ -70,10 +71,12 @@ def save_service(service: str, values: dict[str, str]) -> dict:
         return {"ok": False, "error": "Unknown configuration field."}
     updates = {}
     for key, value in values.items():
+        if not isinstance(value, str):
+            return {"ok": False, "error": "Configuration values must be text."}
         value = value.strip()
         if not value:
             continue  # blank keeps an existing entry; disconnect explicitly clears
-        if key == "omniroute_port" and (not value.isascii() or not value.isdecimal()
+        if key == "omniroute_port" and (not 1 <= len(value) <= 5 or not value.isascii() or not value.isdecimal()
                                          or not 1024 <= int(value) <= 65535):
             return {"ok": False, "error": "Enter loopback port 1024-65535."}
         if key == "omniroute_model":
@@ -86,6 +89,18 @@ def save_service(service: str, values: dict[str, str]) -> dict:
     if not updates:
         return {"ok": False, "error": "Enter at least one value."}
     try:
+        if service == "omniroute":
+            from core.multi_brain import _owner_router_binding, _router_confirmation
+            confirmation = updates.pop("omniroute_free_model_confirmation", "")
+            previous = load_api_keys()
+            effective = {**previous, **updates}
+            route = _owner_router_binding(effective)
+            if confirmation:
+                if not route or confirmation != route[0]:
+                    return {"ok": False, "error": "Save a valid port/key and repeat the exact alias after verifying free-only routing."}
+                updates["omniroute_free_model_confirmation"] = _router_confirmation(route)
+            elif any(previous.get(key) != value for key, value in updates.items()):
+                updates["omniroute_free_model_confirmation"] = ""
         update_config_values(updates)
     except (RuntimeError, OSError):
         return {"ok": False, "error": "Secure settings storage failed; previous configuration retained."}
@@ -114,15 +129,18 @@ def check_service(service: str) -> dict:
         return {"ok": False, "status": "emergency_stopped"}
     try:
         if service == "omniroute":
-            from core.multi_brain import omniroute_discover, configured_omniroute_model
-            model = configured_omniroute_model()
-            if not model:
+            from core.multi_brain import omniroute_discover, _configured_omniroute_route
+            route = _configured_omniroute_route(require_free=False)
+            if not route:
                 return {"ok": False, "status": "not_configured"}
-            r = omniroute_discover()
+            model, port, key = route
+            r = omniroute_discover(port=port, client_key=key)
             models = r.get("models") or []
             verified = bool(r.get("ok") and model in models)
             return {"ok": verified, "status": "model_list_verified" if verified else "not_verified",
-                    "model_count": len(models), "note": "Catalog verification only; test a text turn separately."}
+                    "model_count": len(models),
+                    "free_route_confirmed": _configured_omniroute_route() == route,
+                    "note": "Catalog only; owner confirmation is not a billing certificate. No text prompt sent."}
         if service == "activepieces":
             from core.activepieces_gateway import get_gateway_status
             r = get_gateway_status()

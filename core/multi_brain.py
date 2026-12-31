@@ -215,26 +215,35 @@ def _get_shared_http_client() -> httpx.Client:
 
 
 def _record_stat(provider_id: str, ok: bool, latency_ms: float, model: str = "") -> None:
-    with _lock:
-        data = {}
-        try:
-            if STATS_FILE.exists():
-                data = json.loads(STATS_FILE.read_text(encoding="utf-8"))
-        except Exception:
+    try:
+        with _lock:
             data = {}
-        st = data.get(provider_id, {"calls": 0, "ok": 0, "fail": 0, "last_ms": 0.0, "model": ""})
-        st["calls"] += 1
-        if ok:
-            st["ok"] += 1
-        else:
-            st["fail"] += 1
-        st["last_ms"] = round(latency_ms, 1)
-        if model:
-            st["model"] = model
-        st["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
-        data[provider_id] = st
-        STATS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        STATS_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            try:
+                if STATS_FILE.exists():
+                    data = json.loads(STATS_FILE.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                data = {}
+            if not isinstance(data, dict):
+                data = {}
+            st = data.get(provider_id)
+            if not isinstance(st, dict):
+                st = {}
+            for name in ("calls", "ok", "fail"):
+                if type(st.get(name)) is not int or st[name] < 0:
+                    st[name] = 0
+            st["calls"] += 1
+            st["ok" if ok else "fail"] += 1
+            st["last_ms"] = round(latency_ms, 1)
+            if model:
+                st["model"] = model
+            st["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            data[provider_id] = st
+            STATS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            STATS_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except (OSError, ValueError, TypeError):
+        # Best-effort diagnostics are not an inference outcome. Do not retry
+        # an otherwise successful completion because the stats disk failed.
+        print("[MultiBrain] Provider statistics unavailable; request outcome unchanged.")
 
 
 def get_brain_dashboard() -> dict[str, Any]:
@@ -244,6 +253,8 @@ def get_brain_dashboard() -> dict[str, Any]:
             stats = json.loads(STATS_FILE.read_text(encoding="utf-8"))
     except Exception:
         pass
+    if not isinstance(stats, dict):
+        stats = {}
     rows = []
     for pid, meta in PROVIDERS.items():
         keys = _get_keys(pid)
@@ -255,16 +266,22 @@ def get_brain_dashboard() -> dict[str, Any]:
             "key_count": len(keys),
             "default_model": configured_omniroute_model() if pid == "omniroute" else meta["default_model"],
             "free_or_local": meta["free_or_local"],
+            "free_route_confirmed": bool(configured_omniroute_model()) if pid == "omniroute" else False,
             "caps": list(meta["caps"]),
             "stats": stats.get(pid, {}),
         })
-    return {"providers": rows, "task_routing": {k: list(v) for k, v in TASK_ROUTING.items()}}
+    return {"providers": rows, "task_routing": {
+        task: [pid for pid in order if _direct_route_eligible(pid, task)]
+        for task, order in TASK_ROUTING.items()
+    }}
 
 
 def discover_provider_models(provider_id: str, timeout: float = 6.0) -> dict[str, Any]:
     meta = PROVIDERS.get(provider_id)
     if not meta:
         return {"ok": False, "error": f"Unknown provider: {provider_id}"}
+    if provider_id == "ollama":
+        return {"ok": False, "error": "Ollama is disabled by the current Windows release policy."}
     if provider_id == "gemini":
         from core.upgrader import discover_and_upgrade_models
         return discover_and_upgrade_models()
@@ -317,31 +334,74 @@ def _shared_system_prompt() -> str:
     )
 
 
+def _direct_route_eligible(provider_id: str, task_type: str) -> bool:
+    """Static admission only; credentials do not prove live account billing."""
+    meta = PROVIDERS.get(provider_id) or {}
+    if task_type == "offline" or provider_id in ("ollama", "sarvam", "omniroute"):
+        return False
+    if not meta.get("free_or_local"):
+        return False
+    if provider_id == "openrouter":
+        model = meta.get("default_model")
+        return isinstance(model, str) and model.endswith(":free")
+    return True
+
+
 def select_provider_chain(task_type: str = "reasoning") -> list[str]:
     order = TASK_ROUTING.get(task_type, TASK_ROUTING["reasoning"])
     now = time.monotonic()
-    usable: list[str] = []
-    for pid in order:
-        if _cooldowns.get(pid, 0.0) > now:
-            continue
-        # Do not silently select paid-only connectors or probe a local model
-        # that the user has not requested. Explicit provider preference remains
-        # available for existing installations.
-        if not PROVIDERS[pid].get("free_or_local"):
-            continue
-        if pid == "ollama":
-            if task_type == "offline":
-                usable.append(pid)
-        elif _get_keys(pid):
-            usable.append(pid)
-    return usable
+    return [pid for pid in order
+            if _direct_route_eligible(pid, task_type)
+            and _cooldowns.get(pid, 0.0) <= now
+            and _get_keys(pid)]
 
 
-def configured_omniroute_model() -> str:
-    """No inferred model or automatic activation from an environment key."""
+def _owner_router_binding(cfg: dict) -> tuple[str, int, str] | None:
+    """Only a saved model, local port and router-issued key can be authorized."""
+    model = cfg.get("omniroute_model")
+    port = cfg.get("omniroute_port") or "20128"
+    key = cfg.get("provider_omniroute_api_key")
+    if not isinstance(model, str) or not _ROUTABLE_MODEL_RE.fullmatch(model):
+        return None
+    if type(port) is int:
+        port = str(port)
+    if not isinstance(port, str) or not 1 <= len(port) <= 5 or not port.isascii() or not port.isdecimal():
+        return None
+    port = int(port)
+    if not 1024 <= port <= 65535:
+        return None
+    if not isinstance(key, str) or not 9 <= len(key) <= 512 or any(not 0x21 <= ord(c) <= 0x7e for c in key):
+        return None
+    return model, port, key
+
+
+def _router_confirmation(binding: tuple[str, int, str]) -> str:
+    """Bind an owner's free-only attestation to one exact saved route."""
+    # The confirmation is a local configuration fingerprint, not a provider
+    # price certificate or a replacement for account spending controls.
+    return hashlib.sha256(json.dumps(binding, ensure_ascii=True).encode("utf-8")).hexdigest()
+
+
+def _configured_omniroute_route(*, require_free: bool = True) -> tuple[str, int, str] | None:
     from memory.config_manager import load_api_keys
-    model = str(load_api_keys().get("omniroute_model") or "").strip()
-    return model if _ROUTABLE_MODEL_RE.fullmatch(model) and _get_keys("omniroute") else ""
+    try:
+        cfg = load_api_keys()
+        if not isinstance(cfg, dict):
+            return None
+        route = _owner_router_binding(cfg)
+        if route is None:
+            return None
+        if require_free and cfg.get("omniroute_free_model_confirmation") != _router_confirmation(route):
+            return None
+        return route
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return None
+
+
+def configured_omniroute_model(*, require_free: bool = True) -> str:
+    """Do not activate an unconfirmed model or an environment-only route."""
+    route = _configured_omniroute_route(require_free=require_free)
+    return route[0] if route else ""
 
 
 def chat_with_fallback(
@@ -368,7 +428,8 @@ def chat_with_fallback(
     if is_emergency_stopped():
         emit("FAILED", "Emergency stop active")
         return {"ok": False, "error": "Emergency stop active"}
-    router_model = configured_omniroute_model() if not images and task_type not in ("offline", "vision", "voice") else ""
+    router_route = _configured_omniroute_route() if not images and task_type not in ("offline", "vision", "voice") else None
+    router_model = router_route[0] if router_route else ""
     use_cache = bool(use_cache and not router_model and not images and not plan_turn(prompt).fresh
                      and not excluded_providers and not preferred)
     sys_prompt = _shared_system_prompt() + "\n" + ACCURACY_POLICY
@@ -390,12 +451,17 @@ def chat_with_fallback(
         _tls.active_providers = active_set
     excluded = set(excluded_providers or ()) | active_set
 
-    chain = [p for p in select_provider_chain(task_type) if p != "sarvam" and p not in excluded]
+    chain = [p for p in select_provider_chain(task_type)
+             if _direct_route_eligible(p, task_type) and p not in excluded]
     if router_model and "omniroute" not in excluded and _cooldowns.get("omniroute", 0) <= time.monotonic():
         chain.insert(0, "omniroute")
-    if preferred and preferred in PROVIDERS and preferred not in excluded and preferred != "sarvam" and (preferred != "omniroute" or router_model):
-        if _cooldowns.get(preferred, 0) <= time.monotonic() and (_next_key(preferred) or preferred == "ollama"):
+    if preferred and preferred not in excluded:
+        eligible = ((preferred == "omniroute" and bool(router_route))
+                    or (_direct_route_eligible(preferred, task_type) and bool(_get_keys(preferred))))
+        if eligible and _cooldowns.get(preferred, 0) <= time.monotonic():
             chain = [preferred] + [p for p in chain if p != preferred]
+        elif preferred in PROVIDERS and not eligible:
+            emit("RECOVERING", "Preferred route excluded by current routing policy")
     if images:
         # The Gemini text SDK path below does not forward images. Never silently
         # downgrade to text-only or pretend an image was seen.
@@ -429,7 +495,11 @@ def chat_with_fallback(
         t0 = time.perf_counter()
         try:
             if pid == "omniroute":
-                r = omniroute_chat(prompt, router_model, system_prompt=sys_prompt, timeout=rem_timeout)
+                if not router_route or _configured_omniroute_route() != router_route:
+                    errors.append("omniroute: configured free-only route changed")
+                    continue
+                r = omniroute_chat(prompt, router_model, port=router_route[1], client_key=router_route[2],
+                                   system_prompt=sys_prompt, timeout=rem_timeout)
                 if r.get("ok"):
                     emit("COMPLETED", "OmniRoute returned a text response")
                     return {**r, "model": router_model, "cached": False}
@@ -463,8 +533,13 @@ def chat_with_fallback(
                     _record_stat("gemini", False, (time.perf_counter() - t0) * 1000)
                 continue
 
+            if not _direct_route_eligible(pid, task_type):
+                continue
             meta = PROVIDERS[pid]
             key = _next_key(pid)
+            if not key:
+                errors.append(f"{pid}: credential unavailable")
+                continue
             headers = {"Content-Type": "application/json"}
             if key:
                 headers["Authorization"] = f"Bearer {key}"
@@ -682,6 +757,11 @@ def omniroute_chat(
         return {"ok": False, "error": "Emergency stop active"}
     if not isinstance(model, str) or not _ROUTABLE_MODEL_RE.fullmatch(model):
         return {"ok": False, "error": "Invalid OmniRoute model ID."}
+    if port is None and client_key is None:
+        route = _configured_omniroute_route()
+        if not route or model != route[0]:
+            return {"ok": False, "error": "Confirm the exact free-only router route before sending a prompt."}
+        _, port, client_key = route
     try:
         p, key = _omniroute_config(port, client_key)
     except ValueError as exc:
