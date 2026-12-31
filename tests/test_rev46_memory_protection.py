@@ -75,7 +75,8 @@ class MemoryProtectionTests(unittest.TestCase):
         self.path.write_text('{"notes":{"old":"fixture archived secret"}}', encoding="utf-8")
         result = backups.create_backup()
         self.assertTrue(result["ok"], result)
-        with zipfile.ZipFile(result["path"]) as zf:
+        with backups.open_backup(result["path"]) as (zf, authenticated):
+            self.assertTrue(authenticated)
             raw = zf.read("memory/long_term.json")
         self.assertNotIn(b"fixture archived secret", raw)
         memory.remember("new", "new")
@@ -99,7 +100,7 @@ class MemoryProtectionTests(unittest.TestCase):
                 zf.writestr(name, data)
             zf.writestr("manifest.json", json.dumps({"files": {name: hashlib.sha256(data).hexdigest() for name, data in entries.items()}}))
         before = self.path.read_bytes()
-        result = backups.restore_backup(archive)
+        result = backups.restore_backup(archive, allow_legacy=True)
         self.assertFalse(result["ok"], result)
         self.assertEqual(target.read_text(), '{"mode":"old"}')
         self.assertEqual(self.path.read_bytes(), before)
