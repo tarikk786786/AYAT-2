@@ -90,3 +90,24 @@ memory/*.db-*
 .coverage.*
 qa-coverage/
 htmlcov/
+
+# Atomic memory staging files may remain after abrupt process termination.
+memory/.long_term.json.*.tmp
+
+# Persistent cross-process memory lock (never delete while AYAT is running).
+memory/.long_term.json.lock
+
+# Local biometric protection lock and crash-time staging files.
+config/.owner_voiceprint.json.lock
+config/.owner_voiceprint.json.*.tmp
+*.ayatportable
+
+# Persistent protected personality settings transaction lock and staging.
+config/.ayat_personality.json.lock
+config/.ayat_personality.json.*.tmp
+
+# Cooperative ordinary recovery locks and atomic rollback staging.
+config/.*.json.lock
+memory/.*.json.lock
+config/.*.json.*.tmp
+memory/.*.json.*.tmp

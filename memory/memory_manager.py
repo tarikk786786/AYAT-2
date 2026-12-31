@@ -1,8 +1,14 @@
 import json
+import hashlib
+import os
+import tempfile
+import time
+from contextlib import contextmanager
+from threading import local
 import re
 import unicodedata
 from datetime import datetime
-from threading import Lock
+from threading import RLock
 from pathlib import Path
 import sys
 
@@ -15,7 +21,7 @@ def get_base_dir() -> Path:
 
 BASE_DIR         = get_base_dir()
 MEMORY_PATH      = BASE_DIR / "memory" / "long_term.json"
-_lock            = Lock()
+_lock            = RLock()
 MAX_VALUE_LENGTH = 380
 
 # ── Why there are two very different numbers here ────────────────────────────
@@ -55,22 +61,269 @@ def _empty_memory() -> dict:
         "notes":         {},
     }
 
-def load_memory() -> dict:
-    if not MEMORY_PATH.exists():
-        return _empty_memory()
+class MemoryStoreError(RuntimeError):
+    """Memory cannot be read or the snapshot is no longer current."""
+
+
+def _validate_memory(data):
+    if not isinstance(data, dict):
+        raise MemoryStoreError("Memory root is not an object; original preserved.")
+    for key in _empty_memory():
+        if key in data and not isinstance(data[key], dict):
+            raise MemoryStoreError("Memory category is invalid; original preserved.")
+    if "sessions" in data and not isinstance(data["sessions"], list):
+        raise MemoryStoreError("Memory sessions are invalid; original preserved.")
+    return data
+
+
+_FORMAT = "AYAT_MEMORY_PROTECTED_1"
+_PROTECTION_NAME = "personal_long_term_memory_v1"
+_MAX_FILE_BYTES = 8 * 1024 * 1024
+_LOCK_TIMEOUT_SECONDS = 5.0
+_held_locks = local()
+
+
+def _lock_path(path: Path) -> Path:
+    return path.with_name(f".{path.name}.lock")
+
+
+@contextmanager
+def _transaction(path: Path | None = None):
+    """Cooperative cross-process exclusion; the persistent lock is never deleted."""
+    path = Path(path if path is not None else MEMORY_PATH)
+    resolved = path.resolve()
+    key = os.path.normcase(str(resolved))
     with _lock:
+        held = getattr(_held_locks, "paths", None)
+        if held is None:
+            held = _held_locks.paths = set()
+        if key in held:
+            yield
+            return
         try:
-            data = json.loads(MEMORY_PATH.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                base = _empty_memory()
-                for key in base:
-                    if key not in data:
-                        data[key] = {}
-                return data
-            return _empty_memory()
-        except Exception as e:
-            print(f"[Memory] ⚠️ Load error: {e}")
-            return _empty_memory()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            stream = _lock_path(resolved).open("a+b")
+        except OSError as exc:
+            raise MemoryStoreError("Memory transaction lock unavailable.") from exc
+        with stream:
+            if stream.seek(0, os.SEEK_END) == 0:
+                stream.write(b"\0")
+                stream.flush()
+            deadline = time.monotonic() + _LOCK_TIMEOUT_SECONDS
+            while True:
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+                        stream.seek(0)
+                        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError as exc:
+                    if time.monotonic() >= deadline:
+                        raise MemoryStoreError("Memory transaction busy; retry later.") from exc
+                    time.sleep(0.025)
+            held.add(key)
+            try:
+                yield
+            finally:
+                held.remove(key)
+                if os.name == "nt":
+                    stream.seek(0)
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+
+
+def _parse_json(raw):
+    # Reject duplicate member names rather than silently losing a fact.
+    def unique(pairs):
+        data = {}
+        for key, value in pairs:
+            if key in data:
+                raise ValueError("duplicate memory member")
+            data[key] = value
+        return data
+    return json.loads(raw, object_pairs_hook=unique)
+
+
+def _decode_memory(raw: bytes) -> tuple[dict, bool]:
+    from core import secretstore
+    if len(raw) > _MAX_FILE_BYTES:
+        raise MemoryStoreError("Memory exceeds bounded storage size; original preserved.")
+    try:
+        obj = _parse_json(raw.decode("utf-8"))
+        protected = isinstance(obj, dict) and ("format" in obj or "payload" in obj)
+        if protected:
+            if set(obj) != {"format", "payload"} or obj["format"] != _FORMAT or not secretstore.is_protected(obj["payload"]):
+                raise MemoryStoreError("Memory protection envelope invalid; original preserved.")
+            payload = secretstore.reveal(obj["payload"], _PROTECTION_NAME, cache=False)
+            if not payload:
+                raise MemoryStoreError("Memory cannot be decrypted on this account; original preserved.")
+            obj = _parse_json(payload)
+        data = _validate_memory(obj)
+    except MemoryStoreError:
+        raise
+    except Exception as exc:
+        raise MemoryStoreError("Memory unreadable or protection unavailable; original preserved.") from exc
+    for key in _empty_memory():
+        data.setdefault(key, {})
+    return data, protected
+
+
+def _encode_memory(data: dict) -> bytes:
+    from core import secretstore
+    _validate_memory(data)
+    try:
+        plain = json.dumps(data, ensure_ascii=False, allow_nan=False)
+        protected = secretstore.protect(plain, _PROTECTION_NAME)
+        if not secretstore.is_protected(protected) or secretstore.reveal(protected, _PROTECTION_NAME, cache=False) != plain:
+            raise MemoryStoreError("Memory encryption unavailable; original preserved.")
+        raw = json.dumps({"format": _FORMAT, "payload": protected}, indent=2).encode("utf-8")
+        if len(raw) > _MAX_FILE_BYTES:
+            raise MemoryStoreError("Memory exceeds bounded storage size; original preserved.")
+        return raw
+    except MemoryStoreError:
+        raise
+    except Exception as exc:
+        raise MemoryStoreError("Memory encryption failed; original preserved.") from exc
+
+
+def _read_bytes(path: Path) -> bytes:
+    with path.open("rb") as stream:
+        raw = stream.read(_MAX_FILE_BYTES + 1)
+    if len(raw) > _MAX_FILE_BYTES:
+        raise MemoryStoreError("Memory exceeds bounded storage size; original preserved.")
+    return raw
+
+
+def _atomic_bytes(path: Path, raw: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _read_file_locked(path: Path) -> dict:
+    try:
+        raw = _read_bytes(path)
+    except FileNotFoundError:
+        return _empty_memory()
+    except OSError as exc:
+        raise MemoryStoreError("Memory unreadable; original preserved.") from exc
+    data, protected = _decode_memory(raw)
+    if not protected:
+        # No plaintext staging or extra plaintext migration copy. Original
+        # remains intact until verified protection is atomically published.
+        try:
+            _atomic_bytes(path, _encode_memory(data))
+        except OSError as exc:
+            raise MemoryStoreError("Memory migration failed; original preserved.") from exc
+    return data
+
+
+def _read_locked() -> dict:
+    return _read_file_locked(MEMORY_PATH)
+
+
+def read_memory_file(path: Path) -> dict:
+    """Strict read for approved consumers of this store format."""
+    path = Path(path)
+    with _transaction(path):
+        return _read_file_locked(path)
+
+
+def snapshot_memory_file(path: Path) -> bytes:
+    """A verified, protected archive snapshot under the same writer lock."""
+    path = Path(path)
+    with _transaction(path):
+        _read_file_locked(path)
+        return _read_bytes(path)
+
+
+def portable_memory_snapshot(path: Path) -> bytes:
+    """Strict snapshot for immediate encryption inside a portable archive.
+
+    Never write the returned plaintext to a separate file or a legacy ZIP.
+    """
+    path = Path(path)
+    with _transaction(path):
+        data = _read_file_locked(path)
+        raw = json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        if len(raw) > _MAX_FILE_BYTES:
+            raise MemoryStoreError("Portable memory exceeds bounded storage size.")
+        return raw
+
+
+def prepare_memory_restore(raw: bytes) -> bytes:
+    """Authenticate a backup before touching any destination; migrate legacy in RAM."""
+    data, protected = _decode_memory(raw)
+    return raw if protected else _encode_memory(data)
+
+
+def restore_memory_file(path: Path, protected: bytes, *, expected_sha: str | None) -> None:
+    """Replace only if memory has not changed since the pre-restore snapshot."""
+    path = Path(path)
+    _, encrypted = _decode_memory(protected)
+    if not encrypted:
+        raise MemoryStoreError("Restore requires a protected memory envelope.")
+    with _transaction(path):
+        try:
+            current = hashlib.sha256(_read_bytes(path)).hexdigest()
+        except FileNotFoundError:
+            current = None
+        if current != expected_sha:
+            raise MemoryStoreError("Memory changed since recovery snapshot; restore cancelled.")
+        _atomic_bytes(path, protected)
+
+
+def _fingerprint(data: dict) -> str:
+    return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=True).encode("utf-8")).hexdigest()
+
+
+class _MemorySnapshot(dict):
+    """Preserve legacy dict API while detecting stale full-store saves."""
+    def __init__(self, data, fingerprint):
+        super().__init__(data)
+        self.fingerprint = fingerprint
+
+
+def load_memory() -> dict:
+    try:
+        with _transaction():
+            data = _read_locked()
+            return _MemorySnapshot(data, _fingerprint(data))
+    except (MemoryStoreError, OSError):
+        print("[Memory] Store unreadable; memory unavailable. Original preserved.")
+        return _MemorySnapshot(_empty_memory(), None)
+
+
+def _write_locked(data: dict) -> None:
+    """Commit authenticated protection or preserve original bytes."""
+    _atomic_bytes(MEMORY_PATH, _encode_memory(data))
+
+
+def mutate_memory(mutator):
+    """Run a short local mutation against the latest store; no external work under the lock."""
+    with _transaction():
+        data = _read_locked()
+        before = _fingerprint(data)
+        result = mutator(data)
+        if _fingerprint(data) != before:
+            _write_locked(data)
+        return result
+
 
 def _all_entries(memory: dict) -> list[tuple]:
     entries = []
@@ -94,7 +347,7 @@ def set_trim_notifier(fn) -> None:
     _trim_notifier = fn
 
 
-def _trim_to_limit(memory: dict) -> dict:
+def _trim_to_limit(memory: dict, *, deferred: list | None = None) -> dict:
     if len(json.dumps(memory, ensure_ascii=False)) <= MEMORY_MAX_CHARS:
         return memory
     entries = _all_entries(memory)
@@ -105,7 +358,16 @@ def _trim_to_limit(memory: dict) -> dict:
             break
         del memory[cat][key]
         dropped.append(f"{cat}/{key}")
-        print(f"[Memory] 🗑️  Trimmed {cat}/{key}")
+    if deferred is not None:
+        deferred.extend(dropped)
+    else:
+        _notify_trim(dropped)
+    return memory
+
+
+def _notify_trim(dropped: list) -> None:
+    for key in dropped:
+        print(f"[Memory] 🗑️  Trimmed {key}")
     if dropped and _trim_notifier:
         try:
             _trim_notifier(
@@ -114,18 +376,24 @@ def _trim_to_limit(memory: dict) -> dict:
             )
         except Exception:
             pass
-    return memory
+    
+
+def _commit_trimmed_locked(memory: dict) -> None:
+    dropped = []
+    _write_locked(_trim_to_limit(memory, deferred=dropped))
+    _notify_trim(dropped)
+
 
 def save_memory(memory: dict) -> None:
     if not isinstance(memory, dict):
         return
-    memory = _trim_to_limit(memory)
-    MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with _lock:
-        MEMORY_PATH.write_text(
-            json.dumps(memory, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+    with _transaction():
+        current = _read_locked()
+        if isinstance(memory, _MemorySnapshot) and memory.fingerprint != _fingerprint(current):
+            raise MemoryStoreError("Memory changed or was unreadable; refresh and retry.")
+        _commit_trimmed_locked(memory)
+        if isinstance(memory, _MemorySnapshot):
+            memory.fingerprint = _fingerprint(_read_locked())
 
 
 def _truncate_value(val: str) -> str:
@@ -160,11 +428,12 @@ def _recursive_update(target: dict, updates: dict) -> bool:
 def update_memory(memory_update: dict) -> dict:
     if not isinstance(memory_update, dict) or not memory_update:
         return load_memory()
-    memory = load_memory()
-    if _recursive_update(memory, memory_update):
-        save_memory(memory)
-        print(f"[Memory] 💾 Saved: {list(memory_update.keys())}")
-    return memory
+    with _transaction():
+        memory = _read_locked()
+        if _recursive_update(memory, memory_update):
+            _commit_trimmed_locked(memory)
+            print(f"[Memory] 💾 Saved: {list(memory_update.keys())}")
+        return _MemorySnapshot(memory, _fingerprint(memory))
 
 def _entry_value(entry) -> str:
     """Accept both the {'value': ..., 'updated': ...} shape and a bare string,
@@ -431,56 +700,63 @@ def remember(key: str, value: str, category: str = "notes") -> str:
 
 def deduplicate_memory() -> dict[str, int]:
     """Remove duplicate normalized keys/values inside each memory category, keeping newest."""
-    memory = load_memory()
-    removed = 0
-    for cat in ("identity", "preferences", "projects", "relationships", "wishes", "notes"):
-        items = memory.get(cat)
-        if not isinstance(items, dict):
-            continue
-        seen_vals: dict[str, tuple[str, str]] = {}
-        to_delete: list[str] = []
-        for key, entry in list(items.items()):
-            if not isinstance(entry, dict) or not str(entry.get("value", "")).strip():
-                to_delete.append(key)
+    with _transaction():
+        memory = _read_locked()
+        removed = 0
+        for cat in ("identity", "preferences", "projects", "relationships", "wishes", "notes"):
+            items = memory.get(cat)
+            if not isinstance(items, dict):
                 continue
-            norm_val = re.sub(r"\s+", " ", str(entry["value"]).strip().lower())
-            upd = str(entry.get("updated") or "0000-00-00")
-            if norm_val in seen_vals:
-                prev_key, prev_upd = seen_vals[norm_val]
-                if upd > prev_upd:
-                    to_delete.append(prev_key)
-                    seen_vals[norm_val] = (key, upd)
-                else:
+            seen_vals: dict[str, tuple[str, str]] = {}
+            to_delete: list[str] = []
+            for key, entry in list(items.items()):
+                value = _entry_value(entry)
+                if not value.strip():
                     to_delete.append(key)
-            else:
-                seen_vals[norm_val] = (key, upd)
-        for k in to_delete:
-            if k in items:
-                del items[k]
-                removed += 1
-    if removed:
-        save_memory(memory)
-    return {"removed_duplicates": removed}
+                    continue
+                norm_val = re.sub(r"\s+", " ", value.strip().lower())
+                upd = str((entry.get("updated") if isinstance(entry, dict) else None) or "0000-00-00")
+                if norm_val in seen_vals:
+                    prev_key, prev_upd = seen_vals[norm_val]
+                    if upd > prev_upd:
+                        to_delete.append(prev_key)
+                        seen_vals[norm_val] = (key, upd)
+                    else:
+                        to_delete.append(key)
+                else:
+                    seen_vals[norm_val] = (key, upd)
+            for k in to_delete:
+                if k in items:
+                    del items[k]
+                    removed += 1
+        if removed:
+            _commit_trimmed_locked(memory)
+        return {"removed_duplicates": removed}
 
 
-def export_memory(dest_path: str | Path | None = None) -> str:
-    """Export all long-term memories to a JSON file in exports/ or dest_path."""
-    memory = load_memory()
-    out = Path(dest_path) if dest_path else (BASE_DIR / "exports" / f"ayat_memory_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(memory, indent=2, ensure_ascii=False), encoding="utf-8")
-    return str(out)
+def export_memory(dest_path: str | Path | None = None, *, plaintext: bool = False) -> str:
+    """Protected export by default; explicitly requested plaintext is not encrypted."""
+    with _transaction():
+        memory = _read_locked()
+        out = Path(dest_path) if dest_path else (BASE_DIR / "exports" / f"ayat_memory_{datetime.now().strftime('%Y%m%d_%H%M%S')}.ayatmem.json")
+        for reserved in (MEMORY_PATH, _lock_path(MEMORY_PATH)):
+            if out.resolve() == reserved.resolve() or (out.exists() and reserved.exists() and os.path.samefile(out, reserved)):
+                raise ValueError("Export destination must not be the live store or transaction lock.")
+        raw = json.dumps(memory, indent=2, ensure_ascii=False).encode("utf-8") if plaintext else _encode_memory(memory)
+        _atomic_bytes(out, raw)
+        return str(out)
 
 
 def forget(key: str, category: str = "notes") -> str:
-    memory = load_memory()
-    cat    = memory.get(category, {})
-    if key in cat:
-        del cat[key]
-        memory[category] = cat
-        save_memory(memory)
-        return f"Forgotten: {category}/{key}"
-    return f"Not found: {category}/{key}"
+    with _transaction():
+        memory = _read_locked()
+        cat    = memory.get(category, {})
+        if isinstance(cat, dict) and key in cat:
+            del cat[key]
+            memory[category] = cat
+            _commit_trimmed_locked(memory)
+            return f"Forgotten: {category}/{key}"
+        return f"Not found: {category}/{key}"
 
 
 forget_memory = forget
@@ -496,25 +772,19 @@ def save_session_summary(summary: str, language: str = "") -> None:
     summary = (summary or "").strip()
     if not summary:
         return
-    memory   = load_memory()
-    sessions = memory.get("sessions", [])
-    if not isinstance(sessions, list):
-        sessions = []
-    entry: dict = {
-        "date":    datetime.now().strftime("%Y-%m-%d"),
-        "summary": summary[:280],
-    }
-    if language:
-        entry["language"] = language
-    sessions.append(entry)
-    memory["sessions"] = sessions[-_SESSION_MAX:]
-    with _lock:
-        MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-        MEMORY_PATH.write_text(
-            json.dumps(memory, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
-    print(f"[Memory] 📝 Session saved ({entry['date']}): {summary[:60]}…")
+    with _transaction():
+        memory = _read_locked()
+        sessions = memory.get("sessions", [])
+        entry: dict = {
+            "date": datetime.now().strftime("%Y-%m-%d"),
+            "summary": summary[:280],
+        }
+        if language:
+            entry["language"] = language
+        sessions.append(entry)
+        memory["sessions"] = sessions[-_SESSION_MAX:]
+        _write_locked(memory)
+    print(f"[Memory] Session saved ({entry['date']}).")
 
 
 def pop_last_session() -> dict | None:
@@ -522,21 +792,12 @@ def pop_last_session() -> dict | None:
     Return AND remove the most recent session entry.
     Calling this consumes the entry so it is never repeated in future briefings.
     """
-    with _lock:
-        if not MEMORY_PATH.exists():
+    with _transaction():
+        memory = _read_locked()
+        sessions = memory.get("sessions", [])
+        if not sessions:
             return None
-        try:
-            memory   = json.loads(MEMORY_PATH.read_text(encoding="utf-8"))
-            sessions = memory.get("sessions", [])
-            if not isinstance(sessions, list) or not sessions:
-                return None
-            entry = sessions.pop()          # remove the last entry
-            memory["sessions"] = sessions
-            MEMORY_PATH.write_text(
-                json.dumps(memory, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
-            return entry
-        except Exception as e:
-            print(f"[Memory] ⚠️ pop_last_session error: {e}")
-            return None
+        entry = sessions.pop()
+        memory["sessions"] = sessions
+        _write_locked(memory)
+        return entry

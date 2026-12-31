@@ -81,6 +81,7 @@ _VAD_SILENCE_MS = 700      # quiet for this long after speech = the turn ended
 _VAD_MIN_SPEECH_MS = 250   # shorter than this is a cough, a click, a door
 _VAD_MAX_TURN_S = 30.0     # a runaway stream is flushed rather than kept for ever
 _VAD_FLOOR_MARGIN = 3.5    # speech is this many times the measured noise floor
+_MAX_PCM_BYTES = 16_000 * 2 * int(_VAD_MAX_TURN_S)
 _VAD_ABSOLUTE_MIN = 0.006  # ...and never below this, so a silent room's own
                            # floor of near-zero cannot make hiss into speech
 
@@ -125,7 +126,7 @@ class PipelineEngine:
     """STT -> LLM -> TTS, wearing the Live session's interface."""
 
     def __init__(self, llm, stt=None, tts=None, *, config=None,
-                 log=None, history_chars: int = _DEFAULT_HISTORY_CHARS):
+                 log=None, history_chars: int = _DEFAULT_HISTORY_CHARS, mic_allowed=None):
         self._llm = llm
         self._stt = stt
         self._tts = tts
@@ -163,6 +164,9 @@ class PipelineEngine:
         self._gen: Optional[asyncio.Task] = None
         self._stt_job: Optional[asyncio.Task] = None
         self._stt_lock = asyncio.Lock()
+        self._pending_stt: Optional[bytes] = None
+        self._mic_allowed = mic_allowed
+        self._mic_epoch = 0
         self._closed = False
         # Tool calls handed out and not yet answered. A model that emits two
         # calls in one turn must have BOTH answered before the next generation,
@@ -273,9 +277,13 @@ class PipelineEngine:
         configured the bytes are dropped rather than accumulated, so text-only
         operation does not grow a buffer nobody will ever read.
         """
-        if self._stt is None or self._closed:
+        if self._stt is None or self._closed or not self._check_microphone():
             return
         data = _pcm_of(audio)
+        if not data:
+            return
+        # Do not retain more than one turn even if the final packet is large.
+        data = data[:max(0, _MAX_PCM_BYTES - self._mic_bytes)]
         if not data:
             return
         self._mic.append(data)
@@ -311,15 +319,16 @@ class PipelineEngine:
         threshold = max(self._vad_floor * _VAD_FLOOR_MARGIN, _VAD_ABSOLUTE_MIN)
 
         max_bytes = int(_a.MIC_RATE * _VAD_MAX_TURN_S) * _a.SAMPLE_WIDTH
-        if self._mic_bytes >= max_bytes:
-            self._schedule_transcription()
-            return
-
         if rms >= threshold:
             self._vad_speech_ms += ms
             self._vad_quiet_ms = 0.0
             if self._vad_speech_ms >= _VAD_MIN_SPEECH_MS:
                 self._vad_started = True
+            if self._mic_bytes >= max_bytes:
+                if self._vad_started:
+                    self._schedule_transcription()
+                else:
+                    self.discard_microphone()
             return
 
         if not self._vad_started:
@@ -327,25 +336,59 @@ class PipelineEngine:
             # a buffer that will be transcribed as silence — keep only enough to
             # carry the leading consonant of whatever comes next.
             keep = int(_a.MIC_RATE * 0.3) * _a.SAMPLE_WIDTH
-            while self._mic_bytes > keep and len(self._mic) > 1:
-                self._mic_bytes -= len(self._mic.pop(0))
+            while self._mic_bytes > keep:
+                excess = self._mic_bytes - keep
+                if len(self._mic[0]) <= excess:
+                    self._mic_bytes -= len(self._mic.pop(0))
+                else:
+                    self._mic[0] = self._mic[0][excess:]
+                    self._mic_bytes -= excess
             self._vad_speech_ms = 0.0
             return
 
         self._vad_quiet_ms += ms
-        if self._vad_quiet_ms >= _VAD_SILENCE_MS:
+        if self._vad_quiet_ms >= _VAD_SILENCE_MS or self._mic_bytes >= max_bytes:
             self._schedule_transcription()
 
+    def discard_microphone(self) -> None:
+        """Discard retained speech and invalidate any recognition already in flight."""
+        self._mic, self._mic_bytes = [], 0
+        self._pending_stt = None
+        self._mic_epoch += 1
+        self._reset_vad()
+
+    def _check_microphone(self) -> bool:
+        try:
+            allowed = self._mic_allowed is None or bool(self._mic_allowed())
+        except Exception:
+            allowed = False
+        if not allowed:
+            self.discard_microphone()
+        return allowed
+
     def _schedule_transcription(self) -> None:
-        # Snap the utterance now; do not hold the realtime microphone sender
-        # hostage to a slow STT provider. Only one automatic job is admitted.
+        # One worker, one bounded waiting utterance. Preserve the latest full
+        # phrase when the recognizer is still processing the previous one.
         pcm = b"".join(self._mic)
         self._mic, self._mic_bytes = [], 0
         self._reset_vad()
-        if self._stt_job and not self._stt_job.done():
-            self._log("SYS: Speech recognition still busy; please repeat the last phrase.")
+        if not pcm or self._closed or not self._check_microphone():
             return
-        self._stt_job = asyncio.create_task(self._transcribe_pcm(pcm, 16000))
+        if self._stt_job and not self._stt_job.done():
+            if self._pending_stt is not None:
+                self._log("SYS: Speech recognition busy; an older waiting phrase was replaced.")
+            self._pending_stt = pcm
+            return
+        self._stt_job = asyncio.create_task(self._drain_speech(pcm, self._mic_epoch))
+
+    async def _drain_speech(self, pcm: bytes, epoch: int) -> None:
+        while not self._closed:
+            if epoch == self._mic_epoch and self._check_microphone():
+                await self._transcribe_pcm(pcm, 16000)
+            if self._pending_stt is None:
+                return
+            pcm, self._pending_stt = self._pending_stt, None
+            epoch = self._mic_epoch
 
     def _reset_vad(self) -> None:
         self._vad_speech_ms = 0.0
@@ -421,6 +464,7 @@ class PipelineEngine:
 
     async def close(self) -> None:
         self._closed = True
+        self.discard_microphone()
         jobs = [job for job in (self._gen, self._stt_job) if job and not job.done()]
         for job in jobs:
             job.cancel()
@@ -498,7 +542,7 @@ class PipelineEngine:
         self._gen = asyncio.create_task(self._generate())
 
     async def _generate(self) -> None:
-        said: list[str] = []
+        visible_parts: list[str] = []
         calls: list[FunctionCall] = []
         t0 = time.monotonic()
         first_word = None
@@ -517,6 +561,7 @@ class PipelineEngine:
                     visible = thinking.feed(ev["text"])
                     if visible and first_word is None:
                         first_word = time.monotonic() - t0
+                    visible_parts.append(visible)
                     pending += visible
                     # Emit and speak a SENTENCE at a time — never a fragment.
                     #
@@ -529,25 +574,27 @@ class PipelineEngine:
                     # at the first full stop instead of at the end of the reply.
                     ready, pending = _take_sentences(pending)
                     for sentence in ready:
-                        said.append(sentence)
                         await self._emit(Msg.said(sentence))
                         if voice_ok:
                             voice_ok = await self._speak(sentence)
                 if ev.get("tool_calls"):
                     calls.extend(ev["tool_calls"])
 
-            pending += thinking.flush()
+            tail = thinking.flush()
+            visible_parts.append(tail)
+            ready, pending = _take_sentences(pending + tail)
             if pending.strip():
-                said.append(pending.strip())
+                ready.append(pending.strip())
+            for sentence in ready:
                 if first_word is None:
                     first_word = time.monotonic() - t0
-                await self._emit(Msg.said(pending.strip()))
+                await self._emit(Msg.said(sentence))
                 if voice_ok:
-                    voice_ok = await self._speak(pending.strip())
+                    voice_ok = await self._speak(sentence)
             if thinking.hid:
                 self._timing["thought"] = thinking.hid
 
-            text = " ".join(said)
+            text = "".join(visible_parts).strip()
 
             # A prompt-mode model answers with JSON instead of a tool-call field.
             if not calls and self.caps.get("tool_format") == "prompt":
@@ -683,6 +730,8 @@ class PipelineEngine:
                         first = time.monotonic() - t0
                     total += len(pcm)
                     await self._emit(Msg.audio(pcm))
+            if not total:
+                raise RuntimeError("Speech provider returned no audio.")
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -828,19 +877,23 @@ class PipelineEngine:
         the engine should not be the thing guessing when someone stopped
         talking.
         """
-        if self._stt is None or not self._mic:
+        if self._closed or not self._check_microphone() or self._stt is None or not self._mic:
             return ""
         pcm, self._mic, self._mic_bytes = b"".join(self._mic), [], 0
         self._reset_vad()
         return await self._transcribe_pcm(pcm, sample_rate)
 
     async def _transcribe_pcm(self, pcm: bytes, sample_rate: int) -> str:
+        epoch = self._mic_epoch
         async with self._stt_lock:
+            if self._closed or epoch != self._mic_epoch or not self._check_microphone():
+                return ""
             return await self._recognize_pcm(pcm, sample_rate)
 
     async def _recognize_pcm(self, pcm: bytes, sample_rate: int) -> str:
-        if self._closed:
+        if self._closed or not self._check_microphone():
             return ""
+        epoch = self._mic_epoch
         from . import audio as _a
 
         self._timing = {"heard_s": _a.duration_s(pcm, sample_rate)}
@@ -851,7 +904,9 @@ class PipelineEngine:
             self._report("speech recognition", self._stt, e)
             return ""
         self._timing["stt"] = time.monotonic() - t0
-        if text and not self._closed:
+        if self._closed or epoch != self._mic_epoch or not self._check_microphone():
+            return ""
+        if text:
             # THIS is what the user said, and the only thing that should reach
             # the activity log as "You:". Emitted here rather than in
             # `send_client_content`, which is also how the app injects system
@@ -1028,27 +1083,34 @@ def _speakable(text: str) -> str:
     return re.sub(r"[ 	]{2,}", " ", cleaned).strip()
 
 
-def _take_sentences(buf: str) -> tuple:
-    """(complete sentences, whatever is left over).
+_MAX_SPEECH_CHARS = 320
 
-    Only complete ones are returned, so a sentence is never emitted twice and a
-    half-formed one is never spoken. A buffer that has grown long without any
-    punctuation at all — which happens, in several languages — is released at
-    the last space rather than held for ever."""
+
+def _take_sentences(buf: str) -> tuple:
+    """Return complete, bounded speech chunks and the unfinished remainder.
+
+    Prefer punctuation, then whitespace; hard-split an unusually long token
+    only when necessary. The exact model text is retained separately for
+    history and tool parsing, not reconstructed from speech chunks.
+    """
     out = []
-    while True:
-        m = _SENTENCE_END.search(buf)
-        if not m:
+    while buf:
+        # Bound both the sentence search and output size, even if a single
+        # provider event contains a very large punctuation-free response.
+        m = _SENTENCE_END.search(buf, 0, _MAX_SPEECH_CHARS)
+        if m:
+            cut = m.end()
+        elif len(buf) > _MAX_SPEECH_CHARS:
+            cut = max((i for i, ch in enumerate(buf[:_MAX_SPEECH_CHARS])
+                       if ch.isspace()), default=0)
+            if cut <= 0:
+                cut = _MAX_SPEECH_CHARS
+        else:
             break
-        piece = buf[:m.end()].strip()
+        piece = buf[:cut].strip()
         if piece:
             out.append(piece)
-        buf = buf[m.end():]
-    if len(buf) > 320:
-        cut = buf.rfind(" ", 0, 320)
-        if cut > 0:
-            out.append(buf[:cut].strip())
-            buf = buf[cut:].lstrip()
+        buf = buf[cut:].lstrip()
     return out, buf
 
 
@@ -1166,20 +1228,28 @@ def _pcm_of(audio: Any) -> bytes:
     if audio is None:
         return b""
     if isinstance(audio, (bytes, bytearray, memoryview)):
-        return bytes(audio)
-    if isinstance(audio, dict):
-        return bytes(audio.get("data") or b"")
-    data = getattr(audio, "data", None)          # types.Blob and anything like it
-    if isinstance(data, (bytes, bytearray, memoryview)):
-        return bytes(data)
+        data = audio
+    elif isinstance(audio, dict):
+        data = audio.get("data")
+    else:
+        data = getattr(audio, "data", None)
     if isinstance(data, str):
-        # Some SDK paths carry base64 rather than raw bytes.
+        # SDK paths may carry base64. Bound allocation before decoding and
+        # reject invalid encodings instead of silently fabricating PCM.
+        if len(data) > 4 * ((_MAX_PCM_BYTES + 2) // 3):
+            return b""
         import base64
         try:
-            return base64.b64decode(data)
-        except Exception:
+            data = base64.b64decode(data, validate=True)
+        except (ValueError, TypeError):
             return b""
-    return b""
+    if not isinstance(data, (bytes, bytearray, memoryview)):
+        return b""
+    size = data.nbytes if isinstance(data, memoryview) else len(data)
+    if size > _MAX_PCM_BYTES:
+        return b""
+    pcm = bytes(data)
+    return pcm[:len(pcm) - len(pcm) % 2]
 
 
 def _text_of(content: Any) -> str:

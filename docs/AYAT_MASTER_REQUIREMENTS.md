@@ -9,3 +9,5 @@
   - RSSHub (`core/nearby_alerts.py`) wired into the hyperlocal awareness pipeline (`Balasore / Baleshwar -> Odisha -> India`).
   - Official `mcp` SDK (`core/mcp_registry.py`) supporting STDIO and Streamable HTTP / SSE with `isError` propagation.
 - **Security**: `core/security_hub.py` (`is_emergency_stopped()`, `verify_brain_integrity()`, `wrap_untrusted()`, approval gates for consequential actions).
+
+- **Current release platform (Rev41): Windows x64 desktop only.** Windows-native PyQt6, DPAPI, Win32 and device acceptance are authoritative for release. Keep portable source paths for possible later support, but do not certify macOS/Linux as released platforms.

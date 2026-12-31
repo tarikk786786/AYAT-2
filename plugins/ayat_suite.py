@@ -261,7 +261,7 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
 
         if action == "brain_discover":
             from core.multi_brain import discover_provider_models
-            return json.dumps(discover_provider_models(query or "ollama"), ensure_ascii=False)[:1200]
+            return json.dumps(discover_provider_models(query or "omniroute"), ensure_ascii=False)[:1200]
 
         if action == "brain_chat":
             from core.multi_brain import chat_with_fallback

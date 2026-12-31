@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import ctypes
-import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -11,6 +10,9 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from core.brain_manifest import load_manifest, verify_sources  # noqa: E402
 PRIVATE_NAMES = {"api_keys.json", "long_term.json", "owner_voiceprint.json",
                  "permissions.json", "audit_log.jsonl", "knowledge_index.db",
                  ".env", "credentials.json", "token.json"}
@@ -29,16 +31,8 @@ def inspect_candidate(exe: Path) -> dict:
     manifest = payload / "config" / "brain_hashes.json"
     if not manifest.is_file():
         raise ValueError("Missing bundled integrity manifest")
-    hashes = json.loads(manifest.read_text(encoding="utf-8"))["hashes"]
-    expected_paths = {"main.py", "core/gemini.py", "core/llm_client.py", "core/tasks/brain.py",
-                      "core/tasks/engine.py", "providers/engine_pipeline.py"}
-    if set(hashes) != expected_paths:
-        raise ValueError("Protected source manifest does not cover the expected files")
-    integrity = {}
-    for rel, expected in hashes.items():
-        source = payload / rel
-        integrity[rel] = source.is_file() and (
-            hashlib.sha256(source.read_bytes().replace(b"\r\n", b"\n")).hexdigest() == expected)
+    hashes = load_manifest(payload, manifest)["hashes"]
+    integrity = {rel: row["ok"] for rel, row in verify_sources(payload, hashes).items()}
     files = [p for p in folder.rglob("*") if p.is_file()]
     private = [str(p.relative_to(folder)) for p in files if p.name.casefold() in PRIVATE_NAMES]
     return {"ok": all(integrity.values()) and not private, "launcher_bytes": exe.stat().st_size,
@@ -149,3 +143,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

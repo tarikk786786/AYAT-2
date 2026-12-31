@@ -149,6 +149,9 @@ def main() -> int:
 
     # Ensure empty runtime folders exist beside AYAT.exe without any user secrets
     out_app = stage / "AYAT"
+    if not (out_app / "AYAT.exe").is_file():
+        print("BUILD_FAILED: PyInstaller did not produce AYAT.exe")
+        return 1
     for sub in ("config", "memory", "logs", "exports", "backups"):
         (out_app / sub).mkdir(exist_ok=True)
     # Copy static dashboard & face_model.obj cleanly beside EXE for get_base_dir()
@@ -162,9 +165,6 @@ def main() -> int:
             dst_p.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src_p, dst_p)
 
-    if not (out_app / "AYAT.exe").is_file():
-        print("BUILD_FAILED: PyInstaller did not produce AYAT.exe")
-        return 1
     installed = dist_dir / "AYAT"
     if not installed.exists():
         out_app.rename(installed)

@@ -115,15 +115,23 @@ def _has_legacy_credentials(data: dict) -> bool:
 
 def _write_config(data: dict, path: Path | None = None) -> None:
     # Encrypt before creating a temp file; never leave cleartext in either file.
-    encoded = _encode_credentials(data)
-    path = CONFIG_FILE if path is None else path
+    encoded = _encoded_config_bytes(data)
+    _write_protected_config_bytes(CONFIG_FILE if path is None else path, encoded)
+
+
+def _encoded_config_bytes(data: dict) -> bytes:
+    return json.dumps(_encode_credentials(data), indent=4, ensure_ascii=False).encode("utf-8")
+
+
+def _write_protected_config_bytes(path: Path, encoded: bytes) -> None:
+    """Write already protected JSON using the regular settings atomic writer."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp",
                                 dir=path.parent)
     tmp = Path(name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(encoded, handle, indent=4, ensure_ascii=False)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(encoded)
             handle.flush()
             os.fsync(handle.fileno())
         for attempt in range(20):
@@ -861,3 +869,4 @@ def get_ui_look() -> dict:
 
 def save_ui_look(look: dict) -> None:
     _save_flag("ui_look", {k: look[k] for k in UI_LOOK_DEFAULTS if k in look})
+

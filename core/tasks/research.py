@@ -48,12 +48,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import unicodedata
 from urllib.parse import urldefrag
 
 from core import outcome
 from core.tasks.brain import NoModel
+from core.tasks.effects import checkpoint_cache, signature
 from core.tasks.engine import QUOTA_WAIT, trim_turns
 
 MAX_SUBQ = 8
@@ -343,6 +345,8 @@ class ResearchRunner:
                "stance": str(args.get("stance") or "supports")[:12], "date": str(args.get("date") or "")[:40]}
         with (self.wd / "findings.jsonl").open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
         self.e._event(self.tid, "finding", f"[{src['n']}] {claim}")
         reply = outcome.done("record_finding", source=src["n"], quote_check=support)
         if support == "unread":
@@ -457,6 +461,8 @@ Return ONLY a JSON object:
         began_s, began_r = self.used_s, int(sq.get("rounds") or 0)
 
         key = f"sq{sid}"
+        ledger = self.store.effect_ledger(self.tid)
+        ledger.assert_clean()
         turns = self.store.load_turns(self.tid, key)
         if not turns:
             others = "\n".join(f"  {s['id']}. {s['q']}" + ("  (done)" if s["status"] == "done" else "")
@@ -482,7 +488,7 @@ Investigate ONE question from the plan.
   recorded, or when searching only repeats what you have. Then call subquestion_done.
 - Only recorded findings reach the report. Do not write the report here.""")
         decls = self.tools.declarations() + [FINDING_DECL, DONE_DECL]
-        seen: dict[str, str] = {}
+        seen = checkpoint_cache(turns)
         wrap_rounds = 0
         while True:
             self._check()
@@ -516,20 +522,22 @@ Investigate ONE question from the plan.
             if reply.get("text"):
                 self._progress(reply["text"])
 
-            results, closed = [], False
+            results, claims, closed = [], [], False
             for call in calls:
                 if self.flags["cancel"] or self.flags["halt"]:
                     break
                 name, args = call["name"], call.get("args") or {}
-                if name == "record_finding":
-                    res = self._record(sid, args)
-                elif name == "subquestion_done":
+                if name == "subquestion_done":
                     res, closed = self._close(sid, args, wrap, spent_here / max(1.0, allot_s))
                 else:
-                    sig = name + json.dumps(args, sort_keys=True, ensure_ascii=False)
+                    sig = signature(name, args)
                     if sig not in seen:
                         self.e._event(self.tid, "tool", f"{name} {self.e._arg_hint(args)}")
-                        seen[sig] = self.tools.execute(name, args)
+                        claim = ledger.claim(key, name, args)
+                        if claim:
+                            claims.append(claim)
+                        seen[sig] = (self._record(sid, args) if name == "record_finding"
+                                     else self.tools.execute(name, args))
                     res = seen[sig]
                 results.append({"id": call["id"], "name": name, "result": res})
             if len(results) < len(calls):
@@ -538,6 +546,7 @@ Investigate ONE question from the plan.
                 continue
             turns.append({"role": "tool", "results": results})
             self.store.save_turns(self.tid, turns, key)
+            ledger.checkpoint(claims)
             self._mark(sid, rounds=int(self._subq(sid).get("rounds") or 0) + 1)
             self._spend(self.e._clock() - round_began, 1)
             if closed:
@@ -709,3 +718,4 @@ Return the whole revised report and nothing else."""),
             "", "\n".join(method)])
         self._set_state(phase="done")
         self.e._complete(self.tid, result)
+

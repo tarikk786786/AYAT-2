@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -83,7 +82,8 @@ def test_backup_never_exports_plaintext_credentials(config, tmp_path, monkeypatc
     config.CONFIG_FILE.write_text('{"gemini_api_key":"test-legacy-backup-secret"}')
     result = bm.create_backup("secure", include_api_keys=True)
     assert result["ok"], result
-    with zipfile.ZipFile(result["path"]) as archive:
+    with bm.open_backup(result["path"]) as (archive, authenticated):
+        assert authenticated
         raw = archive.read("config/api_keys.json")
     assert b"test-legacy-backup-secret" not in raw
     assert config.validate_config_restore(raw)["gemini_api_key"] == "test-legacy-backup-secret"
@@ -110,8 +110,12 @@ def test_opt_in_router_is_in_real_fallback_and_events_are_metadata_only(config):
     from core import multi_brain as mb
     from core.event_bus import EVENT_BUS
     EVENT_BUS.clear()
+    from core import connection_settings
     config.update_config_values({"omniroute_model": "free/model",
                                  "provider_omniroute_api_key": "test-router-credential"})
+    with patch.object(connection_settings, "tool_execution_blocked", return_value=False):
+        result = connection_settings.save_service("omniroute", {"omniroute_free_model_confirmation": "free/model"})
+    assert result["ok"], result
     with patch("core.security_hub.is_emergency_stopped", return_value=False), \
          patch.object(mb, "select_provider_chain", return_value=[]), \
          patch.object(mb, "omniroute_chat", return_value={"ok": True, "provider": "omniroute", "text": "hi"} ) as chat:

@@ -1,13 +1,19 @@
 {
-  "recorded_at": 1797959281,
+  "recorded_at": 1798707000,
   "hashes": {
-    "main.py": "faf5e98287ce0fb873dc3ec9dd413d85d74d064dd54e2e4207a6edafe02a96bd",
+    "main.py": "933a5f718c3f04557f91215de4bf9acec2767cf6968c2d92c561f0b108aa3c5a",
     "core/gemini.py": "679ca1556e1c6f1f8b627a658cad5e6d149f82a342cd6475dc9fb66a5aff490b",
     "core/llm_client.py": "76246476cb80e94f4faddf2c75398c5b52bb18d0be33b1693c9cb439e8baabd0",
     "core/tasks/brain.py": "56641aaf705b4b0c2e2225eff7f88d69e4c7503a1824e45a4e33d341970fcfc5",
-    "core/tasks/engine.py": "69743b53efba46fee0fcc8df98926c2ce7a7c3b8d1bef415dc59deaad4dae4d8",
-    "providers/engine_pipeline.py": "164e24874ac97a82fb67ceed9734fbd164ead6ac08f5fc64248647b733f02a7a"
+    "core/tasks/engine.py": "e56c0ac63d1de2a5aa26b79ac4982a08ecc879e55a9ad79b63b0b2753556ac15",
+    "providers/engine_pipeline.py": "83f7fce4f3d8f42e2baef4cec71c45f1da1123675d585505d5048d3a28afc8a7",
+    "core/tasks/effects.py": "04d43837104a8a33a67141aa31524617c0a53bd27e3391f6b9e2e3744ea6fc8f",
+    "core/tasks/store.py": "28b44282dd9c0ff0230c28f74be43d3da4474def02edba392c288e76e812d385",
+    "core/tasks/research.py": "078a4afc09535f41a144edc1dc380c70fbe2a764327a39b5c31b061944151b2a",
+    "core/tasks/tools.py": "2786568e99d0f3ecf03e7aafa9a765adcc7d3de9f4aea96a2d6c8f4bb77b664c",
+    "core/brain_manifest.py": "0f7e441172ee2ac171ca673185368d9ddca549b5c9336cdfb0c62518bd6af14d",
+    "core/security_hub.py": "077642ad3e62f8a803664584d37c9fcaa685c8ebdfab103ad361dfb832d92847"
   },
-  "note": "Rev40 intentional main.py vision lifetime/privacy, invalid PCM and optional PortAudio initialization repair; Rev35 other protected digests retained.",
+  "note": "Rev52 reconciles the reviewed Rev51 task engine, adds four task effect/storage modules and both integrity policy sources. The other five existing protected digests were independently verified unchanged. LF-normalized source consistency, not a signed release. Rev55 updates only the reviewed main.py digest for remote ingress identity checks. Rev60 updates main.py only to revalidate tagged SIP audio at the existing controller dispatch boundaries. Rev61 updates the reviewed pipeline digest for bounded speech chunks, exact model history and explicit empty-audio failure.",
   "line_ending_normalized": "lf"
 }
