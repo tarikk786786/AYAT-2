@@ -1,12 +1,14 @@
-"""Streaming, account-bound authenticated archive. Never emit a plaintext ZIP.
+"""Streaming, account-bound or passphrase-protected authenticated archive. Never emit a plaintext ZIP.
 
 The random per-archive AES key is wrapped by the existing OS secretstore.
-The complete header (including the wrapped key) is authenticated as GCM AAD.
+Portable recovery derives a separate AES key with PBKDF2-HMAC-SHA256.
+The complete header is authenticated as GCM AAD.
 Decryption is isolated in a bounded spool until authentication succeeds.
 """
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 import struct
 import tempfile
@@ -14,6 +16,9 @@ from contextlib import contextmanager
 from pathlib import Path
 
 MAGIC = b"AYATBAK1"
+PORTABLE_MAGIC = b"AYATBAK2"
+PORTABLE_SUFFIX = ".ayatportable"
+PORTABLE_ITERATIONS = 600_000
 SUFFIX = ".ayatbak"
 KEY_NAME = "personal_backup_archive_v1"
 MAX_ARCHIVE = 514 * 1024 * 1024
@@ -48,18 +53,30 @@ def _unwrap(stored):
     return key
 
 
+def _portable_key(passphrase, salt):
+    if not isinstance(passphrase, str) or not 12 <= len(passphrase) <= 256:
+        raise ValueError("Portable recovery requires a unique passphrase of 12–256 characters")
+    return hashlib.pbkdf2_hmac("sha256", passphrase.encode("utf-8"), salt,
+                              PORTABLE_ITERATIONS, dklen=32)
+
+
 class _EncryptedWriter:
-    def __init__(self, stream):
-        from core import secretstore
-        key = os.urandom(32)
+    def __init__(self, stream, *, passphrase=None):
         nonce = os.urandom(12)
-        stored = secretstore.protect(base64.b64encode(key).decode("ascii"), KEY_NAME)
-        if _unwrap(stored) != key:
-            raise ValueError("Backup key protection failed")
-        wrapped = stored.encode("ascii")
-        if not 1 <= len(wrapped) <= MAX_WRAPPED:
-            raise ValueError("Invalid protected backup key length")
-        header = MAGIC + struct.pack(">I", len(wrapped)) + wrapped + nonce
+        if passphrase is not None:
+            salt = os.urandom(16)
+            key = _portable_key(passphrase, salt)
+            header = PORTABLE_MAGIC + salt + nonce
+        else:
+            from core import secretstore
+            key = os.urandom(32)
+            stored = secretstore.protect(base64.b64encode(key).decode("ascii"), KEY_NAME)
+            if _unwrap(stored) != key:
+                raise ValueError("Backup key protection failed")
+            wrapped = stored.encode("ascii")
+            if not 1 <= len(wrapped) <= MAX_WRAPPED:
+                raise ValueError("Invalid protected backup key length")
+            header = MAGIC + struct.pack(">I", len(wrapped)) + wrapped + nonce
         self.stream = stream
         self.encryptor = _cipher(key, nonce).encryptor()
         self.encryptor.authenticate_additional_data(header)
@@ -87,28 +104,36 @@ class _EncryptedWriter:
 
 
 @contextmanager
-def encrypted_writer(path: Path):
+def encrypted_writer(path: Path, *, passphrase=None):
     """A write-only, non-seekable stream suitable for zipfile.ZipFile."""
     with Path(path).open("xb") as stream:
-        sink = _EncryptedWriter(stream)
+        sink = _EncryptedWriter(stream, passphrase=passphrase)
         yield sink
         sink.finish()
         os.fsync(stream.fileno())
 
 
 @contextmanager
-def decrypted_archive(path: Path):
+def decrypted_archive(path: Path, *, passphrase=None):
     """Yield a seekable ZIP stream only after the full archive authenticates."""
     with Path(path).open("rb") as source:
         magic = _exact(source, len(MAGIC))
-        if magic != MAGIC:
-            raise ValueError("Invalid protected backup header")
-        packed = _exact(source, 4)
-        size = struct.unpack(">I", packed)[0]
-        if not 1 <= size <= MAX_WRAPPED:
-            raise ValueError("Invalid protected backup key length")
-        wrapped = _exact(source, size)
-        nonce = _exact(source, 12)
+        if magic == PORTABLE_MAGIC:
+            salt = _exact(source, 16)
+            nonce = _exact(source, 12)
+            key = _portable_key(passphrase, salt)
+            header = magic + salt + nonce
+        elif magic == MAGIC and passphrase is None:
+            packed = _exact(source, 4)
+            size = struct.unpack(">I", packed)[0]
+            if not 1 <= size <= MAX_WRAPPED:
+                raise ValueError("Invalid protected backup key length")
+            wrapped = _exact(source, size)
+            nonce = _exact(source, 12)
+            key = _unwrap(wrapped.decode("ascii"))
+            header = magic + packed + wrapped + nonce
+        else:
+            raise ValueError("Invalid protected backup header or recovery mode")
         offset = source.tell()
         source.seek(0, os.SEEK_END)
         body = source.tell() - offset - TAG_SIZE
@@ -117,9 +142,8 @@ def decrypted_archive(path: Path):
         source.seek(-TAG_SIZE, os.SEEK_END)
         tag = _exact(source, TAG_SIZE)
         source.seek(offset)
-        key = _unwrap(wrapped.decode("ascii"))
         decryptor = _cipher(key, nonce, tag).decryptor()
-        decryptor.authenticate_additional_data(magic + packed + wrapped + nonce)
+        decryptor.authenticate_additional_data(header)
         # Keep ordinary small backups in RAM; large ones spill to an OS
         # temporary file deleted on close. Never parse or restore before tag check.
         with tempfile.SpooledTemporaryFile(max_size=4 * 1024 * 1024, mode="w+b") as plain:
