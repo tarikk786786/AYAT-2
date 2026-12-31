@@ -173,71 +173,19 @@ class EdgeTTSEngine:
 
 
 # ---------------------------------------------------------------------------
-# Kokoro import helper — auto-upgrades on version-mismatch errors
+# Kokoro import helper — explicit maintenance only
 # ---------------------------------------------------------------------------
 
-# Errors that indicate the installed kokoro uses old transformers classes
-# (AlbertModel, AutoModel) that are no longer exported at the top level.
-_KOKORO_COMPAT_ERRORS = ("AlbertModel", "AutoModel", "cannot import name")
-
-
 def _import_kokoro_pipeline():
-    """Import KPipeline, auto-upgrading kokoro if a version mismatch is found.
-
-    Old kokoro (<0.9) imports AlbertModel / AutoModel from transformers.
-    Newer transformers versions no longer export these at the top level,
-    causing an ImportError.  kokoro>=0.9 removed these dependencies.
-
-    When the error is detected we:
-      1. Upgrade kokoro to >=0.9 via pip (silent, background)
-      2. Flush stale kokoro entries from sys.modules
-      3. Re-import — this time it should succeed
-    """
-    import sys
-
-    def _try_import():
-        from kokoro import KPipeline  # noqa: PLC0415
-        return KPipeline
-
+    """Load the installed engine without altering the active environment."""
     try:
-        return _try_import()
-    except Exception as first_err:
-        err_msg = str(first_err)
-        if not any(marker in err_msg for marker in _KOKORO_COMPAT_ERRORS):
-            # Unrelated error (kokoro not installed, etc.)
-            raise RuntimeError(
-                f"Kokoro import failed: {first_err}\n"
-                "Run: pip install kokoro>=0.9 soundfile"
-            ) from first_err
-
-        # ── Version mismatch: upgrade kokoro silently and retry ──────────
-        print("[TTS] Kokoro/transformers version mismatch detected — upgrading kokoro…")
-        import subprocess
-        result = subprocess.run(
-            [sys.executable, "-m", "pip", "install", "kokoro>=0.9",
-             "--upgrade", "--quiet", "--disable-pip-version-check"],
-            capture_output=True,
-        )
-        if result.returncode != 0:
-            stderr = result.stderr.decode(errors="replace").strip()
-            raise RuntimeError(
-                f"Kokoro auto-upgrade failed: {stderr[:200]}\n"
-                "Run manually: pip install kokoro>=0.9 soundfile"
-            ) from first_err
-
-        # Flush any stale kokoro submodules from the import cache
-        stale = [k for k in sys.modules if k == "kokoro" or k.startswith("kokoro.")]
-        for key in stale:
-            del sys.modules[key]
-
-        print("[TTS] Kokoro upgraded — retrying import…")
-        try:
-            return _try_import()
-        except Exception as retry_err:
-            raise RuntimeError(
-                f"Kokoro still broken after upgrade: {retry_err}\n"
-                "Run manually: pip install --upgrade kokoro transformers"
-            ) from retry_err
+        from kokoro import KPipeline
+        return KPipeline
+    except Exception as exc:
+        raise RuntimeError(
+            "Kokoro unavailable or incompatible. Install or repair the optional "
+            "voice dependency only through an approved maintenance step."
+        ) from exc
 
 
 # Kokoro voice prefix → KPipeline lang_code mapping
@@ -257,7 +205,7 @@ _KOKORO_LANG_CODES = {
 
 
 # Kokoro Hindi/Indian female & male voices (hf_alpha default)
-KOKORO_INDIAN_VOICES = ("hf_alpha", "hf_beta", "hm_omega", "hm_psi")
+KOKORO_INDIAN_VOICES = ("hf_alpha", "hf_beta")
 DEFAULT_KOKORO_VOICE = "hf_alpha"
 
 import re as _re
@@ -319,7 +267,7 @@ class KokoroTTSEngine:
     """
 
     def __init__(self, voice: str = DEFAULT_KOKORO_VOICE, speed: float = 0.98):
-        self.voice     = voice or DEFAULT_KOKORO_VOICE
+        self.voice     = voice if voice in KOKORO_INDIAN_VOICES else DEFAULT_KOKORO_VOICE
         self.speed     = max(0.5, min(1.8, float(speed)))
         self._pipeline = None
         self._lock     = threading.Lock()
@@ -375,31 +323,11 @@ class KokoroTTSEngine:
 
         try:
             self._pipeline = _create_pipeline()
-        except Exception as _first_err:
-            # Offline flag set but model not cached yet → clear flags and download once.
-            # Keywords cover multiple huggingface_hub error message variants across versions.
-            _e = str(_first_err).lower()
-            _offline_keywords = (
-                "offline", "not found", "cache", "localentry",
-                "does not exist", "outgoing", "local_files_only",
-            )
-            if any(k in _e for k in _offline_keywords):
-                print("[TTS] Kokoro model not in local cache — downloading (one-time, internet required)…")
-                os.environ.pop("HF_HUB_OFFLINE",      None)
-                os.environ.pop("TRANSFORMERS_OFFLINE", None)
-                os.environ.pop("HF_DATASETS_OFFLINE",  None)
-                try:
-                    self._pipeline = _create_pipeline()
-                except Exception as _dl_err:
-                    raise RuntimeError(
-                        f"Kokoro model download failed.\n"
-                        f"Internet access is required the first time to download the voice model (~330 MB).\n"
-                        f"After the first download it runs fully offline.\n"
-                        f"Tip: Switch to EdgeTTS (free, no download) in the Configure panel if offline.\n"
-                        f"Details: {_dl_err}"
-                    ) from _dl_err
-            else:
-                raise
+        except Exception as exc:
+            raise RuntimeError(
+                "Kokoro model unavailable. Offline settings are preserved; "
+                "prepare the optional voice model explicitly or use EdgeTTS."
+            ) from exc
 
         print("[TTS] Kokoro compiling (first-time only)…")
         # Warmup: compiles PyTorch JIT graph so first real speak() call is instant.
@@ -462,23 +390,7 @@ class ElevenLabsTTSEngine:
         self.voice_id = voice_id
 
     def speak(self, text: str) -> None:
-        import requests
-        headers = {
-            "xi-api-key":   self.api_key,
-            "Content-Type": "application/json",
-        }
-        payload = {
-            "text":     text,
-            "model_id": "eleven_multilingual_v2",
-            "voice_settings": {"stability": 0.5, "similarity_boost": 0.75},
-        }
-        resp = requests.post(
-            f"https://api.elevenlabs.io/v1/text-to-speech/{self.voice_id}",
-            json=payload, headers=headers, timeout=30,
-        )
-        resp.raise_for_status()
-        _play_audio_bytes(resp.content)
-
+        raise RuntimeError("ElevenLabs billing unverified; speech request blocked.")
 
 # ---------------------------------------------------------------------------
 # Thread-safe player wrapper
@@ -521,7 +433,8 @@ class TTSPlayer:
                 on_done()
 
     def stop(self) -> None:
-        sd.stop()
+        if sd is not None:
+            sd.stop()
         with self._lock:
             self._playing = False
 
@@ -533,7 +446,7 @@ class TTSPlayer:
 def create_tts_player(config: dict) -> TTSPlayer:
     engine_name = config.get("tts_engine", "edgetts").lower()
     if engine_name == "kokoro":
-        voice  = config.get("tts_voice", "af_heart")
+        voice  = config.get("tts_voice", DEFAULT_KOKORO_VOICE)
         speed  = float(config.get("tts_speed", 1.0))
         engine = KokoroTTSEngine(voice=voice, speed=speed)
     elif engine_name == "elevenlabs":
