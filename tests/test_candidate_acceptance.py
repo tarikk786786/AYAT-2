@@ -18,7 +18,9 @@ class CandidateInspectionTests(unittest.TestCase):
         self.exe.write_bytes(b"MZtest fixture")
         payload = self.root / "_internal"
         paths = ("main.py", "core/gemini.py", "core/llm_client.py", "core/tasks/brain.py",
-                 "core/tasks/engine.py", "providers/engine_pipeline.py")
+                 "core/tasks/engine.py", "providers/engine_pipeline.py",
+                 "core/tasks/effects.py", "core/tasks/store.py", "core/tasks/research.py",
+                 "core/tasks/tools.py", "core/brain_manifest.py", "core/security_hub.py")
         hashes = {}
         for rel in paths:
             p = payload / rel
@@ -32,7 +34,7 @@ class CandidateInspectionTests(unittest.TestCase):
     def test_clean_candidate(self):
         result = inspect_candidate(self.exe)
         self.assertTrue(result["ok"])
-        self.assertEqual(len(result["protected"]), 6)
+        self.assertEqual(len(result["protected"]), 12)
         self.assertGreater(result["installed_bytes"], result["launcher_bytes"])
 
     def test_tampered_candidate_and_private_file(self):
@@ -45,6 +47,20 @@ class CandidateInspectionTests(unittest.TestCase):
         self.assertFalse(result["protected"]["main.py"])
         self.assertEqual(result["known_private_files"], [str(Path("config/api_keys.json"))])
 
+    def test_incomplete_candidate_manifest_is_rejected(self):
+        manifest = self.root / "_internal" / "config" / "brain_hashes.json"
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        del data["hashes"]["core/tasks/effects.py"]
+        manifest.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            inspect_candidate(self.exe)
+
+    def test_new_guard_source_tampering_blocks_candidate(self):
+        (self.root / "_internal" / "core/tasks/effects.py").write_bytes(b"tampered")
+        result = inspect_candidate(self.exe)
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["protected"]["core/tasks/effects.py"])
+
     def test_pyinstaller_uses_invoking_python(self):
         with patch.dict("os.environ", {"AYAT_PYINSTALLER": ""}), patch("importlib.util.find_spec", return_value=True):
             import sys
@@ -53,3 +69,4 @@ class CandidateInspectionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
