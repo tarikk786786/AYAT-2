@@ -318,12 +318,79 @@ def _rollback_protected(rel, dst, old_bytes, installed_sha):
         dst.unlink()
 
 
+_CREDENTIAL_REL = "config/api_keys.json"
+
+
+def _credential_plain(raw):
+    from memory import config_manager as config
+    try:
+        data = _strict_json(raw)
+        if not isinstance(data, dict):
+            raise ValueError("Settings must be an object")
+        return config._decode_credentials(data)
+    except Exception:
+        raise ValueError("Invalid or inaccessible credential settings") from None
+
+
+def _credential_canonical(raw):
+    # Encryption is randomized; only compare decoded canonical JSON in memory.
+    return json.dumps(_credential_plain(raw), sort_keys=True,
+                      ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+
+
+def _credential_read(dst):
+    try:
+        return _bounded_ordinary_read(dst)
+    except FileNotFoundError:
+        return None
+
+
+def _credential_digest(raw):
+    return None if raw is None else hashlib.sha256(raw).hexdigest()
+
+
+def _install_credentials(dst, encoded, previous, changes):
+    from memory import config_manager as config
+    with config._lock:  # same lock as all in-process settings setters
+        if _recovery_path(_CREDENTIAL_REL) != dst:
+            raise ValueError("Credential recovery destination changed")
+        current = _credential_read(dst)
+        if (current is None) != (previous is None) or (
+            current is not None and _credential_canonical(current) != _credential_canonical(previous)
+        ):
+            raise ValueError("Credential settings changed since snapshot")
+        # Record before replace; a fault after replacement must be compensable.
+        changes.append((dst, _credential_digest(current), _credential_digest(encoded), previous))
+        config._write_protected_config_bytes(dst, encoded)
+
+
+def _rollback_credentials(change):
+    from memory import config_manager as config
+    dst, before_sha, installed_sha, previous = change
+    with config._lock:
+        if _recovery_path(_CREDENTIAL_REL) != dst:
+            raise ValueError("Credential recovery destination changed; rollback refused")
+        raw = _credential_read(dst)
+        current = _credential_digest(raw)
+        if current == before_sha:
+            return False
+        if current != installed_sha:
+            raise ValueError("Credential settings changed after restore; rollback refused")
+        if previous is None:
+            dst.unlink()
+        else:
+            # Previous bytes came exclusively from the authenticated local
+            # pre-restore snapshot, with legacy credentials already protected.
+            config._write_protected_config_bytes(dst, previous)
+        return True
+
+
 def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False, allow_legacy: bool = False, passphrase: str | None = None) -> dict[str, Any]:
     """Authenticate, preflight and restore declared data; never restore code.
 
     SQLite files are restored via its backup API instead of replacing a live DB.
     Security permissions and credentials require explicit local reconfiguration.
-    Legacy ZIPs require a separate trusted-source opt-in. Ordinary JSON and
+    Legacy ZIPs require a separate trusted-source opt-in. Ordinary JSON, credential and
     protected-store writes are compensated on observed failure if unchanged;
     use a quiescent runtime, since not all writers share the recovery locks.
     """
@@ -333,6 +400,7 @@ def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False, allo
         writing = False
         protected_changes = []
         ordinary_changes = []
+        credential_changes = []
         try:
             with open_backup(zip_path, passphrase=passphrase) as (zf, authenticated):
                 files = _validate(zf, portable=passphrase is not None)
@@ -344,10 +412,12 @@ def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False, allo
                                                (set() if include_api_keys else {"config/api_keys.json"})))
                 config_data = None
                 if include_api_keys and "config/api_keys.json" in files:
-                    from memory.config_manager import validate_config_restore
-                    if zf.getinfo("config/api_keys.json").file_size > 8 * 1024 * 1024:
+                    from memory.config_manager import _encoded_config_bytes
+                    if zf.getinfo(_CREDENTIAL_REL).file_size > _MAX_ORDINARY_JSON:
                         raise ValueError("Settings archive entry is too large")
-                    config_data = validate_config_restore(zf.read("config/api_keys.json"))
+                    config_data = _encoded_config_bytes(_credential_plain(zf.read(_CREDENTIAL_REL)))
+                    if len(config_data) > _MAX_ORDINARY_JSON:
+                        raise ValueError("Protected settings exceed storage limit")
                 protected_data = {}
                 if "memory/long_term.json" in files:
                     from memory.memory_manager import prepare_memory_restore, _MAX_FILE_BYTES
@@ -394,6 +464,12 @@ def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False, allo
                         previous_files = _validate(previous)
                         old_data = {rel: previous.read(rel) if rel in previous_files else None
                                     for rel in protected_data}
+                        previous_credentials = None
+                        if config_data is not None and _CREDENTIAL_REL in previous_files:
+                            if previous.getinfo(_CREDENTIAL_REL).file_size > _MAX_ORDINARY_JSON:
+                                raise ValueError("Previous protected settings exceed storage limit")
+                            previous_credentials = previous.read(_CREDENTIAL_REL)
+                            _credential_plain(previous_credentials)
                     if protected_data:
                         for rel, data in protected_data.items():
                             dst = _recovery_path(rel)
@@ -404,9 +480,8 @@ def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False, allo
                         if rel in skipped or rel in _PROTECTED_RECOVERY_FILES:
                             continue
                         if rel == "config/api_keys.json" and config_data is not None:
-                            from memory.config_manager import restore_config_snapshot
-                            writing = True
-                            restore_config_snapshot(config_data, _recovery_path(rel))
+                            _install_credentials(_recovery_path(rel), config_data,
+                                                 previous_credentials, credential_changes)
                             restored.append(rel)
                             continue
                         temp, dst = staged[rel]
@@ -444,6 +519,14 @@ def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False, allo
                 except Exception:
                     rollback_conflicts.extend(change[0] for change in ordinary_changes
                                               if change[0] not in rolled_back and change[0] not in rollback_conflicts)
+            for change in reversed(credential_changes):
+                try:
+                    if _rollback_credentials(change):
+                        rolled_back.append(_CREDENTIAL_REL)
+                    if _CREDENTIAL_REL in restored:
+                        restored.remove(_CREDENTIAL_REL)
+                except Exception:
+                    rollback_conflicts.append(_CREDENTIAL_REL)
             for rel, dst, old, installed_sha in reversed(protected_changes):
                 try:
                     _rollback_protected(rel, dst, old, installed_sha)
