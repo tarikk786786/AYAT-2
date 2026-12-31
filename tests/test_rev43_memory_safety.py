@@ -21,6 +21,11 @@ class MemorySafetyTests(unittest.TestCase):
         patcher = patch.object(memory, "MEMORY_PATH", self.path)
         patcher.start()
         self.addCleanup(patcher.stop)
+        from core import oskey, secretstore
+        for target, name, value in ((oskey, "key", lambda: b"\x91" * 32), (secretstore, "os_key", True)):
+            protection = patch.object(target, name, value)
+            protection.start()
+            self.addCleanup(protection.stop)
 
     def test_concurrent_distinct_updates_survive(self):
         start = threading.Barrier(12)
@@ -54,7 +59,7 @@ class MemorySafetyTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 memory.remember("new", "not committed")
         self.assertEqual(self.path.read_bytes(), before)
-        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+        self.assertEqual(set(self.path.parent.iterdir()), {self.path, memory._lock_path(self.path)})
 
     def test_failed_trim_does_not_announce_deleted_memory(self):
         memory.remember("old", "original")
