@@ -1179,6 +1179,23 @@ def _uia_checked(info: Any, ctrl: str) -> Optional[bool]:
     return None
 
 
+def _uia_password_status(raw: Any) -> Optional[bool]:
+    """Return only a positively identified UIA password status.
+
+    Missing, unreadable and non-Boolean values are unknown, not public.
+    COM BOOL can be represented by Python bool or the integers 0, 1, -1.
+    """
+    try:
+        status = raw.CurrentIsPassword
+    except Exception:
+        return None
+    if isinstance(status, bool):
+        return status
+    if type(status) is int and status in (0, 1, -1):
+        return bool(status)
+    return None
+
+
 def _element_from_uia(info: Any, eid: int, depth: int, scale: float) -> Optional[Element]:
     """One UIAElementInfo to one Element, or None if it is not worth carrying.
 
@@ -1229,14 +1246,13 @@ def _element_from_uia(info: Any, eid: int, depth: int, scale: float) -> Optional
     # Asked FIRST, before any attempt to read content: never carry the contents
     # of a secret field, not into a log, not into a digest, and above all not
     # into a payload bound for a model.
-    protected = False
     try:
         raw = getattr(info, "element", None)
-        protected = bool(getattr(raw, "CurrentIsPassword", False))
     except Exception:
-        # A failed cross-process password check is not permission to read
-        # a text field. Fail closed when we cannot determine its sensitivity.
-        protected = role in _TEXTUAL_ROLES
+        raw = None
+    status = _uia_password_status(raw)
+    # An unknown password status is not permission to read a text field.
+    protected = status is True or (status is None and role in _TEXTUAL_ROLES)
 
     value = "" if protected else _uia_value(info, role, name)
 
@@ -2943,6 +2959,8 @@ def focused_field_value() -> Optional[str]:
                 return None
             pid = int(raw.CurrentProcessId or 0)
             if pid and is_own_pid(pid):
+                return None
+            if _uia_password_status(raw) is not False:
                 return None
             pattern = raw.GetCurrentPattern(_UIA.UIA_ValuePatternId)
             if not pattern:
