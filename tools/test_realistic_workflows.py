@@ -79,7 +79,7 @@ def test_05_model_routing_and_failover():
         reasoning = select_provider_chain("reasoning")
     offline = select_provider_chain("offline")
     assert coding == reasoning == ["groq"]
-    assert "ollama" in offline
+    assert offline == []  # offline LLM intentionally disabled in the current release
 
 
 def test_06_calling_and_resampling():
