@@ -143,8 +143,8 @@ CATALOG = (
      "note": "cloud · needs a key", "local": False,
      "values": {"base_url": PRESETS["xAI"], **_CLOUD}},
     {"id": "openrouter", "label": "OpenRouter",
-     "note": "cloud · many models behind one key", "local": False,
-     "values": {"base_url": PRESETS["OpenRouter"], **_CLOUD}},
+     "note": "cloud · free-only model route", "local": False,
+     "values": {"base_url": PRESETS["OpenRouter"], **_CLOUD, "model": "openrouter/free"}},
     {"id": "together",   "label": "Together",
      "note": "cloud · needs a key", "local": False,
      "values": {"base_url": PRESETS["Together"], **_CLOUD}},
@@ -402,8 +402,11 @@ class OpenAICompatLLM:
 
     def _body(self, messages: list[dict], tools: list[dict] | None,
               stream: bool, temperature: float | None) -> dict:
+        from core.model_cost_policy import allows_generation, free_request_options
+        if not allows_generation(self.base, self.model):
+            raise RuntimeError("Zero-cost model eligibility unverified; generation blocked")
         body: dict[str, Any] = {"model": self.model, "messages": messages,
-                                "stream": stream}
+                                "stream": stream, **free_request_options()}
         if tools and self.caps["tools"]:
             body["tools"] = tools
             body["tool_choice"] = "auto"
