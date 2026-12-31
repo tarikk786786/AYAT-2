@@ -431,12 +431,11 @@ def api_key(refresh: bool = False) -> str:
 def client(timeout_ms: int = DEFAULT_TIMEOUT_MS, key: str = ""):
     """A configured genai.Client with a deadline on it. Raises if there is no
     key, because a caller that cannot work without one should say so."""
+    from core.model_cost_policy import require_gemini_owner_attestation
+    key = key or api_key()
+    require_gemini_owner_attestation(key)
     from google import genai
     from google.genai import types as gtypes
-
-    key = key or api_key()
-    if not key:
-        raise RuntimeError("no Gemini API key is configured")
     return genai.Client(
         api_key=key,
         http_options=gtypes.HttpOptions(timeout=max(MIN_TIMEOUT_MS, int(timeout_ms))),
@@ -535,6 +534,8 @@ def _carries_recording(contents) -> bool:
 
 
 async def _live_turn(parts: list, system: str, key: str, timeout_s: float) -> str:
+    from core.model_cost_policy import require_gemini_owner_attestation
+    require_gemini_owner_attestation(key)
     from google import genai
     from google.genai import types as gtypes
 
@@ -826,13 +827,16 @@ def call(contents, tier: str = FAST, config=None,
         ladder = tuple(m for m in ladder if not str(m).startswith(PROVIDER_PREFIX)) or ladder
         rungs = ()
 
+    from core.model_cost_policy import gemini_owner_attested_free
     resolved_key = key or api_key()
-    if not resolved_key:
+    if not gemini_owner_attested_free(resolved_key):
         # A provider does not need a Gemini key. Before this, a missing key
         # meant every one-shot call in the app failed — which is exactly the
         # situation somebody configuring another provider is trying to leave.
         if not rungs:
-            print("[Gemini] no Gemini API key is configured")
+            print("[Gemini] no owner-attested free Gemini project is configured")
+            if allow_multibrain and tier != SEARCH and not vision and not _carries_recording(contents):
+                return _multibrain_fallback(contents, config, timeout_ms)
             return None
         ladder = rungs
 
