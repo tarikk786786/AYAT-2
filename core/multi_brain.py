@@ -559,6 +559,8 @@ def _store_cache(k: str, v: dict[str, Any]) -> None:
 # ── Sarvam AI Hindi / Hinglish STT & TTS ──────────────────────────────────────
 
 def sarvam_tts(text: str, language_code: str = "hi-IN", speaker: str = "anushka") -> dict[str, Any]:
+    if not _generation_cost_allowed("sarvam", PROVIDERS["sarvam"]["default_model"]):
+        return {"ok": False, "error": "Sarvam billing unverified; speech request blocked."}
     key = _next_key("sarvam")
     if not key:
         return {"ok": False, "error": "SARVAM_API_KEY not set in environment."}
@@ -588,6 +590,8 @@ def sarvam_tts(text: str, language_code: str = "hi-IN", speaker: str = "anushka"
 
 
 def sarvam_stt(wav_bytes: bytes, language_code: str = "hi-IN") -> dict[str, Any]:
+    if not _generation_cost_allowed("sarvam", PROVIDERS["sarvam"]["default_model"]):
+        return {"ok": False, "error": "Sarvam billing unverified; speech request blocked."}
     key = _next_key("sarvam")
     if not key:
         return {"ok": False, "error": "SARVAM_API_KEY not set in environment."}
