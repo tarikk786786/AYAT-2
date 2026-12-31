@@ -135,7 +135,9 @@ def catalog(refresh: bool = False) -> dict:
         # and the voice list comes back empty — a hundred and fifty voices
         # silently reduced to nothing.
         with httpx.Client(timeout=20.0, follow_redirects=True) as cl:
-            data = cl.get(_CATALOG_URL).json()
+            response = cl.get(_CATALOG_URL)
+            response.raise_for_status()
+            data = response.json()
         for key, entry in (data or {}).items():
             lang = (entry.get("language") or {})
             found[key] = {
@@ -148,8 +150,9 @@ def catalog(refresh: bool = False) -> dict:
     except Exception:
         found = {}
     with _catalog_lock:
-        _catalog = found
-    return found
+        if found:
+            _catalog = found
+        return _catalog or {}
 
 
 def prefetch(on_ready=None) -> None:
@@ -493,11 +496,11 @@ def prepare(values: dict, report=None) -> None:
     voice = str((values or {}).get("voice") or "").strip()
     if not voice:
         return
-    if (_VOICE_DIR / f"{voice}.onnx").exists():
-        if report:
-            report(True, f"{voice} is ready.")
-        return
     try:
+        if _complete(_model_path(voice)):
+            if report:
+                report(True, f"{voice} is ready.")
+            return
         if report:
             report(None, f"downloading {voice} (about 60 MB, once)...")
         t0 = time.monotonic()
