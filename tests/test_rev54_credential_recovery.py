@@ -19,7 +19,11 @@ class CredentialRecoveryTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+        # Windows hosted runners may supply a short (8.3) TEMP path; recovery
+        # resolves its destination to the long path. Normalize both sides of
+        # the injector or no fault occurs and the test silently exercises success.
+        self.root = Path(folder.name).resolve()
+        self.injected_faults = 0
         self.path = self.root / self.rel
         self.other = self.root / "memory/routines.json"
         self.other.parent.mkdir()
@@ -56,7 +60,8 @@ class CredentialRecoveryTests(unittest.TestCase):
     def fail_other(self, newer=False):
         replace = os.replace
         def operation(src, dst):
-            if Path(dst) == self.other:
+            if Path(dst).resolve() == self.other.resolve():
+                self.injected_faults += 1
                 if newer:
                     settings.update_config_values({"provider_key_demo": "fixture-concurrent"})
                 raise OSError("fixture subsequent failure")
@@ -67,6 +72,7 @@ class CredentialRecoveryTests(unittest.TestCase):
         archive = self.archive()
         with self.fail_other():
             result = backups.restore_backup(archive, include_api_keys=True)
+        self.assertEqual(self.injected_faults, 1, "expected destination fault was not triggered")
         self.assertFalse(result["ok"], result)
         self.assertFalse(result["may_be_partial"], result)
         self.assertIn(self.rel, result["rolled_back"])
@@ -90,6 +96,7 @@ class CredentialRecoveryTests(unittest.TestCase):
         archive = self.archive()
         with self.fail_other(newer=True):
             result = backups.restore_backup(archive, include_api_keys=True)
+        self.assertEqual(self.injected_faults, 1, "expected destination fault was not triggered")
         self.assertFalse(result["ok"], result)
         self.assertTrue(result["may_be_partial"])
         self.assertIn(self.rel, result["rollback_conflicts"])
@@ -100,6 +107,7 @@ class CredentialRecoveryTests(unittest.TestCase):
         self.path.unlink()
         with self.fail_other():
             result = backups.restore_backup(archive, include_api_keys=True)
+        self.assertEqual(self.injected_faults, 1, "expected destination fault was not triggered")
         self.assertFalse(result["ok"], result)
         self.assertFalse(result["may_be_partial"], result)
         self.assertFalse(self.path.exists())
@@ -111,12 +119,13 @@ class CredentialRecoveryTests(unittest.TestCase):
         def operation(src, dst):
             nonlocal injected
             result = replace(src, dst)
-            if Path(dst) == self.path and not injected:
+            if Path(dst).resolve() == self.path.resolve() and not injected:
                 injected = True
                 raise OSError("fixture post-replace failure")
             return result
         with patch("os.replace", side_effect=operation):
             result = backups.restore_backup(archive, include_api_keys=True)
+        self.assertTrue(injected, "post-replace fault was not triggered")
         self.assertFalse(result["ok"], result)
         self.assertFalse(result["may_be_partial"], result)
         self.assertEqual(self.read(), self.old)
@@ -126,11 +135,13 @@ class CredentialRecoveryTests(unittest.TestCase):
         old = self.path.read_bytes()
         replace = os.replace
         def operation(src, dst):
-            if Path(dst) == self.path:
+            if Path(dst).resolve() == self.path.resolve():
+                self.injected_faults += 1
                 raise OSError("fixture pre-replace failure")
             return replace(src, dst)
         with patch("os.replace", side_effect=operation):
             result = backups.restore_backup(archive, include_api_keys=True)
+        self.assertEqual(self.injected_faults, 1, "pre-replace fault was not triggered")
         self.assertFalse(result["ok"], result)
         self.assertFalse(result["may_be_partial"], result)
         self.assertEqual(self.path.read_bytes(), old)
@@ -140,6 +151,7 @@ class CredentialRecoveryTests(unittest.TestCase):
         self.path.write_text(json.dumps(self.old), encoding="utf-8")
         with self.fail_other():
             result = backups.restore_backup(archive, include_api_keys=True)
+        self.assertEqual(self.injected_faults, 1, "expected destination fault was not triggered")
         self.assertFalse(result["ok"], result)
         self.assertFalse(result["may_be_partial"], result)
         self.assertEqual(self.read(), self.old)
