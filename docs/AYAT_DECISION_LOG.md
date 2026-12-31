@@ -54,3 +54,7 @@ Harden selected Windows output volume to fail closed on absent/ambiguous endpoin
 
 ### 2026-12-31 — Rev42 UI Automation privacy
 Treat missing, unreadable or unrecognized UIA password status as unknown, not evidence of public text. Both element extraction and focused-field reading must check the status before requesting content; preserve explicitly public field behavior. Use actual source and mocked UIA provider contracts to reproduce defects and verify the repair without private user data. No changes to the frontend, controller, or runtime packages; await full Windows CI before release.
+
+
+### 2026-12-31 — Rev43 memory durability and optional TTS imports
+Keep the existing long_term.json shape and backup compatibility; protect in-process mutations with one lock and atomic fsynced replacement. Guard the legacy full-snapshot GUI save using a content fingerprint, preserving the existing frontend. Do not treat unreadable state as authorization to overwrite it. Preserve legacy string values, block live-store exports and avoid announcing trims before commit. Never modify packages on an optional voice backend import failure. Keep maintenance explicit and approved. Distinguish local fixture tests from full Windows acceptance; cross-process coordination and personal-memory encryption are not delivered by this patch.
