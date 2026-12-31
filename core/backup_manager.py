@@ -74,6 +74,9 @@ def create_backup(label: str = "manual", include_api_keys: bool = False) -> dict
                         if rel == "config/api_keys.json":
                             from memory.config_manager import protected_config_snapshot
                             frozen.write_bytes(protected_config_snapshot(src))
+                        elif rel == "memory/long_term.json":
+                            from memory.memory_manager import snapshot_memory_file
+                            frozen.write_bytes(snapshot_memory_file(src))
                         else:
                             _snapshot(src, frozen)
                         total += frozen.stat().st_size
@@ -151,13 +154,26 @@ def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False) -> d
                     if zf.getinfo("config/api_keys.json").file_size > 8 * 1024 * 1024:
                         raise ValueError("Settings archive entry is too large")
                     config_data = validate_config_restore(zf.read("config/api_keys.json"))
+                memory_data = None
+                if "memory/long_term.json" in files:
+                    from memory.memory_manager import prepare_memory_restore, _MAX_FILE_BYTES
+                    if zf.getinfo("memory/long_term.json").file_size > _MAX_FILE_BYTES:
+                        raise ValueError("Memory archive entry is too large")
+                    memory_data = prepare_memory_restore(zf.read("memory/long_term.json"))
                 prior = create_backup("pre-restore", include_api_keys=include_api_keys)
                 if not prior.get("ok"):
                     return {"ok": False, "error": "Pre-restore snapshot failed"}
                 restored = []
+                if memory_data is not None:
+                    from memory.memory_manager import restore_memory_file
+                    with zipfile.ZipFile(prior["path"]) as previous:
+                        previous_files = _validate(previous)
+                    restore_memory_file(safe_resolve_path(BASE_DIR, "memory/long_term.json"), memory_data,
+                                        expected_sha=previous_files.get("memory/long_term.json"))
+                    restored.append("memory/long_term.json")
                 with tempfile.TemporaryDirectory(prefix=".restore-", dir=BACKUP_DIR) as folder:
                     for i, rel in enumerate(files):
-                        if rel in skipped:
+                        if rel in skipped or (rel == "memory/long_term.json" and memory_data is not None):
                             continue
                         dst = safe_resolve_path(BASE_DIR, rel)
                         dst.parent.mkdir(parents=True, exist_ok=True)
