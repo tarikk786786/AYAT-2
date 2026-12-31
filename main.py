@@ -2979,7 +2979,8 @@ class JarvisLive:
                 text = await asyncio.wait_for(
                     self._dashboard._command_queue.get(), timeout=0.5
                 )
-                if not text:
+                from core.security_hub import tool_execution_blocked
+                if not text or tool_execution_blocked():
                     continue
                 # Locked (core/inputlock, Face Lock): a command from the web
                 # dashboard would walk round the lock - refused, not queued.
@@ -2988,9 +2989,11 @@ class JarvisLive:
                     continue
                 # Wait up to 8s for session to become ready after a wake
                 for _ in range(80):
-                    if self.session:
+                    if tool_execution_blocked() or self.session:
                         break
                     await asyncio.sleep(0.1)
+                if tool_execution_blocked() or inputlock.held():
+                    continue
                 if self.session:
                     # A remote command is deliberate control and the phone user
                     # has no desktop WAKE button — so it wakes JARVIS if asleep.
