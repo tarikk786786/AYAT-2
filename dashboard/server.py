@@ -1,10 +1,9 @@
 """
 dashboard/server.py — JARVIS Local HTTP Dashboard
 
-HTTPS on port 8000 with a self-signed certificate generated on first run, plus
-a second layer inside it: commands are encrypted with AES-256-GCM under a key
-derived from the pairing code with PBKDF2. Both layers are required — the
-server refuses to start without TLS rather than quietly serving in clear.
+LAN access uses HTTPS on port 8001 with a locally generated certificate.
+If TLS is unavailable or disabled, the dashboard is accessible only on loopback.
+The HTTP redirect listener never forwards credentials or arbitrary paths.
 
 Install deps:  pip install fastapi "uvicorn[standard]" cryptography
 """
@@ -14,6 +13,7 @@ import base64
 import hashlib
 import re
 import secrets
+import ssl
 import socket
 import string
 import threading
@@ -575,7 +575,39 @@ def _local_ip() -> str:
     return "127.0.0.1"
 
 
-def _ensure_certs() -> bool:
+def _cert_paths() -> tuple[Path, Path]:
+    from core.paths import config_dir
+    certs = config_dir() / "certs"
+    return certs / "jarvis.key", certs / "jarvis.crt"
+
+
+def _usable_certs(key_p: Path, crt_p: Path, lan_ip: str) -> bool:
+    """Reject broken, expired, mismatched or stale-address TLS material."""
+    try:
+        import datetime
+        import ipaddress
+        from cryptography import x509
+        cert = x509.load_pem_x509_certificate(crt_p.read_bytes())
+        now = datetime.datetime.now(datetime.timezone.utc)
+        # Older supported cryptography versions expose naive UTC dates.
+        before = getattr(cert, "not_valid_before_utc", None)
+        after = getattr(cert, "not_valid_after_utc", None)
+        if before is None or after is None:
+            before = cert.not_valid_before.replace(tzinfo=datetime.timezone.utc)
+            after = cert.not_valid_after.replace(tzinfo=datetime.timezone.utc)
+        if not before <= now < after:
+            return False
+        names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        if ipaddress.IPv4Address(lan_ip) not in names.get_values_for_type(x509.IPAddress):
+            return False
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(str(crt_p), str(key_p))
+        return True
+    except Exception:
+        return False
+
+
+def _ensure_certs(lan_ip: str | None = None) -> bool:
     """
     Make sure config/certs holds a TLS key pair, generating a self-signed one the
     first time the dashboard runs.
@@ -585,13 +617,12 @@ def _ensure_certs() -> bool:
     present a certificate that matches it. Generating locally gives each install
     its own key, costs about a second, and happens exactly once.
 
-    Returns True when a usable pair exists afterwards; False leaves the caller on
-    plain HTTP, which still works — the QR code simply encodes http:// instead.
+    Returns True only when the certificate is usable for the selected LAN IP.
     """
-    certs = BASE_DIR / "config" / "certs"
-    key_p = certs / "jarvis.key"
-    crt_p = certs / "jarvis.crt"
-    if key_p.exists() and crt_p.exists():
+    lan_ip = lan_ip or _local_ip()
+    key_p, crt_p = _cert_paths()
+    certs = key_p.parent
+    if _usable_certs(key_p, crt_p, lan_ip):
         return True
 
     try:
@@ -602,7 +633,7 @@ def _ensure_certs() -> bool:
         from cryptography.hazmat.primitives.asymmetric import rsa
         from cryptography.x509.oid import NameOID
     except ImportError:
-        print("[Dashboard] cryptography not installed — serving over plain HTTP.")
+        print("[Dashboard] cryptography not installed — LAN access disabled.")
         print("[Dashboard] For HTTPS run:  pip install cryptography")
         return False
 
@@ -620,7 +651,7 @@ def _ensure_certs() -> bool:
         alt = [x509.DNSName("localhost"),
                x509.IPAddress(ipaddress.IPv4Address("127.0.0.1"))]
         try:
-            lan = _local_ip()
+            lan = lan_ip
             if not lan.startswith("127."):
                 alt.append(x509.IPAddress(ipaddress.IPv4Address(lan)))
         except Exception:
@@ -642,12 +673,33 @@ def _ensure_certs() -> bool:
             .sign(key, hashes.SHA256())
         )
 
-        key_p.write_bytes(key.private_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PrivateFormat.TraditionalOpenSSL,
-            encryption_algorithm=serialization.NoEncryption(),
-        ))
-        crt_p.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+        # Prepare both files before replacing either. Exclusive temporary key
+        # creation avoids a permissive POSIX creation window; Windows still
+        # inherits the install directory ACL and requires a trusted directory.
+        import os
+        import tempfile
+        temp_paths = []
+        try:
+            for target, payload in (
+                (key_p, key.private_bytes(
+                    encoding=serialization.Encoding.PEM,
+                    format=serialization.PrivateFormat.TraditionalOpenSSL,
+                    encryption_algorithm=serialization.NoEncryption())),
+                (crt_p, cert.public_bytes(serialization.Encoding.PEM)),
+            ):
+                fd, tmp = tempfile.mkstemp(dir=certs, prefix=".ayat-tls-")
+                temp_paths.append(Path(tmp))
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(payload)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            if not _usable_certs(*temp_paths, lan_ip):
+                return False
+            os.replace(temp_paths[0], key_p)
+            os.replace(temp_paths[1], crt_p)
+        finally:
+            for tmp in temp_paths:
+                tmp.unlink(missing_ok=True)
 
         try:
             import os as _os
@@ -656,9 +708,9 @@ def _ensure_certs() -> bool:
             pass
 
         print(f"[Dashboard] Generated a self-signed certificate for this machine: {certs}")
-        return True
+        return _usable_certs(key_p, crt_p, lan_ip)
     except Exception as e:
-        print(f"[Dashboard] Certificate generation failed ({e}) — serving over plain HTTP.")
+        print(f"[Dashboard] Certificate generation failed ({type(e).__name__}) — LAN access disabled.")
         return False
 
 
@@ -751,6 +803,7 @@ class DashboardServer:
         # Set by serve() when the port could not be taken, so the UI can say
         # why the QR code leads nowhere instead of showing it regardless.
         self._bind_error: str = ""
+        self._transport_mode = "pending"
         self._login_html                  = _read("login.html")
         self._app_html                    = _read("app.html")
         self.app                          = self._build_app()
@@ -765,59 +818,40 @@ class DashboardServer:
         return key
 
     @staticmethod
-    def _ssl_enabled() -> bool:
-        """Is HTTPS switched on? Off unless the user asked for it.
-
-        WHY THE DEFAULT IS PLAIN HTTP, AFTER A RELEASE THAT MADE TLS MANDATORY
-            The certificate has to be self-signed — there is no certificate
-            authority on earth that will vouch for 192.168.1.108 — and a phone
-            treats a self-signed certificate as an attack. Chrome shows a
-            full-page interstitial; a QR scanner that opens links in its own
-            in-app browser often shows nothing at all and offers no way to
-            proceed, because those views deliberately have no "Advanced" button.
-
-            So the practical result of requiring TLS was a dashboard nobody
-            could reach, which is not a more secure product than one they can.
-            The pairing key, the rate limit, the token expiry and the
-            revoke-all-devices fix are all unaffected and all still apply.
-
-            What IS lost over plain HTTP is the AES-GCM layer, because
-            `crypto.subtle` does not exist outside a secure context. The page
-            says so on its own badge rather than pretending, and commands then
-            travel the local network in clear — which is what this dashboard
-            did for every release before this one.
-
-            Turn it on with "dashboard_https": true in config/api_keys.json if
-            the network is one where that matters; the certificate is generated
-            automatically and you will have to accept it once per device.
-        """
+    def _ssl_requested() -> bool:
+        """Default to TLS; only an explicit JSON false requests local-only HTTP."""
+        import json
+        from core.paths import api_keys_file
         try:
-            import json as _json
-            with open(BASE_DIR / "config" / "api_keys.json", "r",
-                      encoding="utf-8") as f:
-                if not _json.load(f).get("dashboard_https"):
-                    return False
+            settings = json.loads(api_keys_file().read_text(encoding="utf-8"))
+            return settings.get("dashboard_https", True) is not False
+        except (OSError, ValueError, AttributeError):
+            return True
+
+    def _ssl_enabled(self) -> bool:
+        return self._transport_mode == "tls"
+
+    def _configure_transport(self) -> bool:
+        """Choose the listener once at startup; never downgrade LAN to HTTP."""
+        try:
+            tls = self._ssl_requested() and _ensure_certs(self._ip)
         except Exception:
-            return False
-        certs = BASE_DIR / "config" / "certs"
-        return (certs / "jarvis.key").exists() and (certs / "jarvis.crt").exists()
+            tls = False
+        self._transport_mode = "tls" if tls else "local"
+        if not tls:
+            self._bind_error = ("Phone dashboard unavailable: HTTPS is disabled or TLS "
+                                "setup failed. Local PC access only. Enable dashboard_https "
+                                "and restart AYAT.")
+        return tls
 
     def get_url(self) -> str:
-        """The full URL the QR code carries — always with its scheme, so a
-        scanner never has to guess."""
-        if self._ssl_enabled():
-            return f"https://{self._ip}:{SECURE_PORT}"
-        return f"http://{self._ip}:{PORT}"
+        if self._transport_mode == "local":
+            return f"http://127.0.0.1:{PORT}"
+        return f"https://{self._ip}:{SECURE_PORT}"
 
     def get_manual_url(self) -> str:
-        """What to type into a phone browser by hand.
-
-        Points at the redirect port when TLS is on, because a bare `ip:port`
-        typed into a browser is tried over HTTP — and HTTP against the TLS port
-        looks exactly like the server being switched off. The redirector speaks
-        HTTP, so it answers, and sends the browser on to the secure page.
-        """
-        return f"{self._ip}:{PORT}"
+        # Prefer the full secure address; a bare address may start over HTTP.
+        return self.get_url()
 
     def _aes_key(self, session_key: str) -> bytes:
         if session_key not in self._aes_cache:
@@ -975,7 +1009,15 @@ class DashboardServer:
     # ── FastAPI app ───────────────────────────────────────────────────────
 
     def _build_app(self) -> "FastAPI":
-        app = FastAPI(docs_url=None, redoc_url=None)
+        app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+        @app.middleware("http")
+        async def privacy_headers(request: Request, call_next):
+            response = await call_next(request)
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            return response
 
         def _valid(tok: str) -> bool:
             return self._session_valid(tok)
@@ -1090,10 +1132,14 @@ class DashboardServer:
                                 status_code=401)
 
         @app.get("/auto-login")
-        async def auto_login(key: str = ""):
+        async def auto_login(req: Request, key: str = ""):
             """QR code target — validates one-time key, creates session, redirects phone."""
+            who = _who(req)
+            if self._throttle.blocked_for(who) > 0:
+                return JSONResponse({"ok": False, "error": "Too many attempts"}, status_code=429)
             now = time.time()
             if not key or key not in self._pending_keys or self._pending_keys[key] <= now:
+                self._throttle.record_failure(who)
                 return HTMLResponse("""<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width">
 <style>
@@ -1105,6 +1151,7 @@ class DashboardServer:
 <p>Press <strong style="color:#dde3ed">Remote Control</strong> in JARVIS to get a new QR code.</p>
 </div></body></html>""")
 
+            self._throttle.clear(who)
             del self._pending_keys[key]
             tok     = secrets.token_urlsafe(32)
             dev_tok = secrets.token_urlsafe(32)
@@ -1178,11 +1225,14 @@ class DashboardServer:
             count = len(self._device_sessions)
             live  = len(self._tokens) - (1 if mine in self._tokens else 0)
             self._device_sessions.clear()
+            self._pending_keys.clear()
             keep = self._tokens.get(mine)
             self._tokens.clear()
             self._token_keys = {k: v for k, v in self._token_keys.items() if k == mine}
             if keep is not None:
                 self._tokens[mine] = keep
+            retained_keys = set(self._token_keys.values())
+            self._aes_cache = {k: v for k, v in self._aes_cache.items() if k in retained_keys}
             await self._invalidate_remote_streams()
             return JSONResponse({"ok": True, "revoked": count, "sessions_ended": live})
 
@@ -1761,43 +1811,34 @@ class DashboardServer:
 
     # ── serve ─────────────────────────────────────────────────────────────
 
-    async def _serve_redirector(self) -> None:
-        """A plain-HTTP listener whose only job is to send people to HTTPS.
-
-        THE PROBLEM THIS SOLVES, WHICH LOOKED LIKE THE SERVER BEING DOWN
-            Type `192.168.1.108:8000` into a phone browser and it tries HTTP.
-            The TLS server accepts the connection, finds no handshake and
-            closes it — which Chrome reports as "This site can't be reached,
-            192.168.1.108 refused to connect". The server is running perfectly
-            and the user is told it is off.
-
-            The port that used to sit here was a SECOND HTTPS server, added on
-            the belief that browsers upgrade a bare `ip:port` to https. Some
-            do. Android Chrome does not, so the second port had exactly the
-            same failure as the first.
-
-        So this speaks HTTP, and answers everything with a redirect to the same
-        path on the HTTPS port. Typing the address by hand now works, which is
-        what people do when a QR code is inconvenient.
-        """
+    def _redirect_app(self) -> "FastAPI":
         from fastapi.responses import RedirectResponse
+        bounce = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
-        bounce = FastAPI(docs_url=None, redoc_url=None)
-
-        @bounce.get("/{path:path}")
-        async def _to_https(path: str, request: Request):
-            query = f"?{request.url.query}" if request.url.query else ""
+        @bounce.get("/")
+        @bounce.get("/login")
+        async def to_https(request: Request):
+            headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+            if request.url.query:
+                return JSONResponse({"error": "Open the HTTPS address directly"},
+                                    status_code=400, headers=headers)
             return RedirectResponse(
-                f"https://{self._ip}:{SECURE_PORT}/{path}{query}",
-                status_code=307)
+                f"https://{self._ip}:{SECURE_PORT}{request.url.path}",
+                status_code=307, headers=headers)
 
+        return bounce
+
+    async def _serve_redirector(self) -> None:
         import sys as _sys
-        _ucfg_extra = {"log_config": None} if (_sys.stdout is None or not hasattr(_sys.stdout, "isatty") or not _sys.stdout.isatty()) else {"use_colors": False}
-        cfg = uvicorn.Config(bounce, host="0.0.0.0", port=PORT,
-                             log_level="warning", **_ucfg_extra)
-        print(f"[Dashboard] Type by hand:  {self._ip}:{PORT}  "
-              f"(sends you to the secure page)")
-        await uvicorn.Server(cfg).serve()
+        extra = {"log_config": None} if (_sys.stdout is None or not hasattr(_sys.stdout, "isatty") or not _sys.stdout.isatty()) else {"use_colors": False}
+        cfg = uvicorn.Config(self._redirect_app(), host="0.0.0.0", port=PORT,
+                             log_level="warning", access_log=False,
+                             proxy_headers=False, **extra)
+        try:
+            await uvicorn.Server(cfg).serve()
+        except (OSError, SystemExit):
+            # The optional redirect must never bring down the TLS listener.
+            print("[Dashboard] HTTP redirect unavailable; use the full HTTPS address.")
 
     async def serve(self) -> None:
         if not _DEPS_OK:
@@ -1841,48 +1882,18 @@ class DashboardServer:
         except Exception:
             pass
 
-        # Only make a certificate if HTTPS was actually asked for. Generating
-        # one nobody uses just leaves a private key on disk.
-        try:
-            import json as _json
-            with open(BASE_DIR / "config" / "api_keys.json", "r",
-                      encoding="utf-8") as f:
-                if _json.load(f).get("dashboard_https"):
-                    _ensure_certs()
-        except Exception:
-            pass
-
-        use_ssl  = self._ssl_enabled()
-        ssl_key  = BASE_DIR / "config" / "certs" / "jarvis.key"
-        ssl_cert = BASE_DIR / "config" / "certs" / "jarvis.crt"
-
-        # TLS IS WANTED, BUT NOT AT THE COST OF NOT STARTING.
-        #
-        # An earlier version returned here when certificates could not be made,
-        # on the argument that serving a remote-control channel in clear is a
-        # different product. The argument is right and the behaviour was wrong:
-        # a dashboard that does not start is not more secure, it is absent, and
-        # the user is left with "refused to connect" and nothing to act on.
-        #
-        # So: HTTPS whenever it can be had — which is almost always, since the
-        # certificate is generated locally on first run — and plain HTTP with a
-        # loud, repeated warning when it cannot. The page keeps working either
-        # way; without a secure context it simply cannot encrypt, and it says
-        # so on screen rather than pretending.
-        if use_ssl:
-            asyncio.create_task(self._serve_redirector())
-        else:
-            print("[Dashboard] Plain HTTP on your local network. Commands are "
-                  "not encrypted; the pairing key still gates access.")
-            print('[Dashboard] For HTTPS set "dashboard_https": true in '
-                  'config/api_keys.json (your phone will ask you to trust the '
-                  'certificate once).')
+        use_ssl = await asyncio.to_thread(self._configure_transport)
+        ssl_key, ssl_cert = _cert_paths()
+        bind_host = "0.0.0.0" if use_ssl else "127.0.0.1"
+        if not use_ssl:
+            print(f"[Dashboard] {self._bind_error}")
 
         import sys as _sys
         _ucfg_extra = {"log_config": None} if (_sys.stdout is None or not hasattr(_sys.stdout, "isatty") or not _sys.stdout.isatty()) else {"use_colors": False}
         cfg = uvicorn.Config(
-            self.app, host="0.0.0.0",
+            self.app, host=bind_host,
             port=SECURE_PORT if use_ssl else PORT, log_level="warning",
+            access_log=False, proxy_headers=False,
             **_ucfg_extra,
             **({"ssl_keyfile": str(ssl_key), "ssl_certfile": str(ssl_cert)}
                if use_ssl else {}),
@@ -1904,7 +1915,7 @@ class DashboardServer:
         # being tested for, so setting it made the probe always succeed.
         _probe = _socket.socket()
         try:
-            _probe.bind(("0.0.0.0", SECURE_PORT if use_ssl else PORT))
+            _probe.bind((bind_host, SECURE_PORT if use_ssl else PORT))
         except OSError as exc:
             _probe.close()
             self._bind_error = (
@@ -1916,6 +1927,14 @@ class DashboardServer:
             return
         _probe.close()
 
+        # Start the credential-free redirect only once the TLS listener preflight succeeds.
+        redirect = asyncio.create_task(self._serve_redirector()) if use_ssl else None
         print(f"[Dashboard] {self.get_url()}")
         print("[Dashboard] Press 'Remote Control' in JARVIS UI to get the QR code.")
-        await uvicorn.Server(cfg).serve()
+        try:
+            await uvicorn.Server(cfg).serve()
+        finally:
+            if redirect is not None:
+                redirect.cancel()
+                await asyncio.gather(redirect, return_exceptions=True)
+
