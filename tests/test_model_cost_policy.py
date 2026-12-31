@@ -94,6 +94,11 @@ class RouterTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(client.post.call_count, 1)
 
+    def test_unverified_sarvam_speech_blocked_before_network(self):
+        with patch.object(self.m.httpx, "Client", side_effect=AssertionError("network forbidden")):
+            self.assertFalse(self.m.sarvam_tts("hello")["ok"])
+            self.assertFalse(self.m.sarvam_stt(b"audio")["ok"])
+
     def test_direct_omniroute_is_blocked_before_network(self):
         with patch.object(self.m.httpx, "Client", side_effect=AssertionError("network forbidden")):
             result = self.m.omniroute_chat("hello", "some-alias", client_key="dummy")
