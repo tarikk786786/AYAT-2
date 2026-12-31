@@ -7,6 +7,8 @@ Never auto-installs dependencies or modifies production code without approval.
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -14,13 +16,24 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from core.security_hub import audit_event, wrap_untrusted
+from core.security_hub import audit_event, wrap_untrusted, is_emergency_stopped
 
 from core.paths import data_dir
 
 BASE_DIR = data_dir()
 DISCOVERY_FILE = BASE_DIR / "config" / "discovery_center.json"
 _DAILY_SEC = 24 * 3600
+_SWEEP_LOCK = threading.Lock()
+_WORKER_LOCK = threading.Lock()
+_worker_thread: Optional[threading.Thread] = None
+# Conservative recognized SPDX IDs; everything else requires manual review.
+# A code license does not establish model-weight or service pricing terms.
+_KNOWN_OSS = frozenset({
+    "MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC",
+    "MPL-2.0", "GPL-2.0-only", "GPL-3.0-only", "GPL-2.0-or-later",
+    "GPL-3.0-or-later", "LGPL-2.1-only", "LGPL-3.0-only",
+    "AGPL-3.0-only", "AGPL-3.0-or-later", "Unlicense", "0BSD",
+})
 
 
 def _fetch_json(url: str, timeout: float = 10.0) -> Any:
@@ -43,7 +56,8 @@ def discover_github_tech(topic: str, limit: int = 4) -> list[dict[str, Any]]:
             "name": r.get("full_name", ""),
             "stars": r.get("stargazers_count", 0),
             "license": lic,
-            "free_open_source": lic not in ("NOASSERTION", "Proprietary"),
+            "free_open_source": lic in _KNOWN_OSS,
+            "license_review_required": True,
             "description": (r.get("description") or "")[:160],
             "url": r.get("html_url", ""),
         })
@@ -98,7 +112,18 @@ def check_npm_package(pkg: str) -> dict[str, Any]:
 
 
 def run_discovery_sweep(force: bool = False) -> dict[str, Any]:
-    """Run safe discovery across GitHub, Hugging Face, PyPI, and npm (no installs)."""
+    """Run metadata discovery at most once concurrently; never install anything."""
+    if is_emergency_stopped():
+        return {"skipped": True, "message": "Emergency stop active"}
+    if not _SWEEP_LOCK.acquire(blocking=False):
+        return {"skipped": True, "message": "Discovery already running"}
+    try:
+        return _run_discovery_sweep(force)
+    finally:
+        _SWEEP_LOCK.release()
+
+
+def _run_discovery_sweep(force: bool) -> dict[str, Any]:
     prev = {}
     try:
         if DISCOVERY_FILE.exists():
@@ -107,7 +132,9 @@ def run_discovery_sweep(force: bool = False) -> dict[str, Any]:
         pass
 
     now = int(time.time())
-    if not force and prev and (now - int(prev.get("timestamp", 0))) < _DAILY_SEC:
+    if (not force and isinstance(prev, dict) and prev.get("status") == "PASS"
+            and isinstance(prev.get("timestamp"), (int, float))
+            and 0 <= now - prev["timestamp"] < _DAILY_SEC):
         return {**prev, "skipped": True, "message": "Discovery ran within last 24h."}
 
     discoveries: dict[str, Any] = {
@@ -139,8 +166,23 @@ def run_discovery_sweep(force: bool = False) -> dict[str, Any]:
     discoveries["npm_checks"] = [check_npm_package("@modelcontextprotocol/sdk")]
     discoveries["wrapped_preview"] = wrap_untrusted("continuous_discovery", json.dumps(discoveries["github_voice_ai"][:2]))
 
+    errors = [key for key in ("github_error", "hf_error") if key in discoveries]
+    errors.extend(item["name"] for key in ("pypi_checks", "npm_checks")
+                  for item in discoveries[key] if "error" in item)
+    discoveries["status"] = "PARTIAL" if errors else "PASS"
+    discoveries["failed_sources"] = errors
+    discoveries["scope"] = "Metadata discovery only; licenses, pricing and compatibility need review"
     DISCOVERY_FILE.parent.mkdir(parents=True, exist_ok=True)
-    DISCOVERY_FILE.write_text(json.dumps(discoveries, indent=2), encoding="utf-8")
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False,
+                                         dir=DISCOVERY_FILE.parent, suffix=".tmp") as f:
+            temp_path = Path(f.name)
+            json.dump(discoveries, f, indent=2)
+        os.replace(temp_path, DISCOVERY_FILE)
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
     audit_event("continuous_discovery_sweep", {"github": len(discoveries["github_voice_ai"]), "hf": len(discoveries["huggingface_hindi_tts"])})
     return discoveries
 
@@ -150,6 +192,8 @@ _stop_event = threading.Event()
 
 def start_daily_discovery(log_fn: Optional[Callable[[str], None]] = None) -> None:
     """Run startup missed-run recovery and recur every 24h while AYAT runs."""
+    global _worker_thread
+
     def _worker():
         if _stop_event.wait(10.0):
             return
@@ -157,10 +201,14 @@ def start_daily_discovery(log_fn: Optional[Callable[[str], None]] = None) -> Non
             try:
                 r = run_discovery_sweep(force=False)
                 if log_fn and not r.get("skipped"):
-                    log_fn("SYS: Continuous Discovery sweep updated Upgrade Center.")
+                    log_fn(f"SYS: Continuous Discovery sweep: {r.get('status', 'UNKNOWN')}.")
             except Exception:
                 pass
             # Re-check every 6 hours so long-running sessions catch the 24h mark cleanly
             if _stop_event.wait(6 * 3600.0):
                 break
-    threading.Thread(target=_worker, name="ayat-discovery", daemon=True).start()
+    with _WORKER_LOCK:
+        if _worker_thread is not None and _worker_thread.is_alive():
+            return
+        _worker_thread = threading.Thread(target=_worker, name="ayat-discovery", daemon=True)
+        _worker_thread.start()

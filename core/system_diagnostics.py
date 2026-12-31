@@ -40,9 +40,19 @@ def measure_process_tree() -> dict[str, Any]:
     procs = [proc] + proc.children(recursive=True)
     rss = 0
     cpu = 0.0
+    # Prime all process counters before taking one shared sample window.
+    sampled = []
     for p in procs:
         try:
             rss += p.memory_info().rss
+            p.cpu_percent(interval=None)
+            sampled.append(p)
+        except psutil.Error:
+            pass
+    if sampled:
+        time.sleep(0.1)
+    for p in sampled:
+        try:
             cpu += p.cpu_percent(interval=None)
         except psutil.Error:
             pass
@@ -98,7 +108,9 @@ def audio_devices_summary() -> dict[str, Any]:
         devs = sd.query_devices()
         inputs = [d["name"] for d in devs if d.get("max_input_channels", 0) > 0]
         outputs = [d["name"] for d in devs if d.get("max_output_channels", 0) > 0]
-        return {"ok": True, "input_count": len(inputs), "output_count": len(outputs), "inputs": inputs[:6], "outputs": outputs[:6]}
+        return {"ok": bool(inputs and outputs), "input_count": len(inputs),
+                "output_count": len(outputs), "inputs": inputs[:6], "outputs": outputs[:6],
+                "verification": "enumeration_only", "audio_flow_tested": False}
     except Exception as e:
         return {"ok": False, "error": str(e), "inputs": [], "outputs": []}
 
@@ -115,6 +127,7 @@ def storage_report() -> dict[str, Any]:
 
 def prune_storage(keep_backups: int = 5) -> dict[str, Any]:
     removed = 0
+    errors = []
     bdir = BASE_DIR / "backups"
     if bdir.exists():
         zips = sorted(bdir.glob("ayat-backup-*.zip"), reverse=True)
@@ -122,9 +135,9 @@ def prune_storage(keep_backups: int = 5) -> dict[str, Any]:
             try:
                 old.unlink()
                 removed += 1
-            except OSError:
-                pass
-    return {"ok": True, "removed_backups": removed}
+            except OSError as exc:
+                errors.append({"file": old.name, "error": str(exc)})
+    return {"ok": not errors, "removed_backups": removed, "errors": errors}
 
 
 def full_diagnostics() -> dict[str, Any]:
@@ -144,10 +157,10 @@ def _check_sqlite_dbs() -> dict[str, Any]:
     results: dict[str, str] = {}
     for db in sorted((BASE_DIR / "memory").glob("*.db")):
         try:
-            con = sqlite3.connect(str(db), timeout=2.0)
-            row = con.execute("PRAGMA integrity_check").fetchone()
-            con.close()
-            results[db.name] = str(row[0]) if row else "unknown"
+            from contextlib import closing
+            with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=2.0)) as con:
+                rows = con.execute("PRAGMA integrity_check").fetchall()
+            results[db.name] = "; ".join(str(row[0]) for row in rows) if rows else "unknown"
         except Exception as exc:
             results[db.name] = f"error: {exc}"
     return results
@@ -174,6 +187,17 @@ def run_system_doctor() -> dict[str, Any]:
     res = diag["resources"]
 
     warnings: list[str] = []
+    if not diag.get("brain_integrity", {}).get("ok", False):
+        warnings.append("Brain integrity check failed or was unavailable")
+    audio = diag.get("audio", {})
+    if not audio.get("ok", False):
+        warnings.append("Audio input/output device enumeration failed or a device is missing")
+    # Optional integrations must not be mistaken for missing core dependencies.
+    core_dependencies = ("PyQt6", "psutil", "numpy", "sounddevice", "httpx")
+    dependencies = diag.get("dependencies", {})
+    for name in core_dependencies:
+        if not dependencies.get(name, False):
+            warnings.append(f"Core dependency not discoverable: {name}")
     if res.get("system_ram_used_pct", 0) > 88:
         warnings.append(f"High system RAM usage ({res['system_ram_used_pct']}%)")
     if res.get("disk_free_gb", 99) < 5:
@@ -193,6 +217,9 @@ def run_system_doctor() -> dict[str, Any]:
 
     return {
         "status": "WARNING" if warnings else "PASS",
+        "status_scope": "local diagnostic checks only; not end-to-end readiness",
+        "not_tested": ["audio_flow", "dependency_import_health", "service_identity",
+                       "provider_response", "frontend_responsiveness"],
         "warnings": warnings,
         "diagnostics": diag,
         "sqlite_integrity": dbs,

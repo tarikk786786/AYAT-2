@@ -1,17 +1,12 @@
 """
 core/upgrader.py — Automatic model & upstream source upgrader for AYAT (Made by TARIK).
 
-Keeps AYAT up to date with:
-  1. Best & latest available Gemini Live and REST models from the user's API key.
-  2. Upstream source improvements from https://github.com/FatihMakes/Mark-LVIII
-     while strictly preserving AYAT's persona, Indian girl voice, Muslim/Indian
-     emotional identity, and TARIK branding.
+Reports model and upstream candidates without activating unverified models or merging source.
 """
 from __future__ import annotations
 
 import json
 import re
-import shutil
 import subprocess
 import threading
 import time
@@ -78,12 +73,13 @@ def _parse_version(model_name: str) -> tuple[int, int, int]:
 
 
 def load_cached_models() -> dict:
-    """Return cached upgraded model lists from config/model_upgrades.json."""
-    return _load_json(MODEL_CACHE_FILE)
+    """Never activate legacy discovery results without a verified cost policy."""
+    return {}
+
 
 
 def discover_and_upgrade_models(api_key: Optional[str] = None) -> dict:
-    """Query Gemini API for available models and upgrade ladders if newer ones exist.
+    """Query Gemini API for model candidates; never change active ladders.
 
     Returns a summary dict:
       {
@@ -153,41 +149,18 @@ def discover_and_upgrade_models(api_key: Optional[str] = None) -> dict:
     fast_list = [name for _, name in fast_candidates][:6]
     smart_list = [name for _, name in smart_candidates][:6]
 
-    prev = load_cached_models()
-    upgraded = False
-    payload = {
-        "updated_at": int(time.time()),
-        "live_models": live_list or prev.get("live_models", []),
-        "fast_models": fast_list or prev.get("fast_models", []),
-        "smart_models": smart_list or prev.get("smart_models", []),
-    }
-
-    if (
-        payload["live_models"] != prev.get("live_models")
-        or payload["fast_models"] != prev.get("fast_models")
-        or payload["smart_models"] != prev.get("smart_models")
-    ):
-        upgraded = True
-        _save_json(MODEL_CACHE_FILE, payload)
-
-    # Apply immediately to core.gemini in-memory ladders if loaded
-    try:
-        from core import gemini as _cg
-        _cg.apply_upgraded_models(payload)
-    except Exception:
-        pass
-
-    best_live = (payload["live_models"] or ["models/gemini-3.1-flash-live-preview"])[0]
+    # Availability and version do not establish free-tier eligibility.
+    # Keep these results as suggestions; never alter active model ladders.
     return {
         "ok": True,
-        "upgraded": upgraded,
-        "live_model": best_live,
-        "fast_top": payload["fast_models"][:3],
-        "smart_top": payload["smart_models"][:3],
-        "message": (
-            f"Models checked. Best Live model: {best_live}"
-            + (" (upgraded)" if upgraded else " (already latest)")
-        ),
+        "upgraded": False,
+        "approval_required": True,
+        "pricing_verified": False,
+        "live_model": "",
+        "fast_top": fast_list[:3],
+        "smart_top": smart_list[:3],
+        "candidate_live_models": live_list,
+        "message": "Model candidates discovered; activation blocked until zero-cost eligibility is verified.",
     }
 
 
@@ -261,98 +234,12 @@ def check_upstream_updates(force: bool = False) -> dict:
 
 
 def apply_upstream_upgrade() -> dict:
-    """Pull upstream updates from Mark-LVIII while preserving AYAT's persona, voice & TARIK branding."""
-    if not (BASE_DIR / ".git").exists():
-        return {"ok": False, "message": "Not a git repository; cannot auto-merge upstream source."}
-
-    # Ensure upstream remote exists
-    remotes = _git("remote").stdout.splitlines()
-    if "upstream" not in remotes:
-        _git("remote", "add", "upstream", UPSTREAM_GIT)
-    else:
-        _git("remote", "set-url", "upstream", UPSTREAM_GIT)
-
-    fetch = _git("fetch", "upstream", "main", timeout=45.0)
-    if fetch.returncode != 0:
-        return {"ok": False, "message": f"git fetch failed: {fetch.stderr.strip()}"}
-
-    up_sha = _git("rev-parse", "--short=12", "upstream/main").stdout.strip()
-    head_sha = _git("rev-parse", "--short=12", "HEAD").stdout.strip()
-
-    # Verified pre-upgrade backup is mandatory before touching source
-    from core.backup_manager import create_backup, restore_backup
-    bk = create_backup(label="pre-upstream-upgrade")
-    if not bk.get("ok"):
-        return {"ok": False, "message": f"Pre-upgrade backup failed ({bk.get('error')}); upgrade aborted safely."}
-
-    # Backup preserved AYAT files in a temp folder before merge
-    backup_dir = CONFIG_DIR / ".ayat_upgrade_backup"
-    if backup_dir.exists():
-        shutil.rmtree(backup_dir, ignore_errors=True)
-    for rel in PRESERVED_AYAT_FILES:
-        src = BASE_DIR / rel
-        if src.exists():
-            dst = backup_dir / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
-
-    # Stash any uncommitted local work instead of force-committing
-    dirty = bool(_git("status", "--porcelain").stdout.strip())
-    stashed = False
-    if dirty:
-        st = _git("stash", "push", "-u", "-m", "ayat-pre-upgrade")
-        stashed = (st.returncode == 0)
-
-    merge = _git("merge", "upstream/main", "--no-edit", "-X", "ours", timeout=45.0)
-    if merge.returncode != 0:
-        _git("merge", "--abort")
-        if stashed:
-            _git("stash", "pop")
-        shutil.rmtree(backup_dir, ignore_errors=True)
-        return {"ok": False, "message": f"Merge aborted safely: {merge.stderr.strip()}"}
-
-    # Restore preserved AYAT identity, voice, and TARIK branding files
-    for rel in PRESERVED_AYAT_FILES:
-        src = backup_dir / rel
-        if src.exists():
-            dst = BASE_DIR / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
-    shutil.rmtree(backup_dir, ignore_errors=True)
-
-    # Test upgraded files including main.py before finalizing; auto-rollback if compile check fails
-    import sys as _sys
-    chk_main = subprocess.run([_sys.executable, "-m", "py_compile", "main.py"], cwd=str(BASE_DIR), capture_output=True)
-    chk = subprocess.run([_sys.executable, "-m", "compileall", "-q", "core", "gui", "plugins", "actions", "memory", "dashboard"], cwd=str(BASE_DIR), capture_output=True)
-    if chk_main.returncode != 0 or chk.returncode != 0:
-        _git("merge", "--abort")
-        _git("reset", "--hard", head_sha)
-        rb = restore_backup(bk["path"])
-        if stashed:
-            _git("stash", "pop")
-        return {
-            "ok": False,
-            "rolled_back": True,
-            "restore_verified": bool(rb.get("ok") and rb.get("verified")),
-            "message": "Upgrade failed compile check (including main.py) and was rolled back with backup verification.",
-        }
-    if stashed:
-        _git("stash", "pop")
-
-    state = _load_json(STATE_FILE)
-    state["last_applied_sha"] = up_sha
-    state["last_upstream_sha"] = up_sha
-    state["pending_update"] = False
-    _save_json(STATE_FILE, state)
-
+    """Fail closed: upstream code must be reviewed and tested in an isolated branch."""
     return {
-        "ok": True,
-        "previous_sha": head_sha,
-        "updated_sha": up_sha,
-        "message": (
-            f"Upgraded source from {UPSTREAM_REPO} ({up_sha}) while preserving "
-            "AYAT's persona, Indian girl voice, and TARIK branding. Restart AYAT to load all changes."
-        ),
+        "ok": False,
+        "approval_required": True,
+        "status": "BLOCKED",
+        "message": "Direct upstream merges are disabled. Review licensing, dependencies, source changes and tests in a separate branch before release.",
     }
 
 
@@ -385,7 +272,7 @@ def start_background_upgrade_check(log_fn: Optional[Callable[[str], None]] = Non
             if u_res.get("ok") and u_res.get("update_available") and log_fn:
                 log_fn(
                     f"SYS: Upstream update available on Mark-LVIII ({u_res.get('latest_sha')}). "
-                    "Say 'Ayat, upgrade yourself' to sync."
+                    "Review changes in a separate branch; automatic source merging is disabled."
                 )
         except Exception:
             pass
@@ -396,6 +283,6 @@ def start_background_upgrade_check(log_fn: Optional[Callable[[str], None]] = Non
 
 if __name__ == "__main__":
     import sys
-    apply_src = "--no-source" not in sys.argv
+    apply_src = "--apply-source" in sys.argv
     res = run_full_upgrade(apply_source=apply_src)
     print(json.dumps(res, indent=2))

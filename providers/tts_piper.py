@@ -44,8 +44,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import shutil
 import threading
+import tempfile
 import time
 from importlib.util import find_spec
 from pathlib import Path
@@ -111,6 +111,7 @@ _catalog: Optional[dict] = None
 _catalog_lock = threading.Lock()
 _voices: dict = {}          # model path -> loaded PiperVoice
 _voice_lock = threading.Lock()
+_download_lock = threading.Lock()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -134,7 +135,9 @@ def catalog(refresh: bool = False) -> dict:
         # and the voice list comes back empty — a hundred and fifty voices
         # silently reduced to nothing.
         with httpx.Client(timeout=20.0, follow_redirects=True) as cl:
-            data = cl.get(_CATALOG_URL).json()
+            response = cl.get(_CATALOG_URL)
+            response.raise_for_status()
+            data = response.json()
         for key, entry in (data or {}).items():
             lang = (entry.get("language") or {})
             found[key] = {
@@ -147,8 +150,9 @@ def catalog(refresh: bool = False) -> dict:
     except Exception:
         found = {}
     with _catalog_lock:
-        _catalog = found
-    return found
+        if found:
+            _catalog = found
+        return _catalog or {}
 
 
 def prefetch(on_ready=None) -> None:
@@ -170,11 +174,27 @@ def prefetch(on_ready=None) -> None:
     threading.Thread(target=work, daemon=True).start()
 
 
+def _model_path(voice: str) -> Path:
+    # Voice IDs are filenames, never arbitrary file paths.
+    if not voice or voice in (".", "..") or any(c in voice for c in "/\\:") or Path(voice).name != voice:
+        raise ValueError("Invalid Piper voice ID")
+    return _VOICE_DIR / f"{voice}.onnx"
+
+
+def _complete(path: Path) -> bool:
+    config = path.with_suffix(".onnx.json")
+    try:
+        return (path.is_file() and path.stat().st_size > 0 and
+                config.is_file() and config.stat().st_size > 0)
+    except OSError:
+        return False
+
+
 def installed() -> list[str]:
     """Voices already on disk. Reads the folder, so a voice added by hand or
     left over from a previous run is found without anything being registered."""
     try:
-        return sorted(p.stem for p in _VOICE_DIR.glob("*.onnx"))
+        return sorted(p.stem for p in _VOICE_DIR.glob("*.onnx") if _complete(p))
     except Exception:
         return []
 
@@ -217,37 +237,37 @@ def download(voice: str, log=None) -> Path:
     left a truncated .onnx that every later check took for an installed voice."""
     from piper.download_voices import download_voice
 
-    _VOICE_DIR.mkdir(parents=True, exist_ok=True)
-    target = _VOICE_DIR / f"{voice}.onnx"
-    if target.exists():
+    target = _model_path(voice)
+    with _download_lock:
+        _VOICE_DIR.mkdir(parents=True, exist_ok=True)
+        if _complete(target):
+            return target
+        if log:
+            log(f"SYS: downloading the {voice} voice (one-time model download)")
+        t0 = time.monotonic()
+        with tempfile.TemporaryDirectory(prefix=".partial-", dir=_VOICE_DIR) as scratch:
+            partial = Path(scratch)
+            try:
+                download_voice(voice, partial)
+            except Exception as e:
+                if "CERTIFICATE_VERIFY_FAILED" not in str(e):
+                    raise
+                if not _use_certifi():
+                    raise RuntimeError("Python cannot verify HTTPS certificates") from e
+                if log:
+                    log("SYS: retrying voice download with certifi certificates")
+                download_voice(voice, partial)
+            staged = partial / target.name
+            if not _complete(staged):
+                raise RuntimeError(f"Incomplete Piper voice download: {voice}")
+            # Publish configuration first, model last. Never publish a partial model.
+            os.replace(staged.with_suffix(".onnx.json"), target.with_suffix(".onnx.json"))
+            os.replace(staged, target)
+        if not _complete(target):
+            raise RuntimeError(f"Piper voice files unavailable: {voice}")
+        if log:
+            log(f"SYS: {voice} downloaded in {time.monotonic() - t0:.1f}s")
         return target
-    if log:
-        log(f"SYS: downloading the {voice} voice (about 60 MB, once)")
-    t0 = time.monotonic()
-    partial = _VOICE_DIR / ".partial"
-    shutil.rmtree(partial, ignore_errors=True)
-    partial.mkdir(parents=True, exist_ok=True)
-    try:
-        try:
-            download_voice(voice, partial)
-        except Exception as e:
-            if "CERTIFICATE_VERIFY_FAILED" not in str(e):
-                raise
-            if not _use_certifi():
-                raise RuntimeError(
-                    "this Python cannot check HTTPS certificates. On macOS run "
-                    "'Install Certificates.command' from the Python folder in "
-                    "Applications, or: pip install certifi") from e
-            if log:
-                log("SYS: this Python has no certificate store — using certifi's and retrying")
-            download_voice(voice, partial)
-        for part in partial.iterdir():
-            os.replace(part, _VOICE_DIR / part.name)
-    finally:
-        shutil.rmtree(partial, ignore_errors=True)
-    if log:
-        log(f"SYS: {voice} downloaded in {time.monotonic() - t0:.1f}s")
-    return target
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -278,8 +298,8 @@ class PiperTTS:
                 return _voices[voice]
         from piper import PiperVoice
 
-        path = _VOICE_DIR / f"{voice}.onnx"
-        if not path.exists():
+        path = _model_path(voice)
+        if not _complete(path):
             # Fetch it rather than refuse.
             #
             # This used to raise, telling the user to open the panel and press
@@ -476,11 +496,11 @@ def prepare(values: dict, report=None) -> None:
     voice = str((values or {}).get("voice") or "").strip()
     if not voice:
         return
-    if (_VOICE_DIR / f"{voice}.onnx").exists():
-        if report:
-            report(True, f"{voice} is ready.")
-        return
     try:
+        if _complete(_model_path(voice)):
+            if report:
+                report(True, f"{voice} is ready.")
+            return
         if report:
             report(None, f"downloading {voice} (about 60 MB, once)...")
         t0 = time.monotonic()

@@ -125,6 +125,13 @@ class ImprovementController:
         self._stop_event = threading.Event()
         self._last_runs: dict[str, float] = {}
         self._retry_failures = 0
+        self._job_lock = threading.Lock()
+        self._job_results: dict[str, dict[str, Any]] = {
+            "oss_research": {"status": "BLOCKED", "reason": "No verified research job registered"},
+            "architecture_audit": {"status": "BLOCKED", "reason": "No verified architecture audit job registered"},
+        }
+        self._last_attempts: dict[str, float] = {}
+        self._scorecard_cache: dict[str, Any] = {}
 
     def status(self) -> dict[str, Any]:
         with self._lock:
@@ -133,8 +140,14 @@ class ImprovementController:
                 "paused": self._paused,
                 "retry_failures": self._retry_failures,
                 "last_runs": dict(self._last_runs),
+                "jobs": {name: dict(value) for name, value in self._job_results.items()},
                 "schedule": get_controller_config(),
-                "scorecard": compute_scorecard(),
+                "scorecard": dict(self._scorecard_cache) if self._scorecard_cache else {
+                    "overall_score": None, "score_basis": "Scheduled diagnostics not yet run",
+                    "categories": {}, "passed_requirements": 0, "total_requirements": 0,
+                    "blocked_requirements": [], "exe_ready": None, "brain_integrity_ok": None,
+                    "observations": {},
+                },
             }
 
     def start(self) -> dict[str, Any]:
@@ -189,6 +202,19 @@ class ImprovementController:
             return True
 
     def run_health_check_now(self) -> dict[str, Any]:
+        """Run a manual check without overlapping a scheduled job."""
+        if not self._job_lock.acquire(blocking=False):
+            return {"ok": False, "skipped": True, "reason": "Improvement job already running"}
+        try:
+            result = self._check_health()
+            if not result.get("skipped"):
+                self._last_attempts["health_check"] = time.monotonic()
+                self._record_job("health_check", result)
+            return result
+        finally:
+            self._job_lock.release()
+
+    def _check_health(self) -> dict[str, Any]:
         """Run a lightweight non-destructive health & integrity check."""
         cfg = get_controller_config()
         if is_emergency_stopped():
@@ -197,33 +223,82 @@ class ImprovementController:
             return {"ok": False, "skipped": True, "reason": "High system CPU/RAM load"}
         try:
             from core.security_hub import verify_brain_integrity
-            from core.system_diagnostics import full_diagnostics
-
-            diag = full_diagnostics()
+            from core.system_diagnostics import measure_process_tree, audio_devices_summary
+            resources = measure_process_tree()
             brain = verify_brain_integrity()
-            self._last_runs["health_check"] = time.time()
-            self._retry_failures = 0
-            return {"ok": bool(brain.get("ok")), "brain_ok": brain.get("ok"), "resources": diag.get("resources")}
+            audio = audio_devices_summary()
+            return {"ok": bool(brain.get("ok")) and bool(audio.get("ok")),
+                    "brain_ok": brain.get("ok"), "audio": audio, "resources": resources}
         except Exception as exc:
-            self._retry_failures += 1
-            return {"ok": False, "error": str(exc), "retry_failures": self._retry_failures}
+            return {"ok": False, "error": str(exc)}
+
+    def _run_diagnostics(self) -> dict[str, Any]:
+        from core.system_diagnostics import run_system_doctor
+        result = run_system_doctor()
+        scorecard = compute_scorecard()
+        with self._lock:
+            self._scorecard_cache = scorecard
+        return {"ok": result.get("status") == "PASS", "diagnostics": result}
+
+    def _run_security_audit(self) -> dict[str, Any]:
+        from core.security_hub import verify_brain_integrity
+        integrity = verify_brain_integrity()
+        return {"ok": bool(integrity.get("ok")), "partial": True,
+                "scope": "brain integrity only; no dependency or penetration audit",
+                "integrity": integrity}
+
+    def _record_job(self, name: str, result: dict[str, Any]) -> None:
+        status = "PARTIAL" if result.get("partial") and result.get("ok") else (
+            "PASS" if result.get("ok") else "WARNING" if not result.get("error") else "FAIL")
+        with self._lock:
+            self._job_results[name] = {"status": status, "result": result}
+            self._last_runs[name] = time.time()
+            self._retry_failures = 0 if result.get("ok") else self._retry_failures + 1
+        audit_event("improvement_job_finished", {"job": name, "result": status})
+
+    def _dispatch_due(self, cfg: dict[str, Any]) -> None:
+        """Run at most one job per tick; unavailable jobs remain visibly blocked."""
+        if self._stop_event.is_set() or self._paused or is_emergency_stopped():
+            return
+        if not cfg.get("enabled", True) or self._under_high_load(cfg):
+            return
+        jobs = (
+            ("health_check", "health_check_min", 60, self._check_health),
+            ("diagnostics", "diagnostics_hours", 3600, self._run_diagnostics),
+            ("security_audit", "security_audit_hours", 3600, self._run_security_audit),
+        )
+        if not self._job_lock.acquire(blocking=False):
+            return
+        try:
+            for name, key, unit, callback in jobs:
+                if self._stop_event.is_set() or self._paused or is_emergency_stopped():
+                    return
+                now = time.monotonic()
+                previous = self._last_attempts.get(name)
+                if previous is not None and now - previous < max(60, float(cfg[key]) * unit):
+                    continue
+                self._last_attempts[name] = now
+                try:
+                    result = callback()
+                except Exception as exc:
+                    result = {"ok": False, "error": str(exc)}
+                if result.get("skipped"):
+                    self._last_attempts.pop(name, None)
+                    return
+                self._record_job(name, result)
+                break
+        finally:
+            self._job_lock.release()
 
     def _loop(self) -> None:
-        from core.security_hub import get_permissions
-
-        while not self._stop_event.is_set():
-            cfg = get_controller_config()
-            if (
-                not self._paused
-                and cfg.get("enabled", True)
-                and not get_permissions().get("emergency_stop_active", False)
-            ):
-                now = time.time()
-                hc_sec = max(60, int(cfg.get("health_check_min", 15)) * 60)
-                if now - self._last_runs.get("health_check", 0.0) >= hc_sec:
-                    self.run_health_check_now()
-            backoff = min(300, 30 * (2 ** min(self._retry_failures, 3))) if self._retry_failures else 30
-            self._stop_event.wait(timeout=backoff)
+        try:
+            while not self._stop_event.is_set():
+                self._dispatch_due(get_controller_config())
+                backoff = min(300, 30 * (2 ** min(self._retry_failures, 3))) if self._retry_failures else 30
+                self._stop_event.wait(timeout=backoff)
+        finally:
+            with self._lock:
+                self._running = False
 
 
 IMPROVEMENT_CONTROLLER = ImprovementController()
