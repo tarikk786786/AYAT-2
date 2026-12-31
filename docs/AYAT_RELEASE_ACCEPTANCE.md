@@ -3,7 +3,7 @@
 Scope: Windows-first AYAT-2, zero mandatory paid services, existing frontend, no mandatory offline LLM. This is a release checklist, not a declaration of production readiness.
 
 ## Verified in isolated tests
-- [x] 40 targeted tests passed on Python 3.12 (Linux): 25 isolated regression tests, 8 cost-policy regression tests and 7 real FastAPI in-process route tests with simulated controller/devices.
+- [x] 48 targeted tests passed on Python 3.12 (Linux): 25 isolated regression tests, 16 cost-policy and voice-maintenance regression tests and 7 real FastAPI in-process route tests with simulated controller/devices.
 - [x] Patched files compile in Python 3.12.
 - [x] Direct upstream merges fail closed; discovery no longer activates unpriced model candidates.
 - [x] Default setup does not download Playwright browser binaries; opt in with `python setup.py --with-browsers`.
@@ -11,7 +11,19 @@ Scope: Windows-first AYAT-2, zero mandatory paid services, existing frontend, no
 
 - [x] Dashboard one-time login, unauthorized access, command payload limits, bounded queue, emergency stop/resume, websocket stop and stopped phone-mic rejection tested in-process.
 
-- [x] MultiBrain and OpenAI-compatible generation admit only documented OpenRouter free IDs on the exact official HTTPS endpoint; send zero-price limits and no paid fallback. OmniRoute generation remains blocked pending verified upstream billing controls. Existing Gemini Live/REST, Sarvam and other independent connectors are outside this guard.
+- [x] MultiBrain and OpenAI-compatible generation admit only documented OpenRouter free IDs on the exact official HTTPS endpoint; send zero-price limits and no paid fallback. OmniRoute generation remains blocked pending verified upstream billing controls. Core Gemini Live/REST now require an explicit owner-attested free project; MultiBrain Sarvam and core ElevenLabs speech are blocked until billing is verified. Other independent connectors remain outside these guards.
+
+- [x] Kokoro runtime no longer silently upgrades packages or clears offline settings; core Hindi Kokoro choices are limited to female presets.
+
+## Gemini Live: owner-attested free project
+A key by itself does not establish the account's billing tier. Only after confirming in Google AI Studio/Cloud Billing that the exact key's project has no billing account, paid tier or prepaid credits, launch from PowerShell with a key fingerprint (the key is typed privately, not printed):
+
+```powershell
+$env:AYAT_GEMINI_FREE_KEY_SHA256 = py -3.12 -c "import getpass,hashlib; print(hashlib.sha256(getpass.getpass('Verify exact Gemini API key: ').strip().encode()).hexdigest())"
+py -3.12 main.py
+```
+
+This is an owner assertion, not live billing verification. Never set it for a billable project; clear it if the project billing changes. Key changes invalidate the assertion. Without it, Gemini generation is blocked and the text fallback can use the permitted OpenRouter route. A configured speech pipeline is still needed for voice if Gemini is blocked.
 
 ## Blocking release gates
 - [ ] Provenance and license review: root LICENSE is CC BY-NC 4.0 (FatihMakes). Do not represent it as unrestricted open source or relicense without rights. Resolve before a strictly FOSS distribution.
@@ -35,6 +47,7 @@ py -3.12 -m unittest discover -s tests -p test_release_safety_regressions.py -v
 # With existing FastAPI/httpx/uvicorn/cryptography dependencies installed:
 py -3.12 -m unittest discover -s tests -p test_dashboard_ingress_regressions.py -v
 py -3.12 -m unittest discover -s tests -p test_model_cost_policy.py -v
+py -3.12 -m unittest discover -s tests -p test_gemini_voice_safety.py -v
 ```
 
 These tests do not start AYAT or verify Windows packaging. The full test suite and Windows executable remain pending. Canonical development branch is main; do not publish a production release until the relevant acceptance gates have evidence.
