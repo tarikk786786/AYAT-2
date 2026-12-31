@@ -715,6 +715,15 @@ class _Throttle:
             self._fails.pop(who, None)
 
 
+class RemoteCommand(str):
+    """String-compatible command retaining the authenticated ingress identity."""
+    def __new__(cls, text: str, token: str, generation: int):
+        obj = super().__new__(cls, text)
+        obj.token = token
+        obj.generation = generation
+        return obj
+
+
 class DashboardServer:
 
     def __init__(self):
@@ -726,7 +735,9 @@ class DashboardServer:
         self._aes_cache:  dict[str, bytes]= {}   # session_key → AES bytes
         self._clients: set[WebSocket]     = set()
         self._history: list[dict]         = []
-        self._command_queue               = asyncio.Queue()
+        self._command_queue               = asyncio.Queue(maxsize=64)
+        self._socket_sessions: dict[WebSocket, tuple[str, int]] = {}
+        self._remote_generation = 0
         self._wake_callback               = None
         self._connect_callback            = None
         self._pending_keys: dict[str, float] = {}
@@ -863,6 +874,87 @@ class DashboardServer:
             if loop is not None:
                 loop.call_soon_threadsafe(_put)
 
+    def _session_valid(self, token: str) -> bool:
+        issued = self._tokens.get(token)
+        if not token or issued is None:
+            return False
+        if not 0 <= time.time() - issued <= _TOKEN_TTL_SECONDS:
+            self._tokens.pop(token, None)
+            self._token_keys.pop(token, None)
+            return False
+        return True
+
+    def remote_allowed(self, token: str, generation: int, *, microphone: bool = False) -> bool:
+        try:
+            from core.security_hub import tool_execution_blocked, is_permitted
+            return (generation == self._remote_generation and self._session_valid(token)
+                    and not tool_execution_blocked()
+                    and (not microphone or is_permitted("mic_enabled")))
+        except Exception:
+            return False
+
+    def remote_command_allowed(self, command: str) -> bool:
+        return isinstance(command, RemoteCommand) and self.remote_allowed(
+            command.token, command.generation)
+
+    def remote_audio_allowed(self, chunk: dict) -> bool:
+        # Asterisk's existing internal bridge does not set dashboard identity.
+        if "_dashboard_session" not in chunk:
+            return True
+        try:
+            token, generation = chunk["_dashboard_session"]
+            return self.remote_allowed(token, generation, microphone=True)
+        except (TypeError, ValueError):
+            return False
+
+    def _queue_remote_command(self, text: str, token: str, generation: int) -> bool:
+        if not self.remote_allowed(token, generation) or not text or len(text) > 16384:
+            return False
+        try:
+            self._command_queue.put_nowait(RemoteCommand(text, token, generation))
+        except asyncio.QueueFull:
+            return False
+        if self._wake_callback:
+            self._wake_callback()
+        return True
+
+    def _queue_remote_audio(self, data: bytes, token: str, generation: int) -> bool:
+        if (not data or len(data) > 32768 or len(data) % 2
+                or not self.remote_allowed(token, generation, microphone=True)):
+            return False
+        try:
+            self._phone_audio_queue.put_nowait({
+                "data": data, "mime_type": "audio/pcm",
+                "captured_at": time.monotonic(),
+                "_dashboard_session": (token, generation),
+            })
+            return True
+        except asyncio.QueueFull:
+            return False
+
+    async def _invalidate_remote_streams(self) -> None:
+        # Discard queued work conservatively, including for the retained caller.
+        # Items already dequeued are rejected by the generation check at dispatch.
+        self._remote_generation += 1
+        for queue in (self._command_queue, self._phone_audio_queue, self._phone_outbound_queue):
+            while not queue.empty():
+                try:
+                    queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+        sockets = list(self._socket_sessions)
+        self._socket_sessions.clear()
+        async def close(ws):
+            try:
+                await asyncio.wait_for(ws.close(code=4001), timeout=0.5)
+            except Exception:
+                pass
+        await asyncio.gather(*(close(ws) for ws in sockets))
+
+    def _socket_allowed(self, ws: WebSocket, *, microphone: bool = False) -> bool:
+        identity = self._socket_sessions.get(ws)
+        return bool(identity and self.remote_allowed(*identity, microphone=microphone))
+
     # ── broadcast ────────────────────────────────────────────────────────
 
     async def broadcast(self, msg: dict) -> None:
@@ -872,6 +964,9 @@ class DashboardServer:
         dead: set[WebSocket] = set()
         for ws in list(self._clients):
             try:
+                if not self._socket_allowed(ws):
+                    dead.add(ws)
+                    continue
                 await ws.send_json(msg)
             except Exception:
                 dead.add(ws)
@@ -883,18 +978,7 @@ class DashboardServer:
         app = FastAPI(docs_url=None, redoc_url=None)
 
         def _valid(tok: str) -> bool:
-            """Is this token live? Expired ones are dropped as they are found,
-            which keeps the sweep free and needs no background timer."""
-            if not tok:
-                return False
-            issued = self._tokens.get(tok)
-            if issued is None:
-                return False
-            if time.time() - issued > _TOKEN_TTL_SECONDS:
-                self._tokens.pop(tok, None)
-                self._token_keys.pop(tok, None)
-                return False
-            return True
+            return self._session_valid(tok)
 
         def _auth(req: Request) -> bool:
             return _valid(req.headers.get("authorization", "")
@@ -1099,6 +1183,7 @@ class DashboardServer:
             self._token_keys = {k: v for k, v in self._token_keys.items() if k == mine}
             if keep is not None:
                 self._tokens[mine] = keep
+            await self._invalidate_remote_streams()
             return JSONResponse({"ok": True, "revoked": count, "sessions_ended": live})
 
         @app.post("/api/command")
@@ -1106,12 +1191,15 @@ class DashboardServer:
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             epoch_at_admission = _controller_epoch
+            generation = self._remote_generation
             body, err = await _read_bounded_json(req)
             if err is not None:
                 return err
             if _controller_epoch != epoch_at_admission:
                 return JSONResponse({"error": "Controller state changed during request"}, status_code=409)
             token = req.headers.get("authorization", "").removeprefix("Bearer ").strip()
+            if not self.remote_allowed(token, generation):
+                return JSONResponse({"error": "Remote authorization expired or stopped"}, status_code=403)
             enc = body.get("enc", "")
             if not isinstance(enc, str) or not isinstance(body.get("text", ""), str):
                 return JSONResponse({"error": "Command text and ciphertext must be strings"}, status_code=400)
@@ -1121,16 +1209,17 @@ class DashboardServer:
                     return JSONResponse({"error": "Decryption failed"}, status_code=400)
             else:
                 text = (body.get("text") or "").strip()
-            if text:
-                await self._command_queue.put(text)
-                if self._wake_callback:
-                    self._wake_callback()
-            return JSONResponse({"ok": True})
+            if text and not self._queue_remote_command(text, token, generation):
+                return JSONResponse({"error": "Command unavailable; queue full or authorization changed"}, status_code=409)
+            return JSONResponse({"ok": True, "state": "QUEUED" if text else "EMPTY"})
 
         @app.post("/api/wake")
         async def wake_ep(req: Request):
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            if not self.remote_allowed(req.headers.get("authorization", "").removeprefix("Bearer ").strip(),
+                                       self._remote_generation):
+                return JSONResponse({"error": "Remote control stopped"}, status_code=403)
             if self._wake_callback:
                 self._wake_callback()
             return JSONResponse({"ok": True})
@@ -1140,26 +1229,36 @@ class DashboardServer:
         @app.websocket("/ws/phone-audio")
         async def phone_audio_ws(websocket: WebSocket, token: str = ""):
             tok = token.strip()
-            if not _valid(tok):
+            generation = self._remote_generation
+            if not self.remote_allowed(tok, generation, microphone=True) or len(self._socket_sessions) >= 16:
                 await websocket.close(code=4001)
                 return
             self._srv_loop = asyncio.get_running_loop()
             await websocket.accept()
+            if len(self._socket_sessions) >= 16 or not self.remote_allowed(tok, generation):
+                await websocket.close(code=4001)
+                return
+            self._socket_sessions[websocket] = (tok, generation)
             asyncio.create_task(self.broadcast(
                 {"type": "sys", "text": "Phone microphone live."}
             ))
             try:
                 while True:
-                    data = await websocket.receive_bytes()
+                    if not self._socket_allowed(websocket, microphone=True):
+                        await websocket.close(code=4001)
+                        break
                     try:
-                        self._phone_audio_queue.put_nowait(
-                            {"data": data, "mime_type": "audio/pcm"}
-                        )
-                    except asyncio.QueueFull:
-                        pass  # drop frame rather than block
-            except WebSocketDisconnect:
+                        data = await asyncio.wait_for(websocket.receive_bytes(), timeout=1.0)
+                    except asyncio.TimeoutError:
+                        continue
+                    if not self._socket_allowed(websocket, microphone=True):
+                        await websocket.close(code=4001)
+                        break
+                    self._queue_remote_audio(data, tok, generation)
+            except (WebSocketDisconnect, RuntimeError):
                 pass
             finally:
+                self._socket_sessions.pop(websocket, None)
                 asyncio.create_task(self.broadcast(
                     {"type": "sys", "text": "Phone microphone stopped."}
                 ))
@@ -1170,7 +1269,8 @@ class DashboardServer:
         async def call_audio_ws(websocket: WebSocket, token: str = "", call_token: str = ""):
             from core.call_manager import CALL_MANAGER
             tok = token.strip()
-            if not _valid(tok):
+            generation = self._remote_generation
+            if not self.remote_allowed(tok, generation) or len(self._socket_sessions) >= 16:
                 await websocket.close(code=4001)
                 return
             if call_token:
@@ -1180,6 +1280,10 @@ class DashboardServer:
                     return
             self._srv_loop = asyncio.get_running_loop()
             await websocket.accept()
+            if len(self._socket_sessions) >= 16 or not self.remote_allowed(tok, generation):
+                await websocket.close(code=4001)
+                return
+            self._socket_sessions[websocket] = (tok, generation)
             self._call_clients.add(websocket)
             CALL_MANAGER.mark_connected()
             asyncio.create_task(self.broadcast({"type": "call_state", "data": CALL_MANAGER.snapshot()}))
@@ -1188,6 +1292,8 @@ class DashboardServer:
                 try:
                     while True:
                         pcm = await self._phone_outbound_queue.get()
+                        if not self._socket_allowed(websocket):
+                            break
                         if CALL_MANAGER.can_send_outbound_audio():
                             await websocket.send_bytes(pcm)
                 except Exception:
@@ -1196,21 +1302,23 @@ class DashboardServer:
             send_task = asyncio.create_task(_sender())
             try:
                 while True:
-                    data = await websocket.receive_bytes()
-                    if not _valid(tok):
+                    if not self._socket_allowed(websocket):
                         await websocket.close(code=4001)
                         break
-                    if not CALL_MANAGER.check_audio_frame(data):
+                    try:
+                        data = await asyncio.wait_for(websocket.receive_bytes(), timeout=1.0)
+                    except asyncio.TimeoutError:
                         continue
-                    if CALL_MANAGER.can_accept_audio():
-                        try:
-                            self._phone_audio_queue.put_nowait({"data": data, "mime_type": "audio/pcm"})
-                        except asyncio.QueueFull:
-                            pass
-            except WebSocketDisconnect:
+                    if not self._socket_allowed(websocket):
+                        await websocket.close(code=4001)
+                        break
+                    if CALL_MANAGER.check_audio_frame(data) and CALL_MANAGER.can_accept_audio():
+                        self._queue_remote_audio(data, tok, generation)
+            except (WebSocketDisconnect, RuntimeError):
                 pass
             finally:
                 send_task.cancel()
+                self._socket_sessions.pop(websocket, None)
                 self._call_clients.discard(websocket)
                 if not self._call_clients and CALL_MANAGER.is_active_or_connecting():
                     CALL_MANAGER.mark_reconnecting()
@@ -1314,6 +1422,7 @@ class DashboardServer:
             DEVICE_STATUS_HUB.clear_all("emergency_stop")
             from core.call_manager import CALL_MANAGER
             res = CALL_MANAGER.emergency_stop()
+            await self._invalidate_remote_streams()
             await self.broadcast({"type": "call_state", "data": CALL_MANAGER.snapshot()})
             return JSONResponse(res)
 
@@ -1328,6 +1437,7 @@ class DashboardServer:
             from core.security_hub import trigger_emergency_stop
             revoked = DEVICE_STATUS_HUB.clear_all("controller_stop")
             trigger_emergency_stop("dashboard /api/controller/stop")
+            await self._invalidate_remote_streams()
             return JSONResponse({"ok": True, "stopped": True, "epoch": _controller_epoch, "devices_cleared": revoked})
 
         @app.get("/api/device/sessions")
@@ -1597,29 +1707,54 @@ class DashboardServer:
         @app.websocket("/ws")
         async def ws_ep(websocket: WebSocket, token: str = ""):
             tok = token.strip()
-            if not _valid(tok):
+            generation = self._remote_generation
+            if not self.remote_allowed(tok, generation) or len(self._socket_sessions) >= 16:
                 await websocket.close(code=4001)
                 return
             await websocket.accept()
+            if len(self._socket_sessions) >= 16 or not self.remote_allowed(tok, generation):
+                await websocket.close(code=4001)
+                return
+            self._socket_sessions[websocket] = (tok, generation)
             self._clients.add(websocket)
             for entry in self._history[-50:]:
                 try:
+                    if not self._socket_allowed(websocket):
+                        break
                     await websocket.send_json(entry)
                 except Exception:
                     break
             try:
                 while True:
-                    data = await websocket.receive_json()
-                    if data.get("type") == "command":
-                        enc = data.get("enc", "")
-                        t   = self._decrypt(tok, enc) if enc else (data.get("text") or "").strip()
+                    if not self._socket_allowed(websocket):
+                        await websocket.close(code=4001)
+                        break
+                    try:
+                        raw = await asyncio.wait_for(websocket.receive_text(), timeout=1.0)
+                    except asyncio.TimeoutError:
+                        continue
+                    if not self._socket_allowed(websocket):
+                        await websocket.close(code=4001)
+                        break
+                    if len(raw.encode("utf-8")) > _max_json_bytes:
+                        await websocket.close(code=1009)
+                        break
+                    try:
+                        import json
+                        data = json.loads(raw)
+                    except (ValueError, TypeError):
+                        continue
+                    if isinstance(data, dict) and data.get("type") == "command":
+                        enc, plain = data.get("enc", ""), data.get("text", "")
+                        if not isinstance(enc, str) or not isinstance(plain, str):
+                            continue
+                        t = self._decrypt(tok, enc) if enc else plain.strip()
                         if t:
-                            await self._command_queue.put(t)
-                            if self._wake_callback:
-                                self._wake_callback()
-            except WebSocketDisconnect:
+                            self._queue_remote_command(t, tok, generation)
+            except (WebSocketDisconnect, RuntimeError):
                 pass
             finally:
+                self._socket_sessions.pop(websocket, None)
                 self._clients.discard(websocket)
 
         return app
