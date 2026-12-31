@@ -17,6 +17,7 @@ import os
 import re
 import secrets
 import shutil
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -36,19 +37,32 @@ def new_id() -> str:
 
 
 def write_json(path: Path, data) -> None:
+    write_text(path, json.dumps(data, ensure_ascii=False, indent=1))
+
+
+def write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    # A virus scanner or an indexer can hold the target for a moment on Windows;
-    # one of those should cost a retry, not a lost checkpoint.
-    for attempt in range(5):
+    fd, name = tempfile.mkstemp(prefix="." + path.name + ".", suffix=".tmp", dir=path.parent)
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        # A scanner can briefly hold the target on Windows.
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+    finally:
         try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            if attempt == 4:
-                raise
-            time.sleep(0.05 * (attempt + 1))
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass  # do not hide the original write/replace failure
 
 
 def read_json(path: Path, default):
@@ -74,6 +88,10 @@ class TaskStore:
                         self._tasks[data["id"]] = data
                 except ValueError:
                     continue
+
+    def effect_ledger(self, tid: str):
+        from core.tasks.effects import EffectLedger
+        return EffectLedger(self.root / f"{_safe_component(tid)}.effects.sqlite3")
 
     # ── tasks ────────────────────────────────────────────────────────────────
     def _path(self, tid: str) -> Path:
@@ -138,9 +156,11 @@ class TaskStore:
         for t in finished[:-_KEEP_FINISHED]:
             tid = t["id"]
             self._tasks.pop(tid, None)
-            for p in [self._path(tid)] + list(self.root.glob(f"{tid}.*turns.json")):
+            for p in [self._path(tid)] + list(self.root.glob(f"{tid}.*turns.json")) + [
+                    self.root / f"{tid}.effects.sqlite3{suffix}" for suffix in ("", "-journal", "-wal", "-shm")]:
                 try:
                     p.unlink()
                 except OSError:
                     pass
             shutil.rmtree(self.workdir(tid), ignore_errors=True)
+

@@ -22,6 +22,7 @@ THE RULES
 """
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
@@ -224,7 +225,10 @@ class TaskTools:
                 return outcome.failed("notes", "add needs the text of the note")
             with path.open("a", encoding="utf-8") as fh:
                 fh.write(f"- [{time.strftime('%H:%M')}] {text}\n")
-            count = sum(1 for _ in path.open(encoding="utf-8"))
+                fh.flush()
+                os.fsync(fh.fileno())
+            with path.open(encoding="utf-8") as fh:
+                count = sum(1 for _ in fh)
             return outcome.done("notes", added=True, total_notes=count)
         if not path.exists():
             return "No notes yet."
@@ -236,6 +240,7 @@ class TaskTools:
             return outcome.failed("write_file", "that is larger than 2 MB")
         target = _inside(self.workdir, "files")
         target = _inside(target, str(args.get("path") or "").strip() or "output.txt")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+        from core.tasks.store import write_text
+        write_text(target, content)
         return outcome.done("write_file", saved=str(target), bytes=target.stat().st_size)
+

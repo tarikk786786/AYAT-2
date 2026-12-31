@@ -31,7 +31,6 @@ server can each announce it their own way.
 """
 from __future__ import annotations
 
-import json
 import re
 import threading
 import time
@@ -41,6 +40,7 @@ from pathlib import Path
 
 from core.tasks import agents as agent_profiles
 from core.tasks.brain import NoModel
+from core.tasks.effects import checkpoint_cache, signature
 from core.tasks.store import TaskStore, new_id
 
 ACTIVE = ("queued", "scheduled", "running", "waiting_quota")
@@ -321,6 +321,8 @@ class TaskEngine:
     def _run(self, tid: str) -> None:
         task = self.store.get(tid)
         flags = self._flags[tid]
+        ledger = self.store.effect_ledger(tid)
+        ledger.assert_clean()
         profile = self.agents().get(task["agent"]) or agent_profiles.FALLBACK
         tools = self._tools_factory(task, profile)
         decls = tools.declarations()
@@ -350,7 +352,7 @@ class TaskEngine:
 
         used_s = float(task["used"]["seconds"])
         rounds = int(task["used"]["rounds"])
-        seen: dict[str, str] = {}
+        seen = checkpoint_cache(turns)
         last_text = ""
         while True:
             round_began = self._clock()
@@ -409,15 +411,18 @@ class TaskEngine:
             if reply.get("text"):
                 self._event(tid, "progress", reply["text"])
                 self._notify("progress", tid, reply["text"])
-            results = []
+            results, claims = [], []
             for call in calls:
                 if flags["cancel"] or flags["halt"]:
                     break
-                sig = call["name"] + json.dumps(call.get("args") or {}, sort_keys=True, ensure_ascii=False)
+                sig = signature(call["name"], call.get("args"))
                 # The same call twice means the result was not taken in. Running it
                 # again costs quota and, for anything that acts, does it twice.
                 if sig not in seen:
                     self._event(tid, "tool", f"{call['name']} {self._arg_hint(call.get('args'))}")
+                    claim = ledger.claim("main", call["name"], call.get("args") or {})
+                    if claim:
+                        claims.append(claim)
                     seen[sig] = tools.execute(call["name"], call.get("args") or {})
                 results.append({"id": call["id"], "name": call["name"], "result": seen[sig]})
             if len(results) < len(calls):
@@ -430,6 +435,7 @@ class TaskEngine:
             rounds += 1
             used_s += self._clock() - round_began
             self.store.save_turns(tid, turns)
+            ledger.checkpoint(claims)
             self._account(tid, used_s, rounds)
 
     @staticmethod
@@ -499,3 +505,4 @@ class TaskEngine:
             shutil.copyfile(src, target)
             names.append(f"inputs/{src.name}")
         return names
+
