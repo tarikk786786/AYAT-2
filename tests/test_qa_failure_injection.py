@@ -39,14 +39,14 @@ def test_multibrain_malformed_json_and_429_failover():
             return False
         def post(self, url, **kw):
             calls.append(url)
-            if "deepseek" in url:
+            if "groq" in url:
                 return _BadResp(429)
             if "openrouter" in url:
                 return _BadResp(200, bad_json=True)
             return _BadResp(200, text="Fallback ok!")
 
     with (
-        patch.object(mb, "select_provider_chain", return_value=["deepseek", "openrouter", "nvidia"]),
+        patch.object(mb, "select_provider_chain", return_value=["deepseek", "groq", "openrouter", "nvidia"]),
         patch.object(mb, "_next_key", return_value="test-key"),
         patch("httpx.Client", _FakeClient),
     ):
@@ -55,6 +55,8 @@ def test_multibrain_malformed_json_and_429_failover():
     assert res["provider"] == "nvidia"
     assert res["text"] == "Fallback ok!"
     assert len(calls) == 3
+    assert "groq" in calls[0]
+    assert not any("deepseek" in url for url in calls)
 
 
 def test_multibrain_network_unavailable_bounded():
@@ -71,7 +73,7 @@ def test_multibrain_network_unavailable_bounded():
             raise httpx.ConnectError("Network unreachable")
 
     with (
-        patch.object(mb, "select_provider_chain", return_value=["deepseek", "openrouter"]),
+        patch.object(mb, "select_provider_chain", return_value=["groq", "openrouter"]),
         patch.object(mb, "_next_key", return_value="test-key"),
         patch("httpx.Client", _DownClient),
     ):
