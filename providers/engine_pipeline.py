@@ -542,7 +542,7 @@ class PipelineEngine:
         self._gen = asyncio.create_task(self._generate())
 
     async def _generate(self) -> None:
-        said: list[str] = []
+        visible_parts: list[str] = []
         calls: list[FunctionCall] = []
         t0 = time.monotonic()
         first_word = None
@@ -561,6 +561,7 @@ class PipelineEngine:
                     visible = thinking.feed(ev["text"])
                     if visible and first_word is None:
                         first_word = time.monotonic() - t0
+                    visible_parts.append(visible)
                     pending += visible
                     # Emit and speak a SENTENCE at a time — never a fragment.
                     #
@@ -573,25 +574,27 @@ class PipelineEngine:
                     # at the first full stop instead of at the end of the reply.
                     ready, pending = _take_sentences(pending)
                     for sentence in ready:
-                        said.append(sentence)
                         await self._emit(Msg.said(sentence))
                         if voice_ok:
                             voice_ok = await self._speak(sentence)
                 if ev.get("tool_calls"):
                     calls.extend(ev["tool_calls"])
 
-            pending += thinking.flush()
+            tail = thinking.flush()
+            visible_parts.append(tail)
+            ready, pending = _take_sentences(pending + tail)
             if pending.strip():
-                said.append(pending.strip())
+                ready.append(pending.strip())
+            for sentence in ready:
                 if first_word is None:
                     first_word = time.monotonic() - t0
-                await self._emit(Msg.said(pending.strip()))
+                await self._emit(Msg.said(sentence))
                 if voice_ok:
-                    voice_ok = await self._speak(pending.strip())
+                    voice_ok = await self._speak(sentence)
             if thinking.hid:
                 self._timing["thought"] = thinking.hid
 
-            text = " ".join(said)
+            text = "".join(visible_parts).strip()
 
             # A prompt-mode model answers with JSON instead of a tool-call field.
             if not calls and self.caps.get("tool_format") == "prompt":
@@ -727,6 +730,8 @@ class PipelineEngine:
                         first = time.monotonic() - t0
                     total += len(pcm)
                     await self._emit(Msg.audio(pcm))
+            if not total:
+                raise RuntimeError("Speech provider returned no audio.")
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -1078,27 +1083,34 @@ def _speakable(text: str) -> str:
     return re.sub(r"[ 	]{2,}", " ", cleaned).strip()
 
 
-def _take_sentences(buf: str) -> tuple:
-    """(complete sentences, whatever is left over).
+_MAX_SPEECH_CHARS = 320
 
-    Only complete ones are returned, so a sentence is never emitted twice and a
-    half-formed one is never spoken. A buffer that has grown long without any
-    punctuation at all — which happens, in several languages — is released at
-    the last space rather than held for ever."""
+
+def _take_sentences(buf: str) -> tuple:
+    """Return complete, bounded speech chunks and the unfinished remainder.
+
+    Prefer punctuation, then whitespace; hard-split an unusually long token
+    only when necessary. The exact model text is retained separately for
+    history and tool parsing, not reconstructed from speech chunks.
+    """
     out = []
-    while True:
-        m = _SENTENCE_END.search(buf)
-        if not m:
+    while buf:
+        # Bound both the sentence search and output size, even if a single
+        # provider event contains a very large punctuation-free response.
+        m = _SENTENCE_END.search(buf, 0, _MAX_SPEECH_CHARS)
+        if m:
+            cut = m.end()
+        elif len(buf) > _MAX_SPEECH_CHARS:
+            cut = max((i for i, ch in enumerate(buf[:_MAX_SPEECH_CHARS])
+                       if ch.isspace()), default=0)
+            if cut <= 0:
+                cut = _MAX_SPEECH_CHARS
+        else:
             break
-        piece = buf[:m.end()].strip()
+        piece = buf[:cut].strip()
         if piece:
             out.append(piece)
-        buf = buf[m.end():]
-    if len(buf) > 320:
-        cut = buf.rfind(" ", 0, 320)
-        if cut > 0:
-            out.append(buf[:cut].strip())
-            buf = buf[cut:].lstrip()
+        buf = buf[cut:].lstrip()
     return out, buf
 
 
