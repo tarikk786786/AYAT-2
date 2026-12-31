@@ -6,6 +6,7 @@ All writes use authenticated protection and a cooperative cross-process transact
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 import threading
@@ -83,7 +84,8 @@ def on_settings_change(cb: Callable[[dict[str, Any]], None]) -> None:
 
 
 def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
-    _atomic_bytes(path, protected_profile.encode(data))
+    """Shared plain-JSON writer; encryption is specific to the profile store."""
+    _atomic_bytes(path, json.dumps(data, indent=2, ensure_ascii=False).encode("utf-8"))
 
 
 def _parse_bool_strict(key: str, value: Any) -> bool:
@@ -175,7 +177,7 @@ def update_settings(updates: dict[str, Any], *, path: Path | None = None, strict
             raise ValueError("; ".join(errors))
         # Preserve unrecognized fields on disk for forward compatibility.
         raw.update(cfg)
-        _atomic_write_json(target, raw)
+        _atomic_bytes(target, protected_profile.encode(raw))
         snapshot = dict(cfg)
     with _lock:
         listeners = list(_listeners)

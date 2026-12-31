@@ -145,7 +145,7 @@ s.update_settings({sys.argv[3]:sys.argv[4]},path=Path(sys.argv[1]),strict=True)
         prior = (self.path.read_bytes(), self.mem.read_bytes())
         replace = os.replace
         def fail_routine(src, dst):
-            if Path(dst) == self.ordinary:
+            if Path(dst).resolve() == self.ordinary.resolve():
                 raise OSError("fixture replace failure")
             return replace(src, dst)
         with patch("os.replace", side_effect=fail_routine):
@@ -160,7 +160,7 @@ s.update_settings({sys.argv[3]:sys.argv[4]},path=Path(sys.argv[1]),strict=True)
         archive = self._restore_fixture()
         replace = os.replace
         def concurrent(src, dst):
-            if Path(dst) == self.ordinary:
+            if Path(dst).resolve() == self.ordinary.resolve():
                 settings.update_settings({"mode": "playful"})
                 raise OSError("fixture replace failure")
             return replace(src, dst)
@@ -213,7 +213,7 @@ s.update_settings({sys.argv[3]:sys.argv[4]},path=Path(sys.argv[1]),strict=True)
         self.mem.unlink()
         replace = os.replace
         def fail_routine(src, dst):
-            if Path(dst) == self.ordinary:
+            if Path(dst).resolve() == self.ordinary.resolve():
                 raise OSError("fixture failure")
             return replace(src, dst)
         with patch("os.replace", side_effect=fail_routine):
