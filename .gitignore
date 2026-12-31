@@ -105,3 +105,9 @@ config/.owner_voiceprint.json.*.tmp
 # Persistent protected personality settings transaction lock and staging.
 config/.ayat_personality.json.lock
 config/.ayat_personality.json.*.tmp
+
+# Cooperative ordinary recovery locks and atomic rollback staging.
+config/.*.json.lock
+memory/.*.json.lock
+config/.*.json.*.tmp
+memory/.*.json.*.tmp
