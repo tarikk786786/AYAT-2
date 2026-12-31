@@ -26,22 +26,54 @@ def sdk_available() -> bool:
     return importlib.util.find_spec("mcp") is not None
 
 
+class RegistryReadError(RuntimeError):
+    """An existing registry could not be read safely."""
+
+
+def _read_registry() -> tuple[dict[str, Any], bool]:
+    """Read regular JSON or the accidentally encrypted Rev49 draft format."""
+    try:
+        raw = REG_FILE.read_bytes()
+    except FileNotFoundError:
+        return {"servers": []}, False
+    try:
+        data = json.loads(raw)
+        protected = False
+        if isinstance(data, dict) and ("format" in data or "payload" in data):
+            from core.protected_profile import decode
+            data, protected = decode(raw)
+            if not protected:
+                raise ValueError("Invalid protected registry")
+        if not isinstance(data, dict) or not isinstance(data.get("servers"), list):
+            raise ValueError("Invalid registry")
+        if any(not isinstance(server, dict) for server in data["servers"]):
+            raise ValueError("Invalid server entry")
+        return data, protected
+    except Exception as exc:
+        raise RegistryReadError("MCP registry unreadable; original preserved") from exc
+
+
 def _load() -> dict[str, Any]:
     with _lock:
-        if not REG_FILE.exists():
-            return {"servers": []}
         try:
-            data = json.loads(REG_FILE.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {"servers": []}
+            return _read_registry()[0]
         except Exception:
+            # Discovery/approval checks must never use an unreadable registry.
             return {"servers": []}
 
 
 def _save(data: dict[str, Any]) -> None:
     with _lock:
-        REG_FILE.parent.mkdir(parents=True, exist_ok=True)
-        from core.settings_service import _atomic_write_json
-        _atomic_write_json(REG_FILE, data)
+        # Preserve the existing representation, including Rev49 candidate files.
+        # Never replace unreadable data with an empty registry.
+        _, protected = _read_registry()
+        if protected:
+            from core.protected_profile import encode
+            from memory.memory_manager import _atomic_bytes
+            _atomic_bytes(REG_FILE, encode(data))
+        else:
+            from core.settings_service import _atomic_write_json
+            _atomic_write_json(REG_FILE, data)
 
 
 def list_servers() -> list[dict[str, Any]]:
@@ -59,7 +91,10 @@ def set_server_approved(name: str, approved: bool) -> dict[str, Any]:
     if approved and tool_execution_blocked():
         return {"ok": False, "error": "Emergency stop active."}
     with _lock:
-        data = _load()
+        try:
+            data, _ = _read_registry()
+        except Exception:
+            return {"ok": False, "error": "MCP registry unreadable; original preserved"}
         for server in data.get("servers", []):
             if server.get("name") == name:
                 server["approved"] = bool(approved)
@@ -91,7 +126,10 @@ def register_server(
         if not valid_endpoint(endpoint.strip(), "http"):
             return {"ok": False, "error": "Use HTTPS or a loopback MCP URL."}
     with _lock:
-        data = _load()
+        try:
+            data, _ = _read_registry()
+        except Exception:
+            return {"ok": False, "error": "MCP registry unreadable; original preserved"}
         previous = next((s for s in data.get("servers", []) if s.get("name") == name), None)
         from memory.config_manager import update_config_values
         key = _credential_key(name)
@@ -135,7 +173,10 @@ def register_missing_servers(endpoints: dict[str, str], description: str) -> lis
 
 def set_server_enabled(name: str, enabled: bool) -> dict[str, Any]:
     with _lock:
-        data = _load()
+        try:
+            data, _ = _read_registry()
+        except Exception:
+            return {"ok": False, "error": "MCP registry unreadable; original preserved"}
         for s in data.get("servers") or []:
             if s.get("name") == name:
                 if enabled and not s.get("approved"):
@@ -149,7 +190,10 @@ def set_server_enabled(name: str, enabled: bool) -> dict[str, Any]:
 
 def remove_server(name: str) -> dict[str, Any]:
     with _lock:
-        data = _load()
+        try:
+            data, _ = _read_registry()
+        except Exception:
+            return {"ok": False, "error": "MCP registry unreadable; original preserved"}
         before = len(data.get("servers") or [])
         data["servers"] = [s for s in (data.get("servers") or []) if s.get("name") != name]
         if len(data["servers"]) == before:
