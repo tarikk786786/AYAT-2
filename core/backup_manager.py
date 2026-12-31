@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -11,11 +12,12 @@ import threading
 import time
 import uuid
 import zipfile
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
 from core.paths import data_dir
+from core.archive_crypto import MAGIC, SUFFIX, decrypted_archive, encrypted_writer
 from core.security_hub import audit_event, safe_resolve_path
 
 BASE_DIR = data_dir()
@@ -44,48 +46,59 @@ def _hash_stream(stream):
 
 
 def _snapshot(src: Path, dst: Path):
-    if src.suffix == ".db":
-        with closing(sqlite3.connect(src.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as conn:
-            with closing(sqlite3.connect(str(dst), timeout=2)) as target:
-                conn.backup(target)
-    else:
-        shutil.copyfile(src, dst)
+    with closing(sqlite3.connect(src.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as conn:
+        with closing(sqlite3.connect(str(dst), timeout=2)) as target:
+            conn.backup(target)
+
+
+def _archive_stream(zf, rel, source, total):
+    """Hash the bytes as they are written; no separate plaintext JSON staging."""
+    digest = hashlib.sha256()
+    with zf.open(rel, "w") as target:
+        for chunk in iter(lambda: source.read(65536), b""):
+            total += len(chunk)
+            if total > _MAX_BYTES:
+                raise ValueError("Backup exceeds 512 MiB safety limit")
+            digest.update(chunk)
+            target.write(chunk)
+    return total, digest.hexdigest()
 
 
 def create_backup(label: str = "manual", include_api_keys: bool = False) -> dict[str, Any]:
-    """Snapshot SQLite and hash the exact archived bytes; publish only complete ZIPs."""
+    """Snapshot SQLite and publish only complete authenticated encrypted archives."""
     with _LOCK:
-        BACKUP_DIR.mkdir(parents=True, exist_ok=True)
         ts = time.strftime("%Y%m%d-%H%M%S")
         safe_label = "".join(c for c in label if c.isalnum() or c in "-_")[:24] or "manual"
-        zip_path = BACKUP_DIR / f"ayat-backup-{ts}-{safe_label}-{uuid.uuid4().hex[:8]}.zip"
+        zip_path = BACKUP_DIR / f"ayat-backup-{ts}-{safe_label}-{uuid.uuid4().hex[:8]}{SUFFIX}"
         manifest = {}
         total = 0
         try:
+            BACKUP_DIR.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(prefix=".snapshot-", dir=BACKUP_DIR) as folder:
                 stage = Path(folder)
-                building = stage / "backup.zip"
-                with zipfile.ZipFile(building, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                building = stage / "backup.ayatbak"
+                with encrypted_writer(building) as sink, zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                     for index, rel in enumerate((*_BACKUP_SOURCES, *(("config/api_keys.json",) if include_api_keys else ()))):
                         src = safe_resolve_path(BASE_DIR, rel)
                         if not src.is_file():
                             continue
-                        frozen = stage / f"data-{index}"
                         if rel == "config/api_keys.json":
                             from memory.config_manager import protected_config_snapshot
-                            frozen.write_bytes(protected_config_snapshot(src))
+                            with io.BytesIO(protected_config_snapshot(src)) as source:
+                                total, manifest[rel] = _archive_stream(zf, rel, source, total)
                         elif rel == "memory/long_term.json":
                             from memory.memory_manager import snapshot_memory_file
-                            frozen.write_bytes(snapshot_memory_file(src))
-                        else:
+                            with io.BytesIO(snapshot_memory_file(src)) as source:
+                                total, manifest[rel] = _archive_stream(zf, rel, source, total)
+                        elif src.suffix == ".db":
+                            frozen = stage / f"data-{index}"
                             _snapshot(src, frozen)
-                        total += frozen.stat().st_size
-                        if total > _MAX_BYTES:
-                            raise ValueError("Backup exceeds 512 MiB safety limit")
-                        with frozen.open("rb") as f:
-                            manifest[rel] = _hash_stream(f)
-                        zf.write(frozen, arcname=rel)
-                        frozen.unlink()
+                            with frozen.open("rb") as source:
+                                total, manifest[rel] = _archive_stream(zf, rel, source, total)
+                            frozen.unlink()
+                        else:
+                            with src.open("rb") as source:
+                                total, manifest[rel] = _archive_stream(zf, rel, source, total)
                     zf.writestr("manifest.json", json.dumps({"created_at": ts, "label": safe_label, "files": manifest}, indent=2))
                 os.replace(building, zip_path)
             with zip_path.open("rb") as f:
@@ -94,15 +107,38 @@ def create_backup(label: str = "manual", include_api_keys: bool = False) -> dict
             return {"ok": False, "error": f"Backup failed: {type(exc).__name__}: {exc}"}
         audit_event("backup_create", {"file": zip_path.name, "count": len(manifest)})
         return {"ok": True, "path": str(zip_path), "name": zip_path.name,
-                "size_kb": round(zip_path.stat().st_size / 1024, 2), "files": list(manifest), "sha256": sha[:16]}
+                "size_kb": round(zip_path.stat().st_size / 1024, 2), "files": list(manifest), "sha256": sha[:16], "authenticated": True}
 
 
 def list_backups() -> list[dict[str, Any]]:
     if not BACKUP_DIR.exists():
         return []
     return [{"name": p.name, "path": str(p), "size_kb": round(p.stat().st_size / 1024, 2),
-             "modified": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(p.stat().st_mtime))}
-            for p in sorted(BACKUP_DIR.glob("ayat-backup-*.zip"), reverse=True) if p.is_file()]
+             "modified": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(p.stat().st_mtime)),
+             "protected": p.suffix == SUFFIX}
+            for p in managed_backup_paths(BACKUP_DIR)]
+
+
+def managed_backup_paths(folder: Path) -> list[Path]:
+    return sorted((p for p in folder.glob("ayat-backup-*")
+                   if p.suffix in {".zip", SUFFIX} and p.is_file()),
+                  key=lambda p: p.name, reverse=True)
+
+
+@contextmanager
+def open_backup(path: str | Path):
+    """Internal archive reader: full authentication before exposing the ZIP."""
+    path = Path(path)
+    with path.open("rb") as f:
+        protected = f.read(len(MAGIC)) == MAGIC
+    if protected:
+        with decrypted_archive(path) as stream, zipfile.ZipFile(stream) as zf:
+            yield zf, True
+    elif path.suffix.lower() == ".zip":
+        with zipfile.ZipFile(path) as zf:
+            yield zf, False
+    else:
+        raise ValueError("Unknown or damaged protected backup")
 
 
 def _validate(zf: zipfile.ZipFile) -> dict:
@@ -129,23 +165,29 @@ def _validate(zf: zipfile.ZipFile) -> dict:
 
 def validate_backup(zip_path: str | Path) -> dict[str, Any]:
     try:
-        with zipfile.ZipFile(zip_path) as zf:
+        with open_backup(zip_path) as (zf, authenticated):
             files = _validate(zf)
-        return {"ok": True, "files": list(files)}
+        return {"ok": True, "files": list(files), "authenticated": authenticated}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
 
 
-def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False) -> dict[str, Any]:
-    """Restore only declared data, never source code or integrity hashes.
+def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False, allow_legacy: bool = False) -> dict[str, Any]:
+    """Authenticate, preflight and restore declared data; never restore code.
 
     SQLite files are restored via its backup API instead of replacing a live DB.
     Security permissions and credentials require explicit local reconfiguration.
+    Legacy ZIPs require a separate trusted-source opt-in.
     """
     with _LOCK:
+        prior_path = None
+        restored = []
+        writing = False
         try:
-            with zipfile.ZipFile(zip_path) as zf:
+            with open_backup(zip_path) as (zf, authenticated):
                 files = _validate(zf)
+                if not authenticated and not allow_legacy:
+                    raise ValueError("Legacy ZIP is unauthenticated; explicit trusted-source restore required")
                 skipped = sorted(set(files) & (_LEGACY_CODE | {"config/permissions.json"} |
                                                (set() if include_api_keys else {"config/api_keys.json"})))
                 config_data = None
@@ -160,31 +202,54 @@ def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False) -> d
                     if zf.getinfo("memory/long_term.json").file_size > _MAX_FILE_BYTES:
                         raise ValueError("Memory archive entry is too large")
                     memory_data = prepare_memory_restore(zf.read("memory/long_term.json"))
-                prior = create_backup("pre-restore", include_api_keys=include_api_keys)
-                if not prior.get("ok"):
-                    return {"ok": False, "error": "Pre-restore snapshot failed"}
-                restored = []
-                if memory_data is not None:
-                    from memory.memory_manager import restore_memory_file
-                    with zipfile.ZipFile(prior["path"]) as previous:
-                        previous_files = _validate(previous)
-                    restore_memory_file(safe_resolve_path(BASE_DIR, "memory/long_term.json"), memory_data,
-                                        expected_sha=previous_files.get("memory/long_term.json"))
-                    restored.append("memory/long_term.json")
+                BACKUP_DIR.mkdir(parents=True, exist_ok=True)
                 with tempfile.TemporaryDirectory(prefix=".restore-", dir=BACKUP_DIR) as folder:
+                    staged = {}
                     for i, rel in enumerate(files):
-                        if rel in skipped or (rel == "memory/long_term.json" and memory_data is not None):
+                        if rel in skipped or rel in {"memory/long_term.json", "config/api_keys.json"}:
                             continue
                         dst = safe_resolve_path(BASE_DIR, rel)
-                        dst.parent.mkdir(parents=True, exist_ok=True)
-                        if rel == "config/api_keys.json" and config_data is not None:
-                            from memory.config_manager import restore_config_snapshot
-                            restore_config_snapshot(config_data, dst)
-                            restored.append(rel)
-                            continue
                         temp = Path(folder) / f"item-{i}"
                         with zf.open(rel) as src, temp.open("wb") as out:
                             shutil.copyfileobj(src, out)
+                        with temp.open("rb") as stream:
+                            if _hash_stream(stream) != files[rel]:
+                                raise ValueError(f"Staged checksum mismatch for {rel}")
+                        if dst.suffix == ".db":
+                            with closing(sqlite3.connect(temp.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as source:
+                                check = source.execute("PRAGMA quick_check(1)").fetchone()
+                                if not check or check[0] != "ok":
+                                    raise ValueError(f"SQLite preflight failed for {rel}")
+                        staged[rel] = (temp, dst)
+                    # All ordinary files and SQLite databases are staged and
+                    # checked before any destination is changed.
+                    prior = create_backup("pre-restore", include_api_keys=include_api_keys)
+                    if not prior.get("ok"):
+                        return {"ok": False, "error": "Pre-restore snapshot failed"}
+                    prior_path = prior["path"]
+                    if memory_data is not None:
+                        from memory.memory_manager import restore_memory_file
+                        with open_backup(prior_path) as (previous, protected):
+                            if not protected:
+                                raise ValueError("Pre-restore snapshot must be authenticated")
+                            previous_files = _validate(previous)
+                        restore_memory_file(safe_resolve_path(BASE_DIR, "memory/long_term.json"), memory_data,
+                                            expected_sha=previous_files.get("memory/long_term.json"))
+                        writing = True
+                        restored.append("memory/long_term.json")
+                    for rel in files:
+                        if rel in skipped or rel == "memory/long_term.json":
+                            continue
+                        if rel == "config/api_keys.json" and config_data is not None:
+                            from memory.config_manager import restore_config_snapshot
+                            writing = True
+                            restore_config_snapshot(config_data, safe_resolve_path(BASE_DIR, rel))
+                            restored.append(rel)
+                            continue
+                        temp, dst = staged[rel]
+                        dst = safe_resolve_path(BASE_DIR, rel)
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        writing = True
                         if dst.suffix == ".db":
                             with closing(sqlite3.connect(temp.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as source:
                                 with closing(sqlite3.connect(str(dst), timeout=2)) as target:
@@ -193,11 +258,13 @@ def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False) -> d
                             os.replace(temp, dst)
                         restored.append(rel)
                 audit_event("backup_restore", {"file": Path(zip_path).name, "restored": len(restored)})
-                return {"ok": True, "verified": True, "restored": restored, "skipped": skipped,
-                        "pre_restore_backup": prior["path"]}
+                return {"ok": True, "verified": True, "authenticated": authenticated, "restored": restored, "skipped": skipped,
+                        "pre_restore_backup": prior_path}
         except Exception as exc:
-            return {"ok": False, "verified": False, "error": str(exc),
-                    "note": "Restore may be partial; use the pre-restore snapshot to recover."}
+            return {"ok": False, "verified": False, "error": str(exc), "restored": restored,
+                    "pre_restore_backup": prior_path, "may_be_partial": writing,
+                    "note": ("Restore may be partial; use the pre-restore snapshot to recover."
+                             if writing else "No destination writes were completed.")}
 
 
 def create_encrypted_recovery(

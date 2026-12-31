@@ -138,7 +138,8 @@ class BackupTests(unittest.TestCase):
         from core import backup_manager as bm
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder); (root/"memory").mkdir()
-            with patch.object(bm,"BASE_DIR",root), patch.object(bm,"BACKUP_DIR",root/"backups"), patch.object(bm,"audit_event"):
+            with patch.object(bm,"BASE_DIR",root), patch.object(bm,"BACKUP_DIR",root/"backups"), patch.object(bm,"audit_event"), \
+                    patch("core.oskey.key", return_value=b"\x93"*32), patch("core.secretstore.os_key", True):
                 conn=sqlite3.connect(root/"memory/knowledge_index.db")
                 try:
                     conn.execute("PRAGMA journal_mode=WAL")

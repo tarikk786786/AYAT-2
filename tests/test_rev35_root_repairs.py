@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -83,7 +82,8 @@ def test_backup_never_exports_plaintext_credentials(config, tmp_path, monkeypatc
     config.CONFIG_FILE.write_text('{"gemini_api_key":"test-legacy-backup-secret"}')
     result = bm.create_backup("secure", include_api_keys=True)
     assert result["ok"], result
-    with zipfile.ZipFile(result["path"]) as archive:
+    with bm.open_backup(result["path"]) as (archive, authenticated):
+        assert authenticated
         raw = archive.read("config/api_keys.json")
     assert b"test-legacy-backup-secret" not in raw
     assert config.validate_config_restore(raw)["gemini_api_key"] == "test-legacy-backup-secret"
