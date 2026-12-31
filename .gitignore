@@ -90,3 +90,6 @@ memory/*.db-*
 .coverage.*
 qa-coverage/
 htmlcov/
+
+# Atomic memory staging files may remain after abrupt process termination.
+memory/.long_term.json.*.tmp
