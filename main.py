@@ -2073,7 +2073,7 @@ class JarvisLive:
                 continue
             if time.monotonic() - msg.get("captured_at", time.monotonic()) > 0.75:
                 continue
-            if "_dashboard_session" in msg:
+            if "_dashboard_session" in msg or "_sip_media" in msg:
                 dashboard = getattr(self, "_dashboard", None)
                 if dashboard is None or not dashboard.remote_audio_allowed(msg):
                     continue
@@ -2966,7 +2966,7 @@ class JarvisLive:
             try:
                 from core.security_hub import is_permitted
                 mic_ok = is_permitted("mic_enabled") and not self.ui.muted and not inputlock.held()
-                if "_dashboard_session" in chunk:
+                if "_dashboard_session" in chunk or "_sip_media" in chunk:
                     mic_ok = mic_ok and self._dashboard.remote_audio_allowed(chunk)
                 if time.monotonic() - chunk.get("captured_at", time.monotonic()) > 0.75:
                     mic_ok = False

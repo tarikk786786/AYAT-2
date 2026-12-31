@@ -971,7 +971,12 @@ class DashboardServer:
             command.token, command.generation)
 
     def remote_audio_allowed(self, chunk: dict) -> bool:
-        # The existing internal SIP bridge is not a browser session.
+        if "_sip_media" in chunk:
+            try:
+                from core.asterisk_bridge import AUDIOSOCKET_SERVER
+                return AUDIOSOCKET_SERVER.media_allowed(chunk["_sip_media"], inbound=True)
+            except Exception:
+                return False
         if "_dashboard_session" not in chunk:
             return True
         try:
@@ -2040,17 +2045,28 @@ class DashboardServer:
             pass
         try:
             from core.asterisk_bridge import AUDIOSOCKET_SERVER
-            def _on_sip_audio(pcm16k: bytes) -> None:
+            from memory.config_manager import load_api_keys
+            config = load_api_keys()
+            if config.get("asterisk_enabled") is not True:
+                raise RuntimeError("Asterisk disabled")
+            if not AUDIOSOCKET_SERVER.configure(
+                str(config.get("asterisk_audiosocket_bind") or "127.0.0.1"),
+                str(config.get("asterisk_audiosocket_peer") or "127.0.0.1"),
+            ):
+                raise RuntimeError("AudioSocket bind or trusted peer unavailable")
+            def _on_sip_audio(pcm16k: bytes, identity: tuple, captured: float) -> None:
                 def _enq():
                     try:
-                        self._phone_audio_queue.put_nowait({"data": pcm16k, "mime_type": "audio/pcm"})
+                        if AUDIOSOCKET_SERVER.media_allowed(identity, inbound=True):
+                            self._phone_audio_queue.put_nowait({"data": pcm16k, "mime_type": "audio/pcm",
+                                                               "_sip_media": identity, "captured_at": captured})
                     except asyncio.QueueFull:
                         pass
                 try:
                     _loop.call_soon_threadsafe(_enq)
                 except Exception:
                     pass
-            AUDIOSOCKET_SERVER.set_inbound_callback(_on_sip_audio)
+            AUDIOSOCKET_SERVER.set_inbound_packet_callback(_on_sip_audio)
             AUDIOSOCKET_SERVER.start()
             _loop.run_in_executor(None, lambda: __import__("core.asterisk_bridge", fromlist=["x"]).ensure_asterisk_running_wsl())
         except Exception:

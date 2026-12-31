@@ -447,6 +447,8 @@ def notify_by_call(event_type: str = "verified_alerts", reason: str = "AYAT noti
         if event_type in triggers and not triggers.get(event_type):
             return {"ok": False, "error": f"Trigger '{event_type}' is disabled in call policy."}
     res = CALL_MANAGER.start_call(direction="outgoing", reason=f"[{event_type}] {reason}")
+    if not res.get("ok"):
+        return res  # no dial, push or adapter activity without a successful call reservation
     phone = normalize_indian_phone(str(policy.get("default_phone") or ""))
     if phone:
         res["configured_phone"] = phone

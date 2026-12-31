@@ -26,6 +26,7 @@ import secrets
 import socket
 import struct
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -113,17 +114,21 @@ async def read_audiosocket_frame(reader: asyncio.StreamReader) -> tuple[int, byt
 class AudioSocketServer:
     """Asyncio TCP server bridging Asterisk AudioSocket <-> AYAT voice engine."""
 
-    def __init__(self, host: str = "0.0.0.0", port: int = 9092) -> None:
+    def __init__(self, host: str = "127.0.0.1", port: int = 9092, *, trusted_peer: str = "127.0.0.1") -> None:
         self.host = host
         self.port = port
+        self.trusted_peer = trusted_peer
+        self._expected_outbound: str | None = None
+        self._active_call_id: str | None = None
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._server: asyncio.base_events.Server | None = None
         self._running = False
         self._active_writer: asyncio.StreamWriter | None = None
         self._active_uuid: str = ""
-        self._outbound_q: asyncio.Queue[bytes] | None = None
+        self._outbound_q: asyncio.Queue[tuple[bytes, tuple, float]] | None = None
         self._inbound_cb: Callable[[bytes], None] | None = None
+        self._inbound_packet_cb: Callable[[bytes, tuple, float], None] | None = None
         self._dtmf_cb: Callable[[str], None] | None = None
         self._lock = threading.Lock()
         self._dtmf_buffer: list[str] = []
@@ -140,13 +145,68 @@ class AudioSocketServer:
         """Register callback receiving 16kHz mono PCM16 bytes from Linphone."""
         self._inbound_cb = cb
 
+    def set_inbound_packet_callback(self, cb: Callable[[bytes, tuple, float], None] | None) -> None:
+        self._inbound_packet_cb = cb
+
+    def media_allowed(self, identity: tuple, *, inbound: bool) -> bool:
+        from core.call_manager import CALL_MANAGER
+        try:
+            call_id, epoch, connection = identity
+            return bool(self._active_writer is not None
+                        and self._active_call_id == call_id
+                        and self._active_uuid == connection
+                        and CALL_MANAGER.media_allowed(call_id, epoch, inbound=inbound))
+        except (TypeError, ValueError):
+            return False
+
     def set_dtmf_callback(self, cb: Callable[[str], None] | None) -> None:
         self._dtmf_cb = cb
+
+    @staticmethod
+    def _allowed_addresses(host: str, peer: str) -> bool:
+        """Only loopback or explicitly pinned private adapter interfaces."""
+        import ipaddress
+        try:
+            bind, remote = ipaddress.ip_address(host), ipaddress.ip_address(peer)
+            return (not bind.is_unspecified and not remote.is_unspecified
+                    and not bind.is_multicast and not remote.is_multicast
+                    and not bind.is_link_local and not remote.is_link_local
+                    and ((bind.is_loopback and remote.is_loopback)
+                         or (bind.is_private and remote.is_private
+                             and not bind.is_loopback and not remote.is_loopback)))
+        except ValueError:
+            return False
+
+    def configure(self, host: str, trusted_peer: str) -> bool:
+        with self._lock:
+            if self._running or not self._allowed_addresses(host, trusted_peer):
+                return False
+            self.host, self.trusted_peer = host, trusted_peer
+            return True
+
+    def expect_outbound(self, call_id: str) -> bool:
+        from core.call_manager import CALL_MANAGER
+        with self._lock:
+            snap = CALL_MANAGER.snapshot()
+            if (not self._running or self._active_writer is not None or not call_id
+                    or snap["call_id"] != call_id or snap["direction"] != "outgoing"
+                    or snap["state"] != "RINGING"):
+                return False
+            self._expected_outbound = call_id
+            return True
+
+    def cancel_outbound(self, call_id: str) -> None:
+        with self._lock:
+            if self._expected_outbound == call_id:
+                self._expected_outbound = None
 
     def start(self) -> None:
         """Start the AudioSocket server on a lightweight daemon thread."""
         with self._lock:
             if self._running:
+                return
+            if not self._allowed_addresses(self.host, self.trusted_peer):
+                log.warning("AudioSocket refused unsafe bind or peer; configure exact private addresses.")
                 return
             self._running = True
             self._thread = threading.Thread(
@@ -157,11 +217,16 @@ class AudioSocketServer:
     def stop(self) -> None:
         with self._lock:
             self._running = False
+            self._expected_outbound = None
             loop = self._loop
             srv = self._server
         if loop and srv:
             try:
-                loop.call_soon_threadsafe(srv.close)
+                def close_listener():
+                    srv.close()
+                    if self._active_writer:
+                        self._active_writer.close()
+                loop.call_soon_threadsafe(close_listener)
             except Exception:
                 pass
 
@@ -170,8 +235,11 @@ class AudioSocketServer:
         if not pcm24k or not self._loop or not self._outbound_q or not self._active_writer:
             return
         from core.call_manager import CALL_MANAGER
-        if not CALL_MANAGER.can_send_outbound_audio():
+        snap = CALL_MANAGER.snapshot()
+        identity = (snap["call_id"], snap["media_epoch"], self._active_uuid)
+        if not self.media_allowed(identity, inbound=False):
             return
+        captured = time.monotonic()
         pcm8k = resample_pcm16(pcm24k, 24000, 8000)
         if not pcm8k:
             return
@@ -181,7 +249,7 @@ class AudioSocketServer:
             if len(chunk) < 320:
                 chunk = chunk + b"\x00" * (320 - len(chunk))
             try:
-                self._loop.call_soon_threadsafe(self._enqueue_frame, chunk)
+                self._loop.call_soon_threadsafe(self._enqueue_frame, chunk, identity, captured)
             except Exception:
                 break
 
@@ -194,8 +262,8 @@ class AudioSocketServer:
         except Exception:
             pass
 
-    def _enqueue_frame(self, chunk_8k: bytes) -> None:
-        if not self._outbound_q:
+    def _enqueue_frame(self, chunk_8k: bytes, identity: tuple, captured: float) -> None:
+        if not self._outbound_q or not self.media_allowed(identity, inbound=False):
             return
         if self._outbound_q.full():
             try:
@@ -203,7 +271,7 @@ class AudioSocketServer:
             except asyncio.QueueEmpty:
                 pass
         try:
-            self._outbound_q.put_nowait(chunk_8k)
+            self._outbound_q.put_nowait((chunk_8k, identity, captured))
         except asyncio.QueueFull:
             pass
 
@@ -252,34 +320,60 @@ class AudioSocketServer:
         peer_ip = str(peer[0]) if isinstance(peer, tuple) and peer else ""
         try:
             import ipaddress
-            ip_obj = ipaddress.ip_address(peer_ip)
-            if not (ip_obj.is_loopback or ip_obj.is_private):
-                log.warning("Rejected non-private AudioSocket peer: %s", peer_ip)
+            if (not self._allowed_addresses(self.host, self.trusted_peer)
+                    or ipaddress.ip_address(peer_ip) != ipaddress.ip_address(self.trusted_peer)
+                    or self._active_writer is not None):
                 writer.close()
                 return
-        except Exception:
+            # AudioSocket UUID framing is identification, not cryptographic auth.
+            # Require a complete initial frame before touching the call manager.
+            hello = await asyncio.wait_for(read_audiosocket_frame(reader), timeout=2.0)
+            if hello is None or hello[0] != KIND_UUID or len(hello[1]) != 16:
+                writer.close()
+                return
+        except (ValueError, OSError, asyncio.TimeoutError, asyncio.IncompleteReadError):
             writer.close()
             return
-        log.info("AudioSocket connected from %s", peer)
-        self._active_writer = writer
-        self._drain_outbound()
-        self._dtmf_buffer.clear()
-
-        # Transition CallManager into ACTIVE if not already active
+        # Recheck after awaiting the handshake; a second peer cannot replace an
+        # existing connection or commandeer a browser/LiveKit call.
+        if self._active_writer is not None:
+            writer.close()
+            return
         snap = CALL_MANAGER.snapshot()
         if snap["state"] == CallState.IDLE.value:
-            CALL_MANAGER.start_call("incoming", "Linphone SIP Call", peer="linphone_1002")
-            CALL_MANAGER.mark_connected()
-        elif snap["state"] in {CallState.DIALING.value, CallState.RINGING.value, CallState.CONNECTING.value}:
-            CALL_MANAGER.accept_call()
-            CALL_MANAGER.mark_connected()
+            result = CALL_MANAGER.start_call("incoming", "Linphone SIP Call", peer="linphone_1002")
+            if not result.get("ok"):
+                writer.close()
+                return
+            call_id = result["call_id"]
+        elif snap["state"] == CallState.RINGING.value and snap["direction"] == "outgoing":
+            with self._lock:
+                call_id = snap["call_id"]
+                if not call_id or self._expected_outbound != call_id:
+                    writer.close()
+                    return
+                self._expected_outbound = None
+        else:
+            writer.close()
+            return
+        if not CALL_MANAGER.mark_connected(call_id).get("ok"):
+            writer.close()
+            return
+
+        log.info("AudioSocket connected from configured peer")
+        self._active_writer = writer
+        self._active_call_id = call_id
+        self._active_uuid = str(uuid.UUID(bytes=hello[1]))
+        self._drain_outbound()
+        self._dtmf_buffer.clear()
 
         async def _sender() -> None:
             assert self._outbound_q is not None
             try:
                 while self._active_writer is writer:
-                    chunk_8k = await self._outbound_q.get()
-                    if CALL_MANAGER.can_send_outbound_audio():
+                    chunk_8k, identity, captured = await self._outbound_q.get()
+                    if (self._active_writer is writer and time.monotonic() - captured <= 0.75
+                            and self.media_allowed(identity, inbound=False)):
                         writer.write(pack_audiosocket_frame(KIND_AUDIO_8K, chunk_8k))
                         await writer.drain()
             except Exception:
@@ -287,15 +381,17 @@ class AudioSocketServer:
 
         send_task = asyncio.create_task(_sender())
         try:
-            while True:
+            while self._active_writer is writer and CALL_MANAGER.snapshot()["call_id"] == call_id:
+                receive_epoch = CALL_MANAGER.snapshot()["media_epoch"]
                 frame = await read_audiosocket_frame(reader)
-                if frame is None:
+                if (frame is None or self._active_writer is not writer
+                        or CALL_MANAGER.snapshot()["call_id"] != call_id):
                     break
                 kind, payload = frame
                 if kind == KIND_HANGUP:
                     break
-                elif kind == KIND_UUID and len(payload) == 16:
-                    self._active_uuid = str(uuid.UUID(bytes=payload))
+                elif kind == KIND_UUID:
+                    break  # an established connection cannot change identities
                 elif kind == KIND_DTMF and payload:
                     digit = payload[:1].decode("ascii", errors="ignore")
                     self._dtmf_buffer.append(digit)
@@ -304,29 +400,37 @@ class AudioSocketServer:
                     if self._dtmf_cb:
                         self._dtmf_cb(digit)
                 elif kind in (KIND_AUDIO_8K, KIND_AUDIO_16K) and payload:
-                    if CALL_MANAGER.can_accept_audio() and self._inbound_cb:
+                    identity = (call_id, receive_epoch, self._active_uuid)
+                    if self.media_allowed(identity, inbound=True) and (self._inbound_cb or self._inbound_packet_cb):
                         pcm16k = (
                             resample_pcm16(payload, 8000, 16000)
                             if kind == KIND_AUDIO_8K
                             else payload
                         )
-                        if CALL_MANAGER.check_audio_frame(pcm16k):
-                            self._inbound_cb(pcm16k)
+                        if CALL_MANAGER.check_audio_frame(pcm16k) and self.media_allowed(identity, inbound=True):
+                            if self._inbound_packet_cb:
+                                self._inbound_packet_cb(pcm16k, identity, time.monotonic())
+                            elif self._inbound_cb:
+                                self._inbound_cb(pcm16k)
                 elif kind == KIND_ERROR:
                     log.warning("AudioSocket error frame received")
                     break
         finally:
             send_task.cancel()
-            if self._active_writer is writer:
+            await asyncio.gather(send_task, return_exceptions=True)
+            owned = self._active_writer is writer
+            if owned:
                 self._active_writer = None
+                self._active_call_id = None
                 self._active_uuid = ""
+                self._drain_outbound()
             try:
                 writer.close()
                 await writer.wait_closed()
             except Exception:
                 pass
-            if CALL_MANAGER.is_active_or_connecting():
-                CALL_MANAGER.hang_up("Linphone SIP call ended")
+            if owned:
+                CALL_MANAGER.hang_up("Linphone SIP call ended", call_id=call_id)
 
 
 AUDIOSOCKET_SERVER = AudioSocketServer()
@@ -392,6 +496,8 @@ class AsteriskARIClient:
 
     def originate_to_mobile(self, reason: str = "AYAT Call", call_id: str = "") -> dict[str, Any]:
         """Originate an outbound call from AYAT to Tarik's Linphone (PJSIP/1002)."""
+        if not AUDIOSOCKET_SERVER.expect_outbound(call_id):
+            return {"ok": False, "error": "AudioSocket listener or outgoing call not reserved."}
         _, _, _, ext = self._cfg()
         ok, res = self._request(
             "POST",
@@ -410,6 +516,7 @@ class AsteriskARIClient:
         if ok and isinstance(res, dict):
             self.active_channel_id = str(res.get("id") or "")
             return {"ok": True, "channel_id": self.active_channel_id, "endpoint": f"PJSIP/{ext}"}
+        AUDIOSOCKET_SERVER.cancel_outbound(call_id)
         return {"ok": False, "error": str(res)}
 
     def hangup_active(self) -> dict[str, Any]:
