@@ -545,6 +545,16 @@ async def test_session_context_closes_and_clears_engine(live,runtime_module,monk
         monkeypatch.setattr(engine_pipeline,"PipelineEngine",Mock(return_value=engine))
         async with live._open_session("model",object()) as session:
             assert session is engine and live._engine is engine and engine.auto_turn
+            gate = engine_pipeline.PipelineEngine.call_args.kwargs["mic_allowed"]
+            assert gate()
+            live.ui.muted = True
+            assert not gate()
+            live.ui.muted = False
+            monkeypatch.setattr(m.inputlock, "held", lambda: True)
+            assert not gate()
+            monkeypatch.setattr(m.inputlock, "held", lambda: False)
+            monkeypatch.setattr(security_hub, "is_permitted", lambda _: False)
+            assert not gate()
         assert live._engine is None;engine.close.assert_awaited_once()
     else:
         trace=[];fixture=object()
@@ -573,6 +583,24 @@ async def test_mic_sender_drops_stale_frames_and_sends_real_blob(live,monkeypatc
     finally:
         t.cancel();await asyncio.gather(t,return_exceptions=True)
     live.session.send_realtime_input.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_mic_sender_discards_buffer_when_permission_revoked(live, monkeypatch):
+    live.out_queue = asyncio.Queue()
+    discarded = asyncio.Event()
+    live._engine = NS(discard_microphone=Mock(side_effect=discarded.set))
+    live.session = NS(send_realtime_input=AsyncMock())
+    monkeypatch.setattr(security_hub, "is_permitted", lambda _: False)
+    live.out_queue.put_nowait({"data": b"fixture"})
+    task = asyncio.create_task(live._send_realtime())
+    try:
+        await asyncio.wait_for(discarded.wait(), 1)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    live._engine.discard_microphone.assert_called_once()
+    live.session.send_realtime_input.assert_not_awaited()
 
 
 @pytest.mark.asyncio
