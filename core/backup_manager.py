@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import os
 import shutil
 import sqlite3
@@ -44,6 +45,17 @@ _PORTABLE_SOURCES = (
 _LEGACY_CODE = {"core/prompt.txt", "core/upgrader.py", "config/brain_hashes.json"}
 _ALLOWED = set(_BACKUP_SOURCES) | _LEGACY_CODE | {"config/api_keys.json"}
 _MAX_BYTES = 512 * 1024 * 1024
+_MAX_ORDINARY_JSON = 8 * 1024 * 1024
+
+
+def _recovery_path(rel: str):
+    """An allowlisted data name must not resolve to a different file in BASE_DIR."""
+    base = Path(BASE_DIR).resolve()
+    expected = base / rel
+    resolved = safe_resolve_path(base, rel)
+    if resolved != expected:
+        raise ValueError(f"Redirected recovery path refused: {rel}")
+    return resolved
 
 
 def _hash_stream(stream):
@@ -91,7 +103,7 @@ def create_backup(label: str = "manual", include_api_keys: bool = False, *, pass
                 building = stage / "backup.ayatbak"
                 with encrypted_writer(building, passphrase=passphrase) as sink, zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                     for index, rel in enumerate(_PORTABLE_SOURCES if portable else (*_BACKUP_SOURCES, *(("config/api_keys.json",) if include_api_keys else ()))):
-                        src = safe_resolve_path(BASE_DIR, rel)
+                        src = _recovery_path(rel)
                         if not src.is_file():
                             continue
                         if rel == "config/api_keys.json":
@@ -107,7 +119,7 @@ def create_backup(label: str = "manual", include_api_keys: bool = False, *, pass
                             payload = portable_memory_snapshot(src) if portable else snapshot_memory_file(src)
                             with io.BytesIO(payload) as source:
                                 total, manifest[rel] = _archive_stream(zf, rel, source, total)
-                        elif src.suffix == ".db":
+                        elif Path(rel).suffix == ".db":
                             frozen = stage / f"data-{index}"
                             _snapshot(src, frozen)
                             with frozen.open("rb") as source:
@@ -158,6 +170,93 @@ def open_backup(path: str | Path, *, passphrase: str | None = None):
         raise ValueError("Unknown or damaged protected backup")
 
 
+def _strict_json(raw: bytes):
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate JSON member")
+            result[key] = value
+        return result
+
+    def reject_constant(_):
+        raise ValueError("Non-finite JSON number")
+
+    def finite_float(value):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("Non-finite JSON number")
+        return number
+
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique,
+                      parse_constant=reject_constant, parse_float=finite_float)
+
+
+def _bounded_ordinary_read(path: Path):
+    with path.open("rb") as source:
+        raw = source.read(_MAX_ORDINARY_JSON + 1)
+    if len(raw) > _MAX_ORDINARY_JSON:
+        raise ValueError("Ordinary recovery JSON exceeds storage limit")
+    return raw
+
+
+def _check_ordinary_json(path: Path):
+    raw = _bounded_ordinary_read(path)
+    value = _strict_json(raw)
+    if not isinstance(value, (dict, list)):
+        raise ValueError("Ordinary recovery JSON must contain an object or array")
+
+
+def _ordinary_digest(path: Path):
+    try:
+        return hashlib.sha256(_bounded_ordinary_read(path)).hexdigest()
+    except FileNotFoundError:
+        return None
+
+
+def _install_ordinary(rel, temp, dst, previous_sha, installed_sha, changes):
+    from memory.memory_manager import _transaction
+    with _transaction(dst):
+        if _recovery_path(rel) != dst:
+            raise ValueError(f"Recovery destination changed: {rel}")
+        if _ordinary_digest(dst) != previous_sha:
+            raise ValueError(f"Ordinary file changed since snapshot: {rel}")
+        if _ordinary_digest(temp) != installed_sha:
+            raise ValueError(f"Staged ordinary file changed: {rel}")
+        if previous_sha == installed_sha:
+            return  # no destination mutation needed
+        # Record intent before replace, so even an exception after a successful
+        # replacement can be compensated if the observed digest still matches.
+        changes.append((rel, dst, previous_sha, installed_sha))
+        os.replace(temp, dst)
+
+
+def _rollback_ordinary(change, previous, previous_files):
+    from memory.memory_manager import _atomic_bytes, _transaction
+    rel, dst, previous_sha, installed_sha = change
+    with _transaction(dst):
+        if _recovery_path(rel) != dst:
+            raise ValueError("Recovery destination changed; rollback refused")
+        current = _ordinary_digest(dst)
+        if current == previous_sha:
+            return False  # untouched / already at the previous snapshot
+        if current != installed_sha:
+            raise ValueError("Ordinary file changed after restore; rollback refused")
+        if previous_sha is None:
+            if rel in previous_files:
+                raise ValueError("Unexpected previous recovery member")
+            dst.unlink()
+        else:
+            if previous_files.get(rel) != previous_sha:
+                raise ValueError("Previous recovery member mismatch")
+            with previous.open(rel) as stream:
+                raw = stream.read(_MAX_ORDINARY_JSON + 1)
+            if len(raw) > _MAX_ORDINARY_JSON or hashlib.sha256(raw).hexdigest() != previous_sha:
+                raise ValueError("Previous ordinary file failed verification")
+            _atomic_bytes(dst, raw)
+        return True
+
+
 def _validate(zf: zipfile.ZipFile, *, portable: bool = False) -> dict:
     members = zf.infolist()
     names = [m.filename for m in members]
@@ -167,7 +266,9 @@ def _validate(zf: zipfile.ZipFile, *, portable: bool = False) -> dict:
         raise ValueError("Backup exceeds safety limit")
     if "manifest.json" not in names or zf.getinfo("manifest.json").file_size > 65536:
         raise ValueError("Missing or oversized manifest")
-    manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+    manifest = _strict_json(zf.read("manifest.json"))
+    if not isinstance(manifest, dict):
+        raise ValueError("Invalid backup manifest")
     files = manifest.get("files")
     if not isinstance(files, dict) or set(names) != set(files) | {"manifest.json"}:
         raise ValueError("Archive entries do not match manifest")
@@ -203,6 +304,8 @@ def _install_protected(rel, dst, data, expected_sha):
 
 def _rollback_protected(rel, dst, old_bytes, installed_sha):
     """Undo only our own unchanged install, never a newer concurrent update."""
+    if _recovery_path(rel) != dst:
+        raise ValueError("Protected recovery destination changed; rollback refused")
     if old_bytes is not None:
         _install_protected(rel, dst, old_bytes, installed_sha)
         return
@@ -220,13 +323,16 @@ def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False, allo
 
     SQLite files are restored via its backup API instead of replacing a live DB.
     Security permissions and credentials require explicit local reconfiguration.
-    Legacy ZIPs require a separate trusted-source opt-in.
+    Legacy ZIPs require a separate trusted-source opt-in. Ordinary JSON and
+    protected-store writes are compensated on observed failure if unchanged;
+    use a quiescent runtime, since not all writers share the recovery locks.
     """
     with _LOCK:
         prior_path = None
         restored = []
         writing = False
         protected_changes = []
+        ordinary_changes = []
         try:
             with open_backup(zip_path, passphrase=passphrase) as (zf, authenticated):
                 files = _validate(zf, portable=passphrase is not None)
@@ -259,18 +365,22 @@ def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False, allo
                     for i, rel in enumerate(files):
                         if rel in skipped or rel in _PROTECTED_RECOVERY_FILES or rel == "config/api_keys.json":
                             continue
-                        dst = safe_resolve_path(BASE_DIR, rel)
+                        dst = _recovery_path(rel)
+                        if Path(rel).suffix == ".json" and zf.getinfo(rel).file_size > _MAX_ORDINARY_JSON:
+                            raise ValueError(f"Ordinary recovery JSON exceeds storage limit: {rel}")
                         temp = Path(folder) / f"item-{i}"
                         with zf.open(rel) as src, temp.open("wb") as out:
                             shutil.copyfileobj(src, out)
                         with temp.open("rb") as stream:
                             if _hash_stream(stream) != files[rel]:
                                 raise ValueError(f"Staged checksum mismatch for {rel}")
-                        if dst.suffix == ".db":
+                        if Path(rel).suffix == ".db":
                             with closing(sqlite3.connect(temp.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as source:
                                 check = source.execute("PRAGMA quick_check(1)").fetchone()
                                 if not check or check[0] != "ok":
                                     raise ValueError(f"SQLite preflight failed for {rel}")
+                        else:
+                            _check_ordinary_json(temp)
                         staged[rel] = (temp, dst)
                     # All ordinary files and SQLite databases are staged and
                     # checked before any destination is changed.
@@ -278,15 +388,15 @@ def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False, allo
                     if not prior.get("ok"):
                         return {"ok": False, "error": "Pre-restore snapshot failed"}
                     prior_path = prior["path"]
+                    with open_backup(prior_path) as (previous, protected):
+                        if not protected:
+                            raise ValueError("Pre-restore snapshot must be authenticated")
+                        previous_files = _validate(previous)
+                        old_data = {rel: previous.read(rel) if rel in previous_files else None
+                                    for rel in protected_data}
                     if protected_data:
-                        with open_backup(prior_path) as (previous, protected):
-                            if not protected:
-                                raise ValueError("Pre-restore snapshot must be authenticated")
-                            previous_files = _validate(previous)
-                            old_data = {rel: previous.read(rel) if rel in previous_files else None
-                                        for rel in protected_data}
                         for rel, data in protected_data.items():
-                            dst = safe_resolve_path(BASE_DIR, rel)
+                            dst = _recovery_path(rel)
                             _install_protected(rel, dst, data, previous_files.get(rel))
                             protected_changes.append((rel, dst, old_data[rel], hashlib.sha256(data).hexdigest()))
                             restored.append(rel)
@@ -296,25 +406,44 @@ def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False, allo
                         if rel == "config/api_keys.json" and config_data is not None:
                             from memory.config_manager import restore_config_snapshot
                             writing = True
-                            restore_config_snapshot(config_data, safe_resolve_path(BASE_DIR, rel))
+                            restore_config_snapshot(config_data, _recovery_path(rel))
                             restored.append(rel)
                             continue
                         temp, dst = staged[rel]
-                        dst = safe_resolve_path(BASE_DIR, rel)
+                        if _recovery_path(rel) != dst:
+                            raise ValueError(f"Recovery destination changed: {rel}")
                         dst.parent.mkdir(parents=True, exist_ok=True)
-                        writing = True
-                        if dst.suffix == ".db":
+                        if Path(rel).suffix == ".db":
+                            writing = True  # live SQLite changes are not compensated here
                             with closing(sqlite3.connect(temp.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as source:
                                 with closing(sqlite3.connect(str(dst), timeout=2)) as target:
                                     source.backup(target)
                         else:
-                            os.replace(temp, dst)
+                            _install_ordinary(rel, temp, dst, previous_files.get(rel), files[rel], ordinary_changes)
                         restored.append(rel)
                 audit_event("backup_restore", {"file": Path(zip_path).name, "restored": len(restored)})
                 return {"ok": True, "verified": True, "authenticated": authenticated, "restored": restored, "skipped": skipped,
                         "pre_restore_backup": prior_path}
         except Exception as exc:
             rolled_back, rollback_conflicts = [], []
+            if ordinary_changes:
+                try:
+                    with open_backup(prior_path) as (previous, authenticated):
+                        if not authenticated:
+                            raise ValueError("Pre-restore snapshot must be authenticated")
+                        previous_files = _validate(previous)
+                        for change in reversed(ordinary_changes):
+                            rel = change[0]
+                            try:
+                                if _rollback_ordinary(change, previous, previous_files):
+                                    rolled_back.append(rel)
+                                if rel in restored:
+                                    restored.remove(rel)
+                            except Exception:
+                                rollback_conflicts.append(rel)
+                except Exception:
+                    rollback_conflicts.extend(change[0] for change in ordinary_changes
+                                              if change[0] not in rolled_back and change[0] not in rollback_conflicts)
             for rel, dst, old, installed_sha in reversed(protected_changes):
                 try:
                     _rollback_protected(rel, dst, old, installed_sha)
@@ -374,3 +503,4 @@ def open_encrypted_recovery(path_or_envelope: str | Path | dict[str, Any], passp
         return {"ok": True, "snapshot": snapshot}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
+
