@@ -93,3 +93,6 @@ htmlcov/
 
 # Atomic memory staging files may remain after abrupt process termination.
 memory/.long_term.json.*.tmp
+
+# Persistent cross-process memory lock (never delete while AYAT is running).
+memory/.long_term.json.lock
