@@ -82,6 +82,8 @@ class CallManager:
         self._secret = secrets.token_bytes(32)
         self._state = CallState.IDLE
         self._call_id: str | None = None
+        self._media_epoch = 0
+        self._reconnect_state = CallState.ACTIVE
         self._direction: str = "incoming"  # incoming (phone->AYAT) | outgoing (AYAT->phone)
         self._reason: str = ""
         self._peer: str = "phone"
@@ -100,6 +102,8 @@ class CallManager:
             self._listeners.append(fn)
 
     def _emit(self) -> None:
+        # Every call state transition invalidates previously buffered media.
+        self._media_epoch += 1
         snap = self.snapshot()
         for fn in list(self._listeners):
             try:
@@ -114,6 +118,7 @@ class CallManager:
             return {
                 "state": self._state.value,
                 "call_id": self._call_id,
+                "media_epoch": self._media_epoch,
                 "direction": self._direction,
                 "reason": self._reason,
                 "peer": self._peer,
@@ -136,6 +141,13 @@ class CallManager:
         with self._lock:
             return self._state in (CallState.ACTIVE, CallState.MUTED)
 
+    def media_allowed(self, call_id: str, epoch: int, *, inbound: bool) -> bool:
+        """Check the call and state epoch atomically at the media boundary."""
+        with self._lock:
+            if self._call_id != call_id or self._media_epoch != epoch or is_emergency_stopped():
+                return False
+            return self.can_accept_audio() if inbound else self.can_send_outbound_audio()
+
     # ── Short-lived Call Tokens & Replay / Rate Protection ────────────────
     def issue_call_token(self, call_id: str, ttl_sec: int = 120) -> str:
         exp = int(time.time()) + max(10, ttl_sec)
@@ -146,6 +158,8 @@ class CallManager:
 
     def verify_call_token(self, token: str, consume_nonce: bool = False) -> tuple[bool, str]:
         try:
+            if len(token) > 512 or not token.isascii():
+                return False, "Malformed call token"
             call_id, exp_s, nonce, sig = token.strip().split(":", 3)
             exp = int(exp_s)
         except Exception:
@@ -193,6 +207,7 @@ class CallManager:
                 return {"ok": False, "error": f"Call already in progress ({self._state.value})."}
 
             self._call_id = f"call-{secrets.token_hex(6)}"
+            self._reconnect_state = CallState.ACTIVE
             self._direction = "outgoing" if direction == "outgoing" else "incoming"
             self._reason = reason.strip() or "Voice call"
             self._peer = peer
@@ -267,28 +282,35 @@ class CallManager:
             self._emit()
             return {"ok": True, "snapshot": self.snapshot()}
 
-    def mark_reconnecting(self) -> dict[str, Any]:
+    def mark_reconnecting(self, call_id: str | None = None) -> dict[str, Any]:
         with self._lock:
+            if call_id is not None and call_id != self._call_id:
+                return {"ok": False, "error": "Call ID mismatch"}
             if self._state in (CallState.ACTIVE, CallState.MUTED, CallState.ON_HOLD):
+                self._reconnect_state = self._state
                 self._state = CallState.RECONNECTING
                 self._emit()
                 return {"ok": True, "snapshot": self.snapshot()}
             return {"ok": False, "error": f"Not connected ({self._state.value})"}
 
-    def mark_connected(self) -> dict[str, Any]:
+    def mark_connected(self, call_id: str | None = None) -> dict[str, Any]:
         with self._lock:
+            if call_id is not None and call_id != self._call_id:
+                return {"ok": False, "error": "Call ID mismatch"}
             if is_emergency_stopped():
                 return {"ok": False, "error": "Emergency stop is active; cannot mark call connected."}
             if self._state in (CallState.CONNECTING, CallState.RECONNECTING, CallState.RINGING):
-                self._state = CallState.ACTIVE
+                self._state = self._reconnect_state if self._state == CallState.RECONNECTING else CallState.ACTIVE
                 if not self._connected_at:
                     self._connected_at = time.time()
                 self._emit()
                 return {"ok": True, "snapshot": self.snapshot()}
             return {"ok": False, "error": f"Cannot mark connected from {self._state.value}"}
 
-    def hang_up(self, reason: str = "Completed") -> dict[str, Any]:
+    def hang_up(self, reason: str = "Completed", *, call_id: str | None = None) -> dict[str, Any]:
         with self._lock:
+            if call_id is not None and call_id != self._call_id:
+                return {"ok": False, "error": "Call ID mismatch"}
             if self._state == CallState.IDLE:
                 return {"ok": True, "snapshot": self.snapshot()}
             cid = self._call_id
