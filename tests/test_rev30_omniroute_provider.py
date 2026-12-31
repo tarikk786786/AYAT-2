@@ -115,6 +115,8 @@ class TestRev30OmniRouteProvider(unittest.TestCase):
         _MockRouterHandler.mode = "ok"
         config = {"omniroute_model": "free/llama-3", "omniroute_port": str(self.port),
                   "provider_omniroute_api_key": _MockRouterHandler.expected_key}
+        config["omniroute_free_model_confirmation"] = multi_brain._router_confirmation(
+            (config["omniroute_model"], self.port, config["provider_omniroute_api_key"]))
         with patch("memory.config_manager.load_api_keys", return_value=config), \
              patch("core.security_hub.is_emergency_stopped", return_value=False), \
              patch.dict("os.environ", {"OMNIROUTE_PORT": str(self.port)}):
