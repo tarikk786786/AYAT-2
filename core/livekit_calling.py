@@ -13,6 +13,7 @@ import json
 import os
 import secrets
 import threading
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -60,19 +61,45 @@ def _args_hash(command: str, args: dict[str, Any] | None) -> str:
 
 def _load_devices() -> dict[str, dict[str, Any]]:
     with _lock:
-        if not DEVICES_FILE.exists():
-            return {}
         try:
             raw = json.loads(DEVICES_FILE.read_text(encoding="utf-8"))
-            return raw if isinstance(raw, dict) else {}
-        except Exception:
+        except FileNotFoundError:
             return {}
+        if not isinstance(raw, dict) or any(not isinstance(v, dict) for v in raw.values()):
+            raise ValueError("Invalid paired device registry")
+        return raw
 
 
 def _save_devices(devs: dict[str, dict[str, Any]]) -> None:
     with _lock:
         DEVICES_FILE.parent.mkdir(parents=True, exist_ok=True)
-        DEVICES_FILE.write_text(json.dumps(devs, indent=2), encoding="utf-8")
+        fd, name = tempfile.mkstemp(prefix=".paired-", suffix=".tmp", dir=DEVICES_FILE.parent)
+        temp = Path(name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                json.dump(devs, stream, indent=2)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp, DEVICES_FILE)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def _secure_livekit_url(url: str) -> bool:
+    """Require TLS for non-loopback servers; permit local developer servers."""
+    from urllib.parse import urlsplit
+    import ipaddress
+    try:
+        parsed = urlsplit(url)
+        if not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
+            return False
+        if parsed.scheme == "wss":
+            return True
+        if parsed.scheme != "ws":
+            return False
+        return parsed.hostname == "localhost" or ipaddress.ip_address(parsed.hostname).is_loopback
+    except ValueError:
+        return False
 
 
 def get_livekit_config() -> dict[str, str]:
@@ -87,7 +114,12 @@ def get_livekit_config() -> dict[str, str]:
 def get_livekit_status() -> dict[str, Any]:
     lk = get_livekit_config()
     configured = bool(lk["url"] and lk["api_key"] and lk["api_secret"])
-    devs = _load_devices()
+    try:
+        devs = _load_devices()
+    except (OSError, ValueError):
+        return {"ok": False, "configured": configured, "state": "REGISTRY ERROR",
+                "detail": "Paired device registry is inaccessible or invalid.",
+                "recording_enabled": False}
     active_devs = [d for d in devs.values() if not d.get("revoked")]
     if not configured:
         return {
@@ -98,6 +130,10 @@ def get_livekit_status() -> dict[str, Any]:
             "paired_devices": len(active_devs),
             "recording_enabled": False,
         }
+    if not _secure_livekit_url(lk["url"]):
+        return {"ok": False, "configured": True, "state": "INSECURE URL",
+                "detail": "Use wss:// for a remote LiveKit server.",
+                "paired_devices": len(active_devs), "recording_enabled": False}
     return {
         "ok": True,
         "configured": True,
@@ -109,47 +145,80 @@ def get_livekit_status() -> dict[str, Any]:
 
 
 def pair_mobile_device(device_name: str, platform: str = "android") -> dict[str, Any]:
-    """Pair an Android/iOS/browser mobile companion with AYAT using a revocable secret."""
-    if is_emergency_stopped():
-        return {"ok": False, "error": "Emergency stop is active."}
-    dev_id = f"dev-{secrets.token_hex(6)}"
-    dev_secret = secrets.token_urlsafe(32)
-    rec = {
-        "device_id": dev_id,
-        "name": str(device_name or "Mobile").strip()[:64],
-        "platform": str(platform or "android").strip().lower(),
-        "secret_sha256": hashlib.sha256(dev_secret.encode("utf-8")).hexdigest(),
-        "paired_at": int(time.time()),
-        "revoked": False,
-    }
-    devs = _load_devices()
-    devs[dev_id] = rec
-    _save_devices(devs)
+    """Pair a device with a secret and server-assigned private room."""
+    with _lock:
+        if is_emergency_stopped():
+            return {"ok": False, "error": "Emergency stop is active."}
+        dev_id = f"dev-{secrets.token_hex(6)}"
+        dev_secret = secrets.token_urlsafe(32)
+        rec = {
+            "device_id": dev_id,
+            "name": str(device_name or "Mobile").strip()[:64],
+            "platform": str(platform or "android").strip().lower()[:32],
+            "secret_sha256": hashlib.sha256(dev_secret.encode("utf-8")).hexdigest(),
+            "room": f"ayat-call-{secrets.token_hex(16)}",
+            "paired_at": int(time.time()),
+            "revoked": False,
+        }
+        try:
+            devs = _load_devices()
+            devs[dev_id] = rec
+            _save_devices(devs)
+        except (OSError, ValueError):
+            return {"ok": False, "error": "Paired device registry unavailable; no device paired."}
     audit_event("livekit_device_paired", {"device_id": dev_id, "platform": rec["platform"]})
-    return {"ok": True, "device_id": dev_id, "device_secret": dev_secret, "name": rec["name"], "platform": rec["platform"]}
+    return {"ok": True, "device_id": dev_id, "device_secret": dev_secret,
+            "name": rec["name"], "platform": rec["platform"], "room": rec["room"]}
 
 
 def revoke_mobile_device(device_id: str) -> dict[str, Any]:
-    devs = _load_devices()
-    if device_id not in devs:
-        return {"ok": False, "error": "Device not found"}
-    devs[device_id]["revoked"] = True
-    devs[device_id]["revoked_at"] = int(time.time())
-    _save_devices(devs)
+    with _lock:
+        try:
+            devs = _load_devices()
+            if device_id not in devs:
+                return {"ok": False, "error": "Device not found"}
+            devs[device_id]["revoked"] = True
+            devs[device_id]["revoked_at"] = int(time.time())
+            _save_devices(devs)
+        except (OSError, ValueError):
+            return {"ok": False, "error": "Paired device revocation failed; registry unavailable."}
+        for tid in list(_approval_tickets):
+            if _approval_tickets[tid].get("device_id") == device_id:
+                del _approval_tickets[tid]
     audit_event("livekit_device_revoked", {"device_id": device_id})
     return {"ok": True, "device_id": device_id, "revoked": True}
 
 
+def revoke_all_mobile_devices() -> dict[str, Any]:
+    with _lock:
+        try:
+            devs = _load_devices()
+            active = [dev for dev in devs.values() if not dev.get("revoked")]
+            for dev in active:
+                dev["revoked"] = True
+                dev["revoked_at"] = int(time.time())
+            if active:
+                _save_devices(devs)
+        except (OSError, ValueError):
+            return {"ok": False, "error": "Paired device revocation failed; registry unavailable."}
+        _approval_tickets.clear()
+    audit_event("livekit_devices_revoked", {"count": len(active)})
+    return {"ok": True, "revoked": len(active)}
+
+
 def verify_device_identity(device_id: str, device_secret: str) -> tuple[bool, str]:
     """Cryptographically verify paired device possession of secret and non-revoked status."""
-    if not device_id or not device_secret:
+    if not isinstance(device_id, str) or not isinstance(device_secret, str) or not device_id or not device_secret:
         return False, "Missing device_id or device_secret proof."
-    dev = _load_devices().get(device_id)
+    try:
+        dev = _load_devices().get(device_id)
+    except (OSError, ValueError):
+        return False, "Paired device registry unavailable."
     if not dev or dev.get("revoked"):
         return False, "Unauthorized or revoked device."
     expected = str(dev.get("secret_sha256") or "")
     provided = hashlib.sha256(device_secret.encode("utf-8")).hexdigest()
-    if not expected or not hmac.compare_digest(expected, provided):
+    if len(expected) != 64 or not expected.isascii() or not hmac.compare_digest(expected, provided):
         return False, "Invalid device authentication credential."
     return True, ""
 
@@ -194,20 +263,21 @@ def _consume_approval_ticket(ticket_id: str, device_id: str, command: str, args:
         return True
 
 
-def _sign_livekit_jwt(api_key: str, api_secret: str, identity: str, room: str, ttl_sec: int = 300) -> str:
+def _sign_livekit_jwt(api_key: str, api_secret: str, identity: str, room: str, ttl_sec: int = 300, *, can_publish: bool = True) -> str:
     now = int(time.time())
     header = {"alg": "HS256", "typ": "JWT"}
     payload = {
-        "exp": now + max(60, min(int(ttl_sec), 3600)),
+        "exp": now + ttl_sec,
         "iss": api_key,
         "nbf": now - 5,
         "sub": identity,
         "video": {
             "roomJoin": True,
             "room": room,
-            "canPublish": True,
+            "canPublish": can_publish,
             "canSubscribe": True,
-            "canPublishData": True,
+            "canPublishData": False,
+            "canPublishSources": ["microphone"] if can_publish else [],
         },
     }
     seg1 = _b64u(json.dumps(header, separators=(",", ":")).encode("utf-8"))
@@ -218,20 +288,47 @@ def _sign_livekit_jwt(api_key: str, api_secret: str, identity: str, room: str, t
 
 
 def issue_livekit_token(device_id: str, room_name: str = "", *, device_secret: str = "", ttl_sec: int = 300) -> dict[str, Any]:
-    """Issue a short-lived LiveKit room token after cryptographic device authentication."""
-    if is_emergency_stopped():
-        return {"ok": False, "error": "Emergency stop is active."}
-    ok, err = verify_device_identity(device_id, device_secret)
-    if not ok:
-        audit_event("livekit_unauthorized_token_req", {"device_id": device_id, "reason": err})
-        return {"ok": False, "error": err}
-    lk = get_livekit_config()
-    if not (lk["url"] and lk["api_key"] and lk["api_secret"]):
-        return {"ok": False, "state": "NOT CONFIGURED", "error": "LiveKit credentials not configured."}
-    room = room_name.strip() or f"ayat-call-{secrets.token_hex(4)}"
-    token = _sign_livekit_jwt(lk["api_key"], lk["api_secret"], device_id, room, ttl_sec=ttl_sec)
-    audit_event("livekit_token_issued", {"device_id": device_id, "room": room, "ttl_sec": ttl_sec})
-    return {"ok": True, "url": lk["url"], "room": room, "token": token, "ttl_sec": ttl_sec, "audio_only": True}
+    """Mint only for a device's server-assigned room; recheck revocation at issue."""
+    with _lock:
+        if is_emergency_stopped():
+            return {"ok": False, "error": "Emergency stop is active."}
+        ok, err = verify_device_identity(device_id, device_secret)
+        if not ok:
+            audit_event("livekit_unauthorized_token_req", {"device_id": device_id, "reason": err})
+            return {"ok": False, "error": err}
+        lk = get_livekit_config()
+        if not (lk["url"] and lk["api_key"] and lk["api_secret"]):
+            return {"ok": False, "state": "NOT CONFIGURED", "error": "LiveKit credentials not configured."}
+        if not _secure_livekit_url(lk["url"]):
+            return {"ok": False, "state": "INSECURE URL", "error": "Remote LiveKit requires wss://."}
+        try:
+            ttl = max(60, min(int(ttl_sec), 300))
+            devs = _load_devices()
+            dev = devs[device_id]
+            if dev.get("revoked"):
+                return {"ok": False, "error": "Unauthorized or revoked device."}
+            room = dev.get("room")
+            if not room:
+                # Migrate old paired records only on an authenticated request.
+                if room_name:
+                    return {"ok": False, "error": "Request an assigned room without a room name."}
+                room = f"ayat-call-{secrets.token_hex(16)}"
+                dev["room"] = room
+                _save_devices(devs)
+            if not isinstance(room, str) or not room.startswith("ayat-call-"):
+                return {"ok": False, "error": "Invalid assigned room; re-pair device."}
+            if room_name and room_name != room:
+                return {"ok": False, "error": "Requested room is not assigned to this device."}
+            if is_emergency_stopped():
+                return {"ok": False, "error": "Emergency stop is active."}
+            can_publish = is_permitted("mic_enabled")
+            token = _sign_livekit_jwt(lk["api_key"], lk["api_secret"], device_id, room,
+                                      ttl_sec=ttl, can_publish=can_publish)
+        except (OSError, ValueError, KeyError, TypeError, OverflowError):
+            return {"ok": False, "error": "Token request could not be completed safely."}
+    audit_event("livekit_token_issued", {"device_id": device_id, "room": room, "ttl_sec": ttl})
+    return {"ok": True, "url": lk["url"], "room": room, "token": token, "ttl_sec": ttl,
+            "audio_only": True, "can_publish": can_publish}
 
 
 def verify_remote_command(
@@ -288,8 +385,12 @@ def verify_remote_command(
         if not _consume_approval_ticket(approval_ticket, device_id, cmd, payload):
             return {"ok": False, "requires_approval": True, "error": f"Valid server-side approval ticket required for '{cmd}'."}
 
-    audit_event("remote_cmd_authorized", {"device_id": device_id, "command": cmd})
-    return {"ok": True, "device_id": device_id, "command": cmd, "args": payload}
+    with _lock:
+        ok, err = verify_device_identity(device_id, device_secret)
+        if not ok or is_emergency_stopped() or (perm_key and not is_permitted(perm_key)):
+            return {"ok": False, "error": err or "Remote command authorization changed."}
+        audit_event("remote_cmd_authorized", {"device_id": device_id, "command": cmd})
+        return {"ok": True, "device_id": device_id, "command": cmd, "args": payload}
 
 
 def evaluate_proactive_call(
