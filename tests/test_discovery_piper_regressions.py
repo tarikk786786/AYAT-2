@@ -121,6 +121,27 @@ class PiperTests(unittest.TestCase):
         self.assertEqual(self.p.installed(), ["hi_IN-test"])
         self.assertEqual(len(list(self.path.iterdir())), 2)
 
+    def test_prepare_repairs_missing_config(self):
+        (self.path / "hi_IN-test.onnx").write_bytes(b"model")
+        with patch.object(self.p, "download") as download:
+            report = Mock()
+            self.p.prepare({"voice": "hi_IN-test"}, report)
+        download.assert_called_once_with("hi_IN-test")
+        self.assertIsNone(report.call_args_list[0].args[0])
+
+    def test_catalog_retries_after_network_failure(self):
+        httpx = ModuleType("httpx")
+        # Use a tiny context manager to model one failed and one successful request.
+        from unittest.mock import MagicMock
+        httpx.Client = MagicMock()
+        client = httpx.Client.return_value.__enter__.return_value
+        response = Mock()
+        response.json.return_value = {"hi_IN-test": {"language": {"code": "hi_IN"}}}
+        client.get.side_effect = [OSError("offline"), response]
+        with patch.dict(sys.modules, {"httpx": httpx}):
+            self.assertEqual(self.p.catalog(), {})
+            self.assertIn("hi_IN-test", self.p.catalog())
+
     def test_invalid_path(self):
         for name in ("../bad", "..\\bad", "C:bad"):
             with self.assertRaises(ValueError):
