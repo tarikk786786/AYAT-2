@@ -798,6 +798,8 @@ class DashboardServer:
         self._phone_audio_queue: asyncio.Queue    = asyncio.Queue(maxsize=200)
         self._phone_outbound_queue: asyncio.Queue = asyncio.Queue(maxsize=240)
         self._call_clients: set[WebSocket]        = set()
+        self._call_owner: tuple[str, str, int] | None = None
+        self._call_socket: tuple[WebSocket, str, str] | None = None
         self._srv_loop                            = None
         self._uploads_dir                 = UPLOADS_DIR
         # Set by serve() when the port could not be taken, so the UI can say
@@ -875,8 +877,35 @@ class DashboardServer:
     def set_connect_callback(self, fn) -> None:
         self._connect_callback = fn
 
+    def _call_owned(self, token: str, call_id: str | None) -> bool:
+        return bool(call_id and self._call_owner == (call_id, token, self._remote_generation)
+                    and self.remote_allowed(token, self._remote_generation))
+
+    def _call_socket_allowed(self, ws: WebSocket, call_id: str, connection: str) -> bool:
+        from core.call_manager import CALL_MANAGER
+        snap = CALL_MANAGER.snapshot()
+        return (self._call_socket == (ws, call_id, connection)
+                and snap["call_id"] == call_id
+                and CALL_MANAGER.is_active_or_connecting()
+                and self._socket_allowed(ws)
+                and self._call_owned(self._socket_sessions.get(ws, ("", -1))[0], call_id))
+
+    def _call_frame_allowed(self, identity: tuple, *, inbound: bool) -> bool:
+        from core.call_manager import CALL_MANAGER
+        try:
+            call_id, epoch, connection = identity
+            current = self._call_socket
+            snap = CALL_MANAGER.snapshot()
+            if (current is None or current[1:] != (call_id, connection)
+                    or snap["call_id"] != call_id or snap["media_epoch"] != epoch
+                    or not self._call_socket_allowed(current[0], call_id, connection)):
+                return False
+            return CALL_MANAGER.media_allowed(call_id, epoch, inbound=inbound)
+        except (TypeError, ValueError, KeyError):
+            return False
+
     def push_phone_outbound_audio(self, pcm_bytes: bytes) -> None:
-        """Push 24 kHz int16 PCM from AYAT to active phone call (non-blocking)."""
+        """Stamp the outgoing PCM with its call, media epoch and socket lifetime."""
         from core.call_manager import CALL_MANAGER
         if not pcm_bytes or not CALL_MANAGER.can_send_outbound_audio():
             return
@@ -886,17 +915,27 @@ class DashboardServer:
                 AUDIOSOCKET_SERVER.push_outbound_24k(pcm_bytes)
         except Exception:
             pass
-        if not self._call_clients:
+        current = self._call_socket
+        if current is None:
+            return
+        snap = CALL_MANAGER.snapshot()
+        identity = (current[1], snap["media_epoch"], current[2])
+        if not self._call_frame_allowed(identity, inbound=False):
             return
         loop = self._srv_loop
+        captured = time.monotonic()
+        queue = self._phone_outbound_queue
         def _put():
+            if not self._call_frame_allowed(identity, inbound=False):
+                return
+            frame = (pcm_bytes, identity, captured)
             try:
-                self._phone_outbound_queue.put_nowait(pcm_bytes)
+                queue.put_nowait(frame)
             except asyncio.QueueFull:
                 try:
-                    self._phone_outbound_queue.get_nowait()
-                    self._phone_outbound_queue.put_nowait(pcm_bytes)
-                except Exception:
+                    queue.get_nowait()
+                    queue.put_nowait(frame)
+                except (asyncio.QueueEmpty, asyncio.QueueFull):
                     pass
         try:
             running = asyncio.get_running_loop()
@@ -932,13 +971,20 @@ class DashboardServer:
             command.token, command.generation)
 
     def remote_audio_allowed(self, chunk: dict) -> bool:
-        # Asterisk's existing internal bridge does not set dashboard identity.
+        # The existing internal SIP bridge is not a browser session.
         if "_dashboard_session" not in chunk:
             return True
         try:
+            from core.call_manager import CALL_MANAGER
             token, generation = chunk["_dashboard_session"]
-            return self.remote_allowed(token, generation, microphone=True)
-        except (TypeError, ValueError):
+            if not self.remote_allowed(token, generation, microphone=True):
+                return False
+            if "_call_media" in chunk:
+                return self._call_frame_allowed(chunk["_call_media"], inbound=True)
+            # The ordinary dashboard mic must not bypass call mute/hold.
+            return (not CALL_MANAGER.is_active_or_connecting() and
+                    chunk.get("_phone_mic_epoch") == CALL_MANAGER.snapshot()["media_epoch"])
+        except Exception:
             return False
 
     def _queue_remote_command(self, text: str, token: str, generation: int) -> bool:
@@ -952,16 +998,21 @@ class DashboardServer:
             self._wake_callback()
         return True
 
-    def _queue_remote_audio(self, data: bytes, token: str, generation: int) -> bool:
+    def _queue_remote_audio(self, data: bytes, token: str, generation: int, *, call_media: tuple | None = None) -> bool:
         if (not data or len(data) > 32768 or len(data) % 2
                 or not self.remote_allowed(token, generation, microphone=True)):
             return False
+        chunk = {"data": data, "mime_type": "audio/pcm",
+                 "captured_at": time.monotonic(), "_dashboard_session": (token, generation)}
+        if call_media is not None:
+            chunk["_call_media"] = call_media
+        else:
+            from core.call_manager import CALL_MANAGER
+            chunk["_phone_mic_epoch"] = CALL_MANAGER.snapshot()["media_epoch"]
+        if not self.remote_audio_allowed(chunk):
+            return False
         try:
-            self._phone_audio_queue.put_nowait({
-                "data": data, "mime_type": "audio/pcm",
-                "captured_at": time.monotonic(),
-                "_dashboard_session": (token, generation),
-            })
+            self._phone_audio_queue.put_nowait(chunk)
             return True
         except asyncio.QueueFull:
             return False
@@ -970,6 +1021,16 @@ class DashboardServer:
         # Discard queued work conservatively, including for the retained caller.
         # Items already dequeued are rejected by the generation check at dispatch.
         self._remote_generation += 1
+        owner = self._call_owner
+        self._call_owner = None
+        self._call_socket = None
+        if owner is not None:
+            try:
+                from core.call_manager import CALL_MANAGER
+                CALL_MANAGER.hang_up("Dashboard sessions revoked", call_id=owner[0])
+            except Exception:
+                # Even if history storage failed, media authorization is revoked.
+                pass
         for queue in (self._command_queue, self._phone_audio_queue, self._phone_outbound_queue):
             while not queue.empty():
                 try:
@@ -1320,59 +1381,82 @@ class DashboardServer:
             from core.call_manager import CALL_MANAGER
             tok = token.strip()
             generation = self._remote_generation
-            if not self.remote_allowed(tok, generation) or len(self._socket_sessions) >= 16:
+            call_id = CALL_MANAGER.snapshot()["call_id"]
+            if (not self._call_owned(tok, call_id) or self._call_socket is not None
+                    or len(self._socket_sessions) >= 16):
                 await websocket.close(code=4001)
                 return
-            if call_token:
-                ok_ct, _ = CALL_MANAGER.verify_call_token(call_token, consume_nonce=False)
-                if not ok_ct:
-                    await websocket.close(code=4003)
-                    return
+            # Only an unused token for the current call may establish audio.
+            ok_ct, token_call = CALL_MANAGER.verify_call_token(call_token, consume_nonce=False)
+            if not ok_ct or token_call != call_id:
+                await websocket.close(code=4003)
+                return
             self._srv_loop = asyncio.get_running_loop()
             await websocket.accept()
-            if len(self._socket_sessions) >= 16 or not self.remote_allowed(tok, generation):
+            if (not self._call_owned(tok, call_id) or self._call_socket is not None
+                    or CALL_MANAGER.snapshot()["call_id"] != call_id
+                    or len(self._socket_sessions) >= 16):
                 await websocket.close(code=4001)
                 return
+            ok_ct, token_call = CALL_MANAGER.verify_call_token(call_token, consume_nonce=True)
+            if not ok_ct or token_call != call_id:
+                await websocket.close(code=4003)
+                return
+            connection = secrets.token_urlsafe(16)
             self._socket_sessions[websocket] = (tok, generation)
+            self._call_socket = (websocket, call_id, connection)
+            outbound = asyncio.Queue(maxsize=240)
+            self._phone_outbound_queue = outbound
             self._call_clients.add(websocket)
-            CALL_MANAGER.mark_connected()
+            CALL_MANAGER.mark_connected(call_id)
             asyncio.create_task(self.broadcast({"type": "call_state", "data": CALL_MANAGER.snapshot()}))
 
             async def _sender():
-                try:
-                    while True:
-                        pcm = await self._phone_outbound_queue.get()
-                        if not self._socket_allowed(websocket):
-                            break
-                        if CALL_MANAGER.can_send_outbound_audio():
-                            await websocket.send_bytes(pcm)
-                except Exception:
-                    pass
+                while True:
+                    pcm, identity, captured = await outbound.get()
+                    if not self._call_socket_allowed(websocket, call_id, connection):
+                        break
+                    if time.monotonic() - captured <= 0.75 and self._call_frame_allowed(identity, inbound=False):
+                        await websocket.send_bytes(pcm)
 
             send_task = asyncio.create_task(_sender())
             try:
-                while True:
-                    if not self._socket_allowed(websocket):
-                        await websocket.close(code=4001)
-                        break
+                while self._call_socket_allowed(websocket, call_id, connection):
+                    receive_epoch = CALL_MANAGER.snapshot()["media_epoch"]
                     try:
                         data = await asyncio.wait_for(websocket.receive_bytes(), timeout=1.0)
                     except asyncio.TimeoutError:
                         continue
-                    if not self._socket_allowed(websocket):
-                        await websocket.close(code=4001)
+                    if not self._call_socket_allowed(websocket, call_id, connection):
                         break
-                    if CALL_MANAGER.check_audio_frame(data) and CALL_MANAGER.can_accept_audio():
-                        self._queue_remote_audio(data, tok, generation)
+                    snap = CALL_MANAGER.snapshot()
+                    identity = (call_id, receive_epoch, connection)
+                    if snap["media_epoch"] == receive_epoch and CALL_MANAGER.check_audio_frame(data):
+                        self._queue_remote_audio(data, tok, generation, call_media=identity)
+                await websocket.close(code=4001)
             except (WebSocketDisconnect, RuntimeError):
                 pass
             finally:
                 send_task.cancel()
+                await asyncio.gather(send_task, return_exceptions=True)
                 self._socket_sessions.pop(websocket, None)
                 self._call_clients.discard(websocket)
-                if not self._call_clients and CALL_MANAGER.is_active_or_connecting():
-                    CALL_MANAGER.mark_reconnecting()
+                if self._call_socket == (websocket, call_id, connection):
+                    self._call_socket = None
+                    CALL_MANAGER.mark_reconnecting(call_id)
                     asyncio.create_task(self.broadcast({"type": "call_state", "data": CALL_MANAGER.snapshot()}))
+
+        @app.post("/api/call/audio-token")
+        async def call_audio_token_ep(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core.call_manager import CALL_MANAGER
+            tok = req.headers.get("authorization", "").removeprefix("Bearer ").strip()
+            call_id = CALL_MANAGER.snapshot()["call_id"]
+            if not self._call_owned(tok, call_id) or not CALL_MANAGER.is_active_or_connecting():
+                return JSONResponse({"error": "Call media access denied"}, status_code=403)
+            return JSONResponse({"ok": True, "call_token": CALL_MANAGER.issue_call_token(call_id),
+                                 "call_id": call_id})
 
         @app.get("/api/call/state")
         async def call_state_ep(req: Request):
@@ -1385,17 +1469,24 @@ class DashboardServer:
         async def call_start_ep(req: Request):
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            generation = self._remote_generation
+            tok = req.headers.get("authorization", "").removeprefix("Bearer ").strip()
             body = {}
             if req.headers.get("content-type", "").startswith("application/json"):
                 body, err = await _read_bounded_json(req)
                 if err is not None:
                     return err
+            if not self.remote_allowed(tok, generation):
+                return JSONResponse({"error": "Call authorization expired or stopped"}, status_code=403)
             from core.call_manager import CALL_MANAGER
             res = CALL_MANAGER.start_call(
                 direction=str(body.get("direction", "incoming")),
                 reason=str(body.get("reason", "Phone call")),
                 video=bool(body.get("video", False)),
             )
+            if res.get("ok"):
+                self._call_owner = (res["call_id"], tok, generation)
+                self._call_socket = None
             await self.broadcast({"type": "call_state", "data": CALL_MANAGER.snapshot()})
             return JSONResponse(res, status_code=200 if res.get("ok") else 409)
 
@@ -1404,7 +1495,20 @@ class DashboardServer:
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             from core.call_manager import CALL_MANAGER
-            res = CALL_MANAGER.accept_call()
+            tok = req.headers.get("authorization", "").removeprefix("Bearer ").strip()
+            generation = self._remote_generation
+            snap = CALL_MANAGER.snapshot()
+            call_id = snap["call_id"]
+            owner = self._call_owner
+            if (not self.remote_allowed(tok, generation) or not call_id
+                    or (owner is not None and owner[0] == call_id and not self._call_owned(tok, call_id))
+                    or (not self._call_owned(tok, call_id) and
+                        (snap["direction"] != "outgoing" or snap["state"] != "RINGING"))):
+                return JSONResponse({"error": "Call acceptance denied"}, status_code=403)
+            res = CALL_MANAGER.accept_call(call_id)
+            if res.get("ok"):
+                self._call_owner = (call_id, tok, generation)
+                self._call_socket = None
             await self.broadcast({"type": "call_state", "data": CALL_MANAGER.snapshot()})
             return JSONResponse(res)
 
@@ -1413,6 +1517,12 @@ class DashboardServer:
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             from core.call_manager import CALL_MANAGER
+            tok = req.headers.get("authorization", "").removeprefix("Bearer ").strip()
+            call_id = CALL_MANAGER.snapshot()["call_id"]
+            if not self.remote_allowed(tok, self._remote_generation):
+                return JSONResponse({"error": "Call authorization expired or stopped"}, status_code=403)
+            if self._call_owner and self._call_owner[0] == call_id and not self._call_owned(tok, call_id):
+                return JSONResponse({"error": "Call belongs to another dashboard session"}, status_code=403)
             res = CALL_MANAGER.reject_call()
             await self.broadcast({"type": "call_state", "data": CALL_MANAGER.snapshot()})
             return JSONResponse(res)
@@ -1422,6 +1532,12 @@ class DashboardServer:
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             from core.call_manager import CALL_MANAGER
+            tok = req.headers.get("authorization", "").removeprefix("Bearer ").strip()
+            call_id = CALL_MANAGER.snapshot()["call_id"]
+            if not self.remote_allowed(tok, self._remote_generation):
+                return JSONResponse({"error": "Call authorization expired or stopped"}, status_code=403)
+            if self._call_owner and self._call_owner[0] == call_id and not self._call_owned(tok, call_id):
+                return JSONResponse({"error": "Call belongs to another dashboard session"}, status_code=403)
             res = CALL_MANAGER.mute()
             await self.broadcast({"type": "call_state", "data": CALL_MANAGER.snapshot()})
             return JSONResponse(res)
@@ -1431,6 +1547,12 @@ class DashboardServer:
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             from core.call_manager import CALL_MANAGER
+            tok = req.headers.get("authorization", "").removeprefix("Bearer ").strip()
+            call_id = CALL_MANAGER.snapshot()["call_id"]
+            if not self.remote_allowed(tok, self._remote_generation):
+                return JSONResponse({"error": "Call authorization expired or stopped"}, status_code=403)
+            if self._call_owner and self._call_owner[0] == call_id and not self._call_owned(tok, call_id):
+                return JSONResponse({"error": "Call belongs to another dashboard session"}, status_code=403)
             res = CALL_MANAGER.unmute()
             await self.broadcast({"type": "call_state", "data": CALL_MANAGER.snapshot()})
             return JSONResponse(res)
@@ -1440,6 +1562,12 @@ class DashboardServer:
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             from core.call_manager import CALL_MANAGER
+            tok = req.headers.get("authorization", "").removeprefix("Bearer ").strip()
+            call_id = CALL_MANAGER.snapshot()["call_id"]
+            if not self.remote_allowed(tok, self._remote_generation):
+                return JSONResponse({"error": "Call authorization expired or stopped"}, status_code=403)
+            if self._call_owner and self._call_owner[0] == call_id and not self._call_owned(tok, call_id):
+                return JSONResponse({"error": "Call belongs to another dashboard session"}, status_code=403)
             res = CALL_MANAGER.hold()
             await self.broadcast({"type": "call_state", "data": CALL_MANAGER.snapshot()})
             return JSONResponse(res)
@@ -1449,6 +1577,12 @@ class DashboardServer:
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             from core.call_manager import CALL_MANAGER
+            tok = req.headers.get("authorization", "").removeprefix("Bearer ").strip()
+            call_id = CALL_MANAGER.snapshot()["call_id"]
+            if not self.remote_allowed(tok, self._remote_generation):
+                return JSONResponse({"error": "Call authorization expired or stopped"}, status_code=403)
+            if self._call_owner and self._call_owner[0] == call_id and not self._call_owned(tok, call_id):
+                return JSONResponse({"error": "Call belongs to another dashboard session"}, status_code=403)
             res = CALL_MANAGER.resume()
             await self.broadcast({"type": "call_state", "data": CALL_MANAGER.snapshot()})
             return JSONResponse(res)
@@ -1458,6 +1592,12 @@ class DashboardServer:
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             from core.call_manager import CALL_MANAGER
+            tok = req.headers.get("authorization", "").removeprefix("Bearer ").strip()
+            call_id = CALL_MANAGER.snapshot()["call_id"]
+            if not self.remote_allowed(tok, self._remote_generation):
+                return JSONResponse({"error": "Call authorization expired or stopped"}, status_code=403)
+            if self._call_owner and self._call_owner[0] == call_id and not self._call_owned(tok, call_id):
+                return JSONResponse({"error": "Call belongs to another dashboard session"}, status_code=403)
             res = CALL_MANAGER.hang_up()
             await self.broadcast({"type": "call_state", "data": CALL_MANAGER.snapshot()})
             return JSONResponse(res)
