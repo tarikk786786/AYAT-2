@@ -398,7 +398,8 @@ def _gemini_usable() -> bool:
         cfg = load_api_keys()
     except Exception:
         return False
-    return bool(str(cfg.get("gemini_api_key") or "").strip()) and not cfg.get("local_only")
+    from core.model_cost_policy import gemini_owner_attested_free
+    return gemini_owner_attested_free(str(cfg.get("gemini_api_key") or "")) and not cfg.get("local_only")
 
 
 def _load_system_prompt() -> str:
@@ -3097,8 +3098,11 @@ class JarvisLive:
         client being rebuilt on every reconnect.
         """
         if self._engine_caps is None:
+            from core.model_cost_policy import require_gemini_owner_attestation
+            key = _get_api_key()
+            require_gemini_owner_attestation(key)
             client = genai.Client(
-                api_key=_get_api_key(),
+                api_key=key,
                 http_options={"api_version":
                               "v1alpha" if self._enhanced_live else "v1beta"},
             )
@@ -3223,8 +3227,8 @@ class JarvisLive:
                     if not getattr(self, "_no_engine_said", False):
                         self._no_engine_said = True
                         self.ui.write_log(
-                            "SYS: No Gemini key and no local engine set up yet — open ⚙ → "
-                            "ENGINE & PROVIDERS and choose MY OWN SETUP, or add a Gemini key.")
+                            "SYS: No eligible conversation engine — Gemini billing is not owner-attested "
+                            "or no key is configured. Choose a permitted pipeline in ENGINE & PROVIDERS.")
                     self.ui.set_state("SLEEPING")
                     await asyncio.sleep(5)
                     continue
