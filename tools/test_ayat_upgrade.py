@@ -21,8 +21,8 @@ def test_brain_integrity():
     from core.security_hub import verify_brain_integrity
     res = verify_brain_integrity()
     assert res["ok"] is True, f"Brain integrity failed: {res}"
-    assert len(res["files"]) == 6
-    print("PASS  brain integrity (6/6 protected files intact)")
+    assert len(res["files"]) == 12
+    print("PASS  brain integrity (12/12 protected files intact)")
 
 
 def test_security_and_negative():
@@ -191,3 +191,4 @@ if __name__ == "__main__":
     test_diagnostics_and_plugin()
     test_frontend_18_sections()
     print("ALL_AYAT_TESTS_PASSED")
+

@@ -211,6 +211,10 @@ def main():
         # Fail immediately if required fixture dependencies are absent: the
         # individual tests can still be run on a minimal developer install.
         run("-c", "import pandas, openpyxl, PIL.Image, docx, pptx, fastapi, multipart, bs4, requests, google.genai")
+        # Fail before the expensive suite if a reviewed source pin is stale.
+        run("-c", "from core.security_hub import verify_brain_integrity; "
+            "import json, sys; r=verify_brain_integrity(); print(json.dumps(r)); "
+            "sys.exit(0 if r.get('ok') else 1)")
         run("-m", "coverage", "erase")
         run("-m", "coverage", "run", "-m", "pytest", "tests/", "-q")
         run("-m", "coverage", "json", scoped, "-o", str(out / "main.json"))
@@ -248,3 +252,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
