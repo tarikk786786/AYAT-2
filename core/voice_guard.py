@@ -5,8 +5,8 @@ protected brain logic.
 """
 from __future__ import annotations
 
-import hashlib
 import json
+import math
 import threading
 from pathlib import Path
 from typing import Any
@@ -77,47 +77,121 @@ def detect_emotion(text: str) -> str:
     return "neutral"
 
 
+_VOICE_FORMAT = "AYAT_VOICEPRINT_PROTECTED_1"
+_VOICE_KEY = "local_owner_voiceprint_v1"
+_VOICE_LIMIT = 16384
+
+
+def _validate_voiceprint(data):
+    vector = data.get("vector") if isinstance(data, dict) else None
+    if (not isinstance(vector, list) or len(vector) != 32 or
+            any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in vector) or
+            not isinstance(data.get("enrolled"), bool) or not data["enrolled"] or not any(vector)):
+        raise ValueError("Voiceprint is invalid")
+    return data
+
+
+def _protect_voiceprint(data):
+    from core import secretstore
+    raw = json.dumps(_validate_voiceprint(data), allow_nan=False, separators=(",", ":"))
+    payload = secretstore.protect(raw, _VOICE_KEY)
+    if not secretstore.is_protected(payload) or secretstore.reveal(payload, _VOICE_KEY, cache=False) != raw:
+        raise ValueError("Voiceprint encryption unavailable")
+    encoded = json.dumps({"format": _VOICE_FORMAT, "payload": payload}).encode("utf-8")
+    if len(encoded) > _VOICE_LIMIT:
+        raise ValueError("Protected voiceprint too large")
+    return encoded
+
+
+def _read_voiceprint_locked():
+    from core import secretstore
+    from memory.memory_manager import _atomic_bytes
+    with VOICEPRINT_FILE.open("rb") as stream:
+        raw = stream.read(_VOICE_LIMIT + 1)
+    if len(raw) > _VOICE_LIMIT:
+        raise ValueError("Voiceprint too large")
+    data = json.loads(raw)
+    if isinstance(data, dict) and ("format" in data or "payload" in data):
+        if (set(data) != {"format", "payload"} or data["format"] != _VOICE_FORMAT or
+                not secretstore.is_protected(data["payload"])):
+            raise ValueError("Voiceprint envelope invalid")
+        return _validate_voiceprint(json.loads(secretstore.reveal(data["payload"], _VOICE_KEY, cache=False)))
+    data = _validate_voiceprint(data)
+    _atomic_bytes(VOICEPRINT_FILE, _protect_voiceprint(data))
+    return data
+
+
+def _voice_vector(pcm_samples, sample_rate, *, enrollment=False):
+    if type(sample_rate) is not int or not 8000 <= sample_rate <= 192000:
+        raise ValueError("Unsupported voice sample rate")
+    arr = np.asarray(pcm_samples, dtype=np.float32).flatten()
+    minimum = sample_rate if enrollment else sample_rate // 2
+    if arr.size < minimum:
+        raise ValueError("Voice sample too short")
+    arr = arr[:sample_rate]
+    if not np.isfinite(arr).all() or not np.any(arr):
+        raise ValueError("Voice sample is silent or invalid")
+    spec = np.abs(np.fft.rfft(arr))
+    profile = np.array([float(np.mean(b)) for b in np.array_split(spec, 32)], dtype=np.float64)
+    norm = float(np.linalg.norm(profile))
+    if not math.isfinite(norm) or norm <= 0:
+        raise ValueError("Voice sample is invalid")
+    return profile / norm
+
+
 def enroll_owner_voiceprint(pcm_samples: np.ndarray, sample_rate: int = 16000, consent: bool = False) -> dict[str, Any]:
-    """Enroll owner spectral profile only with explicit consent."""
+    """Enroll a protected local spectral profile only with explicit consent."""
     if not consent:
         return {"ok": False, "error": "Explicit owner consent is required for voice enrollment."}
-    arr = np.asarray(pcm_samples, dtype=np.float32).flatten()
-    if arr.size < sample_rate:
-        return {"ok": False, "error": "Need at least 1 second of clear speech to enroll."}
-    spec = np.abs(np.fft.rfft(arr[:sample_rate]))
-    bins = np.array_split(spec, 32)
-    profile = [float(np.mean(b)) for b in bins]
-    norm = float(np.linalg.norm(profile)) or 1.0
-    vec = [round(x / norm, 6) for x in profile]
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    VOICEPRINT_FILE.write_text(json.dumps({"enrolled": True, "vector": vec}, indent=2), encoding="utf-8")
-    audit_event("voiceprint_enrolled", {"dims": len(vec)})
-    return {"ok": True, "dims": len(vec)}
+    try:
+        from memory.memory_manager import _atomic_bytes, _transaction
+        profile = _voice_vector(pcm_samples, sample_rate, enrollment=True)
+        vector = [round(float(v), 6) for v in profile]
+        encoded = _protect_voiceprint({"enrolled": True, "vector": vector})
+        with _transaction(VOICEPRINT_FILE):
+            if VOICEPRINT_FILE.exists():
+                _read_voiceprint_locked()
+            _atomic_bytes(VOICEPRINT_FILE, encoded)
+    except Exception:
+        return {"ok": False, "error": "Voiceprint enrollment failed; existing data preserved."}
+    audit_event("voiceprint_enrolled", {"dims": len(vector)})
+    return {"ok": True, "dims": len(vector)}
 
 
 def verify_owner_voiceprint(pcm_samples: np.ndarray, sample_rate: int = 16000) -> dict[str, Any]:
     if not VOICEPRINT_FILE.exists():
         return {"ok": False, "enrolled": False, "verified": False, "reason": "No owner voiceprint enrolled."}
-    arr = np.asarray(pcm_samples, dtype=np.float32).flatten()
-    if arr.size < sample_rate // 2:
-        return {"ok": False, "enrolled": True, "verified": False, "reason": "Audio sample too short."}
-    stored = json.loads(VOICEPRINT_FILE.read_text(encoding="utf-8")).get("vector", [])
-    spec = np.abs(np.fft.rfft(arr[:min(len(arr), sample_rate)]))
-    bins = np.array_split(spec, 32)
-    prof = np.array([float(np.mean(b)) for b in bins], dtype=np.float32)
-    prof = prof / (np.linalg.norm(prof) or 1.0)
-    ref = np.array(stored, dtype=np.float32)
-    sim = float(np.dot(prof, ref))
-    return {"ok": True, "enrolled": True, "verified": sim >= 0.72, "similarity": round(sim, 3)}
+    try:
+        from memory.memory_manager import _transaction
+        profile = _voice_vector(pcm_samples, sample_rate)
+        with _transaction(VOICEPRINT_FILE):
+            stored = _read_voiceprint_locked()["vector"]
+        ref = np.array(stored, dtype=np.float64)
+        sim = float(np.dot(profile, ref / np.linalg.norm(ref)))
+        if not math.isfinite(sim):
+            raise ValueError("Invalid voiceprint similarity")
+        return {"ok": True, "enrolled": True, "verified": bool(sim >= 0.72), "similarity": round(sim, 3)}
+    except Exception:
+        return {"ok": False, "enrolled": True, "verified": False, "reason": "Voiceprint or sample unavailable."}
 
 
 def get_voice_status() -> dict[str, Any]:
     cfg = get_personality_config()
+    available = False
+    if VOICEPRINT_FILE.exists():
+        try:
+            from memory.memory_manager import _transaction
+            with _transaction(VOICEPRINT_FILE):
+                _read_voiceprint_locked()
+            available = True
+        except Exception:
+            pass
     return {
         "mic_enabled": is_permitted("mic_enabled"),
         "wake_phrase": cfg["wake_phrase"],
         "continuous_mode": cfg["continuous_mode"],
         "owner_enrolled": VOICEPRINT_FILE.exists(),
+        "owner_voiceprint_available": available,
         "personality": cfg,
     }
 

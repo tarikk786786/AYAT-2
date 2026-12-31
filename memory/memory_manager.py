@@ -252,6 +252,20 @@ def snapshot_memory_file(path: Path) -> bytes:
         return _read_bytes(path)
 
 
+def portable_memory_snapshot(path: Path) -> bytes:
+    """Strict snapshot for immediate encryption inside a portable archive.
+
+    Never write the returned plaintext to a separate file or a legacy ZIP.
+    """
+    path = Path(path)
+    with _transaction(path):
+        data = _read_file_locked(path)
+        raw = json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        if len(raw) > _MAX_FILE_BYTES:
+            raise MemoryStoreError("Portable memory exceeds bounded storage size.")
+        return raw
+
+
 def prepare_memory_restore(raw: bytes) -> bytes:
     """Authenticate a backup before touching any destination; migrate legacy in RAM."""
     data, protected = _decode_memory(raw)

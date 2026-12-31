@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Any
 
 from core.paths import data_dir
-from core.archive_crypto import MAGIC, SUFFIX, decrypted_archive, encrypted_writer
+from core.archive_crypto import (MAGIC, PORTABLE_MAGIC, PORTABLE_SUFFIX, SUFFIX,
+                                 decrypted_archive, encrypted_writer)
 from core.security_hub import audit_event, safe_resolve_path
 
 BASE_DIR = data_dir()
@@ -31,6 +32,13 @@ _BACKUP_SOURCES = (
     "memory/long_term.json", "memory/memory.json", "memory/routines.json",
     "memory/life_context.db", "memory/knowledge_index.db", "memory/awareness.db",
     "memory/api_registry.db",
+)
+# Portable recovery intentionally excludes credentials, policy, registry and
+# controller state. Data inside user notes can still be highly sensitive.
+_PORTABLE_SOURCES = (
+    "config/ayat_personality.json", "memory/long_term.json", "memory/memory.json",
+    "memory/routines.json", "memory/life_context.db", "memory/knowledge_index.db",
+    "memory/awareness.db",
 )
 # Historical archives included these, but they are not restorable user state.
 _LEGACY_CODE = {"core/prompt.txt", "core/upgrader.py", "config/brain_hashes.json"}
@@ -64,12 +72,16 @@ def _archive_stream(zf, rel, source, total):
     return total, digest.hexdigest()
 
 
-def create_backup(label: str = "manual", include_api_keys: bool = False) -> dict[str, Any]:
+def create_backup(label: str = "manual", include_api_keys: bool = False, *, passphrase: str | None = None) -> dict[str, Any]:
     """Snapshot SQLite and publish only complete authenticated encrypted archives."""
     with _LOCK:
         ts = time.strftime("%Y%m%d-%H%M%S")
         safe_label = "".join(c for c in label if c.isalnum() or c in "-_")[:24] or "manual"
-        zip_path = BACKUP_DIR / f"ayat-backup-{ts}-{safe_label}-{uuid.uuid4().hex[:8]}{SUFFIX}"
+        portable = passphrase is not None
+        if portable and include_api_keys:
+            return {"ok": False, "error": "Portable recovery cannot export credentials"}
+        prefix, suffix = ("ayat-portable", PORTABLE_SUFFIX) if portable else ("ayat-backup", SUFFIX)
+        zip_path = BACKUP_DIR / f"{prefix}-{ts}-{safe_label}-{uuid.uuid4().hex[:8]}{suffix}"
         manifest = {}
         total = 0
         try:
@@ -77,8 +89,8 @@ def create_backup(label: str = "manual", include_api_keys: bool = False) -> dict
             with tempfile.TemporaryDirectory(prefix=".snapshot-", dir=BACKUP_DIR) as folder:
                 stage = Path(folder)
                 building = stage / "backup.ayatbak"
-                with encrypted_writer(building) as sink, zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                    for index, rel in enumerate((*_BACKUP_SOURCES, *(("config/api_keys.json",) if include_api_keys else ()))):
+                with encrypted_writer(building, passphrase=passphrase) as sink, zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    for index, rel in enumerate(_PORTABLE_SOURCES if portable else (*_BACKUP_SOURCES, *(("config/api_keys.json",) if include_api_keys else ()))):
                         src = safe_resolve_path(BASE_DIR, rel)
                         if not src.is_file():
                             continue
@@ -87,8 +99,9 @@ def create_backup(label: str = "manual", include_api_keys: bool = False) -> dict
                             with io.BytesIO(protected_config_snapshot(src)) as source:
                                 total, manifest[rel] = _archive_stream(zf, rel, source, total)
                         elif rel == "memory/long_term.json":
-                            from memory.memory_manager import snapshot_memory_file
-                            with io.BytesIO(snapshot_memory_file(src)) as source:
+                            from memory.memory_manager import snapshot_memory_file, portable_memory_snapshot
+                            payload = portable_memory_snapshot(src) if portable else snapshot_memory_file(src)
+                            with io.BytesIO(payload) as source:
                                 total, manifest[rel] = _archive_stream(zf, rel, source, total)
                         elif src.suffix == ".db":
                             frozen = stage / f"data-{index}"
@@ -107,7 +120,7 @@ def create_backup(label: str = "manual", include_api_keys: bool = False) -> dict
             return {"ok": False, "error": f"Backup failed: {type(exc).__name__}: {exc}"}
         audit_event("backup_create", {"file": zip_path.name, "count": len(manifest)})
         return {"ok": True, "path": str(zip_path), "name": zip_path.name,
-                "size_kb": round(zip_path.stat().st_size / 1024, 2), "files": list(manifest), "sha256": sha[:16], "authenticated": True}
+                "size_kb": round(zip_path.stat().st_size / 1024, 2), "files": list(manifest), "sha256": sha[:16], "authenticated": True, "portable": portable}
 
 
 def list_backups() -> list[dict[str, Any]]:
@@ -126,22 +139,22 @@ def managed_backup_paths(folder: Path) -> list[Path]:
 
 
 @contextmanager
-def open_backup(path: str | Path):
+def open_backup(path: str | Path, *, passphrase: str | None = None):
     """Internal archive reader: full authentication before exposing the ZIP."""
     path = Path(path)
     with path.open("rb") as f:
-        protected = f.read(len(MAGIC)) == MAGIC
-    if protected:
-        with decrypted_archive(path) as stream, zipfile.ZipFile(stream) as zf:
+        magic = f.read(len(MAGIC))
+    if magic == PORTABLE_MAGIC or (magic == MAGIC and passphrase is None):
+        with decrypted_archive(path, passphrase=passphrase) as stream, zipfile.ZipFile(stream) as zf:
             yield zf, True
-    elif path.suffix.lower() == ".zip":
+    elif path.suffix.lower() == ".zip" and passphrase is None:
         with zipfile.ZipFile(path) as zf:
             yield zf, False
     else:
         raise ValueError("Unknown or damaged protected backup")
 
 
-def _validate(zf: zipfile.ZipFile) -> dict:
+def _validate(zf: zipfile.ZipFile, *, portable: bool = False) -> dict:
     members = zf.infolist()
     names = [m.filename for m in members]
     if len(names) != len(set(n.casefold() for n in names)):
@@ -154,7 +167,7 @@ def _validate(zf: zipfile.ZipFile) -> dict:
     files = manifest.get("files")
     if not isinstance(files, dict) or set(names) != set(files) | {"manifest.json"}:
         raise ValueError("Archive entries do not match manifest")
-    if not set(files).issubset(_ALLOWED):
+    if not set(files).issubset(set(_PORTABLE_SOURCES) if portable else _ALLOWED):
         raise ValueError("Unexpected backup path")
     for rel, expected in files.items():
         with zf.open(rel) as f:
@@ -163,16 +176,16 @@ def _validate(zf: zipfile.ZipFile) -> dict:
     return files
 
 
-def validate_backup(zip_path: str | Path) -> dict[str, Any]:
+def validate_backup(zip_path: str | Path, *, passphrase: str | None = None) -> dict[str, Any]:
     try:
-        with open_backup(zip_path) as (zf, authenticated):
-            files = _validate(zf)
-        return {"ok": True, "files": list(files), "authenticated": authenticated}
+        with open_backup(zip_path, passphrase=passphrase) as (zf, authenticated):
+            files = _validate(zf, portable=passphrase is not None)
+        return {"ok": True, "files": list(files), "authenticated": authenticated, "portable": passphrase is not None}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
 
 
-def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False, allow_legacy: bool = False) -> dict[str, Any]:
+def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False, allow_legacy: bool = False, passphrase: str | None = None) -> dict[str, Any]:
     """Authenticate, preflight and restore declared data; never restore code.
 
     SQLite files are restored via its backup API instead of replacing a live DB.
@@ -184,8 +197,10 @@ def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False, allo
         restored = []
         writing = False
         try:
-            with open_backup(zip_path) as (zf, authenticated):
-                files = _validate(zf)
+            with open_backup(zip_path, passphrase=passphrase) as (zf, authenticated):
+                files = _validate(zf, portable=passphrase is not None)
+                if passphrase is not None and include_api_keys:
+                    raise ValueError("Portable recovery cannot restore credentials")
                 if not authenticated and not allow_legacy:
                     raise ValueError("Legacy ZIP is unauthenticated; explicit trusted-source restore required")
                 skipped = sorted(set(files) & (_LEGACY_CODE | {"config/permissions.json"} |
