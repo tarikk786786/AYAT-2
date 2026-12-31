@@ -27,6 +27,7 @@ from typing import Any
 import httpx
 
 from core.security_hub import audit_event
+from core.model_cost_policy import allows_generation, free_request_options
 from core.voice_guard import build_personality_context
 
 from core.paths import data_dir
@@ -93,7 +94,7 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "label": "OpenRouter",
         "env_keys": ("OPENROUTER_API_KEYS", "OPENROUTER_API_KEY"),
         "base_url": "https://openrouter.ai/api/v1",
-        "default_model": "meta-llama/llama-3.3-70b-instruct:free",
+        "default_model": "openrouter/free",
         "free_or_local": True,
         "caps": ("vision", "coding", "reasoning", "automation"),
     },
@@ -254,7 +255,8 @@ def get_brain_dashboard() -> dict[str, Any]:
             "configured": configured,
             "key_count": len(keys),
             "default_model": configured_omniroute_model() if pid == "omniroute" else meta["default_model"],
-            "free_or_local": meta["free_or_local"],
+            "free_or_local": _generation_cost_allowed(pid, meta["default_model"]),
+            "generation_cost_policy": "FREE_ROUTE" if _generation_cost_allowed(pid, meta["default_model"]) else "UNVERIFIED_BLOCKED",
             "caps": list(meta["caps"]),
             "stats": stats.get(pid, {}),
         })
@@ -317,6 +319,17 @@ def _shared_system_prompt() -> str:
     )
 
 
+def _generation_cost_allowed(provider_id: str, model: str = "") -> bool:
+    """A configured key or loopback router does not prove a zero-cost route.
+
+    Only the documented OpenRouter free route is admitted here. Other
+    providers remain discoverable, but require independently verified
+    billing controls before they may generate through MultiBrain.
+    """
+    return (provider_id == "openrouter" and
+            allows_generation(PROVIDERS[provider_id]["base_url"], model))
+
+
 def select_provider_chain(task_type: str = "reasoning") -> list[str]:
     order = TASK_ROUTING.get(task_type, TASK_ROUTING["reasoning"])
     now = time.monotonic()
@@ -324,15 +337,10 @@ def select_provider_chain(task_type: str = "reasoning") -> list[str]:
     for pid in order:
         if _cooldowns.get(pid, 0.0) > now:
             continue
-        # Do not silently select paid-only connectors or probe a local model
-        # that the user has not requested. Explicit provider preference remains
-        # available for existing installations.
-        if not PROVIDERS[pid].get("free_or_local"):
+        # Static availability and a key do not establish zero-cost billing.
+        if not _generation_cost_allowed(pid, PROVIDERS[pid]["default_model"]):
             continue
-        if pid == "ollama":
-            if task_type == "offline":
-                usable.append(pid)
-        elif _get_keys(pid):
+        if _get_keys(pid):
             usable.append(pid)
     return usable
 
@@ -391,9 +399,9 @@ def chat_with_fallback(
     excluded = set(excluded_providers or ()) | active_set
 
     chain = [p for p in select_provider_chain(task_type) if p != "sarvam" and p not in excluded]
-    if router_model and "omniroute" not in excluded and _cooldowns.get("omniroute", 0) <= time.monotonic():
+    if router_model and _generation_cost_allowed("omniroute", router_model) and "omniroute" not in excluded and _cooldowns.get("omniroute", 0) <= time.monotonic():
         chain.insert(0, "omniroute")
-    if preferred and preferred in PROVIDERS and preferred not in excluded and preferred != "sarvam" and (preferred != "omniroute" or router_model):
+    if preferred and preferred in PROVIDERS and preferred not in excluded and _generation_cost_allowed(preferred, PROVIDERS[preferred]["default_model"]):
         if _cooldowns.get(preferred, 0) <= time.monotonic() and (_next_key(preferred) or preferred == "ollama"):
             chain = [preferred] + [p for p in chain if p != preferred]
     if images:
@@ -404,7 +412,7 @@ def chat_with_fallback(
         emit("FAILED", "No usable AI provider configured")
         return {"ok": False, "error": (
             "No usable configured image provider; image was not analyzed." if images else
-            "No configured AI providers available (all excluded or unavailable).")}
+            "No eligible zero-cost AI route configured or available.")}
     if images and len(images) > 4:
         emit("FAILED", "Image count exceeds limit")
         return {"ok": False, "error": "At most four images per request; no partial analysis performed."}
@@ -417,6 +425,9 @@ def chat_with_fallback(
         if is_emergency_stopped():
             emit("INTERRUPTED", "Emergency stop active")
             return {"ok": False, "error": "Emergency stop active"}
+        if not _generation_cost_allowed(pid, router_model if pid == "omniroute" else PROVIDERS[pid]["default_model"]):
+            errors.append(f"{pid}: zero-cost eligibility unverified")
+            continue
         if attempts >= max_attempts or time.monotonic() >= deadline:
             errors.append("bounded budget/deadline reached")
             break
@@ -465,6 +476,9 @@ def chat_with_fallback(
 
             meta = PROVIDERS[pid]
             key = _next_key(pid)
+            if not key:
+                errors.append(f"{pid}: no credential configured")
+                continue
             headers = {"Content-Type": "application/json"}
             if key:
                 headers["Authorization"] = f"Bearer {key}"
@@ -491,6 +505,7 @@ def chat_with_fallback(
                     {"role": "user", "content": user_content},
                 ],
                 "temperature": 0.6,
+                **free_request_options(),
             }
             try:
                 if httpx.Client is _orig_httpx_client:
@@ -682,6 +697,8 @@ def omniroute_chat(
         return {"ok": False, "error": "Emergency stop active"}
     if not isinstance(model, str) or not _ROUTABLE_MODEL_RE.fullmatch(model):
         return {"ok": False, "error": "Invalid OmniRoute model ID."}
+    if not _generation_cost_allowed("omniroute", model):
+        return {"ok": False, "status": "BLOCKED", "error": "OmniRoute upstream billing controls are unverified; no generation sent."}
     try:
         p, key = _omniroute_config(port, client_key)
     except ValueError as exc:
