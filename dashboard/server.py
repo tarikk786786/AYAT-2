@@ -725,8 +725,9 @@ class DashboardServer:
         self._token_keys: dict[str, str]  = {}   # auth_token → session_key
         self._aes_cache:  dict[str, bytes]= {}   # session_key → AES bytes
         self._clients: set[WebSocket]     = set()
+        self._client_tokens: dict[WebSocket, str] = {}
         self._history: list[dict]         = []
-        self._command_queue               = asyncio.Queue()
+        self._command_queue               = asyncio.Queue(maxsize=128)
         self._wake_callback               = None
         self._connect_callback            = None
         self._pending_keys: dict[str, float] = {}
@@ -872,10 +873,18 @@ class DashboardServer:
         dead: set[WebSocket] = set()
         for ws in list(self._clients):
             try:
+                tok = self._client_tokens.get(ws)
+                issued = self._tokens.get(tok) if tok else None
+                if issued is None or time.time() - issued > _TOKEN_TTL_SECONDS:
+                    dead.add(ws)
+                    await ws.close(code=4001)
+                    continue
                 await ws.send_json(msg)
             except Exception:
                 dead.add(ws)
         self._clients -= dead
+        for ws in dead:
+            self._client_tokens.pop(ws, None)
 
     # ── FastAPI app ───────────────────────────────────────────────────────
 
@@ -899,6 +908,21 @@ class DashboardServer:
         def _auth(req: Request) -> bool:
             return _valid(req.headers.get("authorization", "")
                           .removeprefix("Bearer ").strip())
+
+        def _blocked() -> bool:
+            try:
+                from core.security_hub import tool_execution_blocked
+                return tool_execution_blocked()
+            except Exception:
+                return True
+
+        def _clear_ingress() -> None:
+            for queue in (self._command_queue, self._phone_audio_queue, self._phone_outbound_queue):
+                while True:
+                    try:
+                        queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        break
 
         _controller_epoch = 0
         _max_json_bytes = 64 * 1024
@@ -1105,11 +1129,13 @@ class DashboardServer:
         async def command(req: Request):
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            if _blocked():
+                return JSONResponse({"error": "Emergency stop active"}, status_code=409)
             epoch_at_admission = _controller_epoch
             body, err = await _read_bounded_json(req)
             if err is not None:
                 return err
-            if _controller_epoch != epoch_at_admission:
+            if _controller_epoch != epoch_at_admission or _blocked() or not _auth(req):
                 return JSONResponse({"error": "Controller state changed during request"}, status_code=409)
             token = req.headers.get("authorization", "").removeprefix("Bearer ").strip()
             enc = body.get("enc", "")
@@ -1122,7 +1148,10 @@ class DashboardServer:
             else:
                 text = (body.get("text") or "").strip()
             if text:
-                await self._command_queue.put(text)
+                try:
+                    self._command_queue.put_nowait(text)
+                except asyncio.QueueFull:
+                    return JSONResponse({"error": "Command queue full"}, status_code=429)
                 if self._wake_callback:
                     self._wake_callback()
             return JSONResponse({"ok": True})
@@ -1131,6 +1160,8 @@ class DashboardServer:
         async def wake_ep(req: Request):
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            if _blocked():
+                return JSONResponse({"error": "Emergency stop active"}, status_code=409)
             if self._wake_callback:
                 self._wake_callback()
             return JSONResponse({"ok": True})
@@ -1143,6 +1174,9 @@ class DashboardServer:
             if not _valid(tok):
                 await websocket.close(code=4001)
                 return
+            if _blocked():
+                await websocket.close(code=4003)
+                return
             self._srv_loop = asyncio.get_running_loop()
             await websocket.accept()
             asyncio.create_task(self.broadcast(
@@ -1151,6 +1185,9 @@ class DashboardServer:
             try:
                 while True:
                     data = await websocket.receive_bytes()
+                    if not _valid(tok) or _blocked():
+                        await websocket.close(code=4003)
+                        break
                     try:
                         self._phone_audio_queue.put_nowait(
                             {"data": data, "mime_type": "audio/pcm"}
@@ -1178,6 +1215,9 @@ class DashboardServer:
                 if not ok_ct:
                     await websocket.close(code=4003)
                     return
+            if _blocked():
+                await websocket.close(code=4003)
+                return
             self._srv_loop = asyncio.get_running_loop()
             await websocket.accept()
             self._call_clients.add(websocket)
@@ -1188,6 +1228,8 @@ class DashboardServer:
                 try:
                     while True:
                         pcm = await self._phone_outbound_queue.get()
+                        if not _valid(tok) or _blocked():
+                            break
                         if CALL_MANAGER.can_send_outbound_audio():
                             await websocket.send_bytes(pcm)
                 except Exception:
@@ -1197,8 +1239,8 @@ class DashboardServer:
             try:
                 while True:
                     data = await websocket.receive_bytes()
-                    if not _valid(tok):
-                        await websocket.close(code=4001)
+                    if not _valid(tok) or _blocked():
+                        await websocket.close(code=4003)
                         break
                     if not CALL_MANAGER.check_audio_frame(data):
                         continue
@@ -1310,6 +1352,7 @@ class DashboardServer:
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             _controller_epoch += 1
+            _clear_ingress()
             from core.device_status_v1 import DEVICE_STATUS_HUB
             DEVICE_STATUS_HUB.clear_all("emergency_stop")
             from core.call_manager import CALL_MANAGER
@@ -1324,6 +1367,7 @@ class DashboardServer:
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             _controller_epoch += 1
+            _clear_ingress()
             from core.device_status_v1 import DEVICE_STATUS_HUB
             from core.security_hub import trigger_emergency_stop
             revoked = DEVICE_STATUS_HUB.clear_all("controller_stop")
@@ -1602,6 +1646,7 @@ class DashboardServer:
                 return
             await websocket.accept()
             self._clients.add(websocket)
+            self._client_tokens[websocket] = tok
             for entry in self._history[-50:]:
                 try:
                     await websocket.send_json(entry)
@@ -1610,17 +1655,32 @@ class DashboardServer:
             try:
                 while True:
                     data = await websocket.receive_json()
-                    if data.get("type") == "command":
-                        enc = data.get("enc", "")
-                        t   = self._decrypt(tok, enc) if enc else (data.get("text") or "").strip()
-                        if t:
-                            await self._command_queue.put(t)
-                            if self._wake_callback:
-                                self._wake_callback()
+                    if not _valid(tok):
+                        await websocket.close(code=4001)
+                        break
+                    if not isinstance(data, dict) or data.get("type") != "command":
+                        continue
+                    if _blocked():
+                        await websocket.send_json({"type": "error", "text": "Emergency stop active"})
+                        continue
+                    enc, plain = data.get("enc", ""), data.get("text", "")
+                    if not isinstance(enc, str) or not isinstance(plain, str) or len(enc) + len(plain) > 65536:
+                        await websocket.send_json({"type": "error", "text": "Invalid command"})
+                        continue
+                    t = self._decrypt(tok, enc) if enc else plain.strip()
+                    if t:
+                        try:
+                            self._command_queue.put_nowait(t)
+                        except asyncio.QueueFull:
+                            await websocket.send_json({"type": "error", "text": "Command queue full"})
+                            continue
+                        if self._wake_callback:
+                            self._wake_callback()
             except WebSocketDisconnect:
                 pass
             finally:
                 self._clients.discard(websocket)
+                self._client_tokens.pop(websocket, None)
 
         return app
 
