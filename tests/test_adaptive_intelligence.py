@@ -51,7 +51,7 @@ class AdaptiveIntelligenceTests(unittest.TestCase):
             self.assertNotIn("deepseek", chain)
             self.assertNotIn("aimlapi", chain)
             self.assertNotIn("ollama", chain)
-            self.assertEqual(mb.select_provider_chain("offline"), ["ollama"])
+            self.assertEqual(mb.select_provider_chain("offline"), [])
 
     def test_text_only_route_cannot_answer_image(self):
         with patch.object(mb, "select_provider_chain", return_value=["gemini", "ollama"]), \
