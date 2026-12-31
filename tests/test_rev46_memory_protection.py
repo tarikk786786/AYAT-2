@@ -1,4 +1,5 @@
 """Actual protected memory codec, migration, cooperative process lock and backup tests."""
+import base64
 import hashlib
 import json
 import os
@@ -52,8 +53,12 @@ class MemoryProtectionTests(unittest.TestCase):
     def test_tampered_ciphertext_cannot_be_overwritten(self):
         memory.remember("old", "private")
         obj = json.loads(self.path.read_bytes())
-        payload = obj["payload"]
-        obj["payload"] = payload[:12] + ("A" if payload[12] != "A" else "B") + payload[13:]
+        prefix, encoded = obj["payload"].split(":", 1)
+        # DPAPI has a metadata header that is not necessarily integrity-checked.
+        # Alter the trailing authenticated bytes, not the version/header.
+        data = bytearray(base64.b64decode(encoded, validate=True))
+        data[-1] ^= 1
+        obj["payload"] = prefix + ":" + base64.b64encode(data).decode("ascii")
         raw = json.dumps(obj).encode()
         self.path.write_bytes(raw)
         with self.assertRaises(RuntimeError):
