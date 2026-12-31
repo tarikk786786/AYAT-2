@@ -12,6 +12,7 @@ Two things it deliberately does NOT install:
   * anything for the avatar — the holographic head renders in software on the
     PyQt6 and numpy already listed here. No GPU, no OpenGL, no extra packages.
 """
+import argparse
 import platform
 import subprocess
 import sys
@@ -26,7 +27,7 @@ MAX_PY = (3, 13)        # highest version this is actually tested on
 
 def _run(label: str, args: list[str]) -> None:
     print(f"\n▶ {label}")
-    subprocess.run(args, check=True)
+    subprocess.run(args, check=True, cwd=HERE)
 
 
 def _check_python() -> None:
@@ -47,7 +48,7 @@ def _check_python() -> None:
               f"{MAX_PY[0]}.{MAX_PY[1]} and run setup with that.")
         return
     if v < MIN_PY:
-        print(f"\n❌ Python {v[0]}.{v[1]} detected — MARK LIV needs at "
+        print(f"\n❌ Python {v[0]}.{v[1]} detected — AYAT needs at "
               f"least Python {MIN_PY[0]}.{MIN_PY[1]}.")
         print("   Install a supported version and run setup with it, e.g.:")
         print(f"     py -{MIN_PY[0]}.{MIN_PY[1]} setup.py        (Windows)")
@@ -67,13 +68,17 @@ def _check_assets() -> None:
 
 
 def main() -> None:
-    print(f"⚙  MARK LIV setup — detected OS: {OS or 'unknown'}, "
+    parser = argparse.ArgumentParser(description="AYAT lightweight setup")
+    parser.add_argument("--with-browsers", action="store_true",
+                        help="Download Playwright Chromium and Firefox (optional)")
+    options = parser.parse_args()
+    print(f"⚙  AYAT setup — detected OS: {OS or 'unknown'}, "
           f"Python {sys.version_info[0]}.{sys.version_info[1]}")
     _check_python()
 
     # requirements.txt filters OS-specific extras by itself via pip markers.
     _run("Installing Python dependencies (OS-specific extras auto-filtered)…",
-         [sys.executable, "-m", "pip", "install", "-r", "requirements.txt"])
+         [sys.executable, "-m", "pip", "install", "-r", str(HERE / "requirements.txt")])
 
     # Chromium covers Chrome/Edge/Opera/Brave/Vivaldi; Firefox for Firefox.
     # (Safari automation additionally needs: python -m playwright install webkit)
@@ -81,13 +86,15 @@ def main() -> None:
     # network or a flaky connection can refuse, and everything except browser
     # automation works without them. Failing the whole install there would send
     # a user away from a working app.
-    try:
-        _run("Installing Playwright browsers (chromium + firefox)…",
-             [sys.executable, "-m", "playwright", "install", "chromium", "firefox"])
-    except (subprocess.CalledProcessError, FileNotFoundError) as e:
-        print(f"\n⚠️  Playwright browsers were not installed ({e}).")
-        print("    Everything except browser automation works. Retry later with:")
-        print(f'    {sys.executable} -m playwright install chromium firefox')
+    if options.with_browsers:
+        try:
+            _run("Installing Playwright browsers (chromium + firefox)…",
+                 [sys.executable, "-m", "playwright", "install", "chromium", "firefox"])
+        except (subprocess.CalledProcessError, FileNotFoundError) as e:
+            print(f"\nBrowser installation did not complete ({e}).")
+            print("Retry with setup.py --with-browsers.")
+    else:
+        print("\nBrowser binaries skipped. Enable later with setup.py --with-browsers.")
 
     _check_assets()
 
@@ -121,7 +128,7 @@ def main() -> None:
 
     print("\n✅ Setup complete!")
     print("   1) Launch it:  python main.py")
-    print("   2) Paste your free Gemini API key when the setup screen appears.")
+    print("   2) Configure an approved zero-cost provider; verify model pricing and quotas.")
     print("   3) (Optional) Enable 'Hey Jarvis' from ⚙ → WAKE WORD.")
 
 
