@@ -47,7 +47,7 @@ def get_personality_config() -> dict[str, Any]:
 def update_personality_config(**kwargs: Any) -> dict[str, Any]:
     """Validated, atomic update routed through core.settings_service (never discards kokoro_voice/tts_speed)."""
     cfg = update_settings(kwargs, path=PERSONALITY_FILE, strict=False)
-    audit_event("personality_update", {k: v for k, v in kwargs.items() if k in SETTINGS_SCHEMA})
+    audit_event("personality_update", {"changed": sorted(k for k in kwargs if k in SETTINGS_SCHEMA)})
     return cfg
 
 

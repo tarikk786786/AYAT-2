@@ -101,3 +101,7 @@ memory/.long_term.json.lock
 config/.owner_voiceprint.json.lock
 config/.owner_voiceprint.json.*.tmp
 *.ayatportable
+
+# Persistent protected personality settings transaction lock and staging.
+config/.ayat_personality.json.lock
+config/.ayat_personality.json.*.tmp

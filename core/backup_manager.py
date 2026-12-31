@@ -98,6 +98,10 @@ def create_backup(label: str = "manual", include_api_keys: bool = False, *, pass
                             from memory.config_manager import protected_config_snapshot
                             with io.BytesIO(protected_config_snapshot(src)) as source:
                                 total, manifest[rel] = _archive_stream(zf, rel, source, total)
+                        elif rel == "config/ayat_personality.json":
+                            from core.protected_profile import snapshot
+                            with io.BytesIO(snapshot(src, portable=portable)) as source:
+                                total, manifest[rel] = _archive_stream(zf, rel, source, total)
                         elif rel == "memory/long_term.json":
                             from memory.memory_manager import snapshot_memory_file, portable_memory_snapshot
                             payload = portable_memory_snapshot(src) if portable else snapshot_memory_file(src)
@@ -185,6 +189,32 @@ def validate_backup(zip_path: str | Path, *, passphrase: str | None = None) -> d
         return {"ok": False, "error": str(exc)}
 
 
+_PROTECTED_RECOVERY_FILES = {"memory/long_term.json", "config/ayat_personality.json"}
+
+
+def _install_protected(rel, dst, data, expected_sha):
+    if rel == "memory/long_term.json":
+        from memory.memory_manager import restore_memory_file
+        restore_memory_file(dst, data, expected_sha=expected_sha)
+    else:
+        from core.protected_profile import install
+        install(dst, data, expected_sha=expected_sha)
+
+
+def _rollback_protected(rel, dst, old_bytes, installed_sha):
+    """Undo only our own unchanged install, never a newer concurrent update."""
+    if old_bytes is not None:
+        _install_protected(rel, dst, old_bytes, installed_sha)
+        return
+    from memory.memory_manager import _transaction, _read_bytes
+    if rel == "config/ayat_personality.json":
+        from core.protected_profile import _read_bytes
+    with _transaction(dst):
+        if hashlib.sha256(_read_bytes(dst)).hexdigest() != installed_sha:
+            raise ValueError("Protected file changed after restore; rollback refused")
+        dst.unlink()
+
+
 def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False, allow_legacy: bool = False, passphrase: str | None = None) -> dict[str, Any]:
     """Authenticate, preflight and restore declared data; never restore code.
 
@@ -196,6 +226,7 @@ def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False, allo
         prior_path = None
         restored = []
         writing = False
+        protected_changes = []
         try:
             with open_backup(zip_path, passphrase=passphrase) as (zf, authenticated):
                 files = _validate(zf, portable=passphrase is not None)
@@ -211,17 +242,22 @@ def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False, allo
                     if zf.getinfo("config/api_keys.json").file_size > 8 * 1024 * 1024:
                         raise ValueError("Settings archive entry is too large")
                     config_data = validate_config_restore(zf.read("config/api_keys.json"))
-                memory_data = None
+                protected_data = {}
                 if "memory/long_term.json" in files:
                     from memory.memory_manager import prepare_memory_restore, _MAX_FILE_BYTES
                     if zf.getinfo("memory/long_term.json").file_size > _MAX_FILE_BYTES:
                         raise ValueError("Memory archive entry is too large")
-                    memory_data = prepare_memory_restore(zf.read("memory/long_term.json"))
+                    protected_data["memory/long_term.json"] = prepare_memory_restore(zf.read("memory/long_term.json"))
+                if "config/ayat_personality.json" in files:
+                    from core.protected_profile import prepare_restore, MAX_FILE
+                    if zf.getinfo("config/ayat_personality.json").file_size > MAX_FILE:
+                        raise ValueError("Personal profile archive entry is too large")
+                    protected_data["config/ayat_personality.json"] = prepare_restore(zf.read("config/ayat_personality.json"))
                 BACKUP_DIR.mkdir(parents=True, exist_ok=True)
                 with tempfile.TemporaryDirectory(prefix=".restore-", dir=BACKUP_DIR) as folder:
                     staged = {}
                     for i, rel in enumerate(files):
-                        if rel in skipped or rel in {"memory/long_term.json", "config/api_keys.json"}:
+                        if rel in skipped or rel in _PROTECTED_RECOVERY_FILES or rel == "config/api_keys.json":
                             continue
                         dst = safe_resolve_path(BASE_DIR, rel)
                         temp = Path(folder) / f"item-{i}"
@@ -242,18 +278,20 @@ def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False, allo
                     if not prior.get("ok"):
                         return {"ok": False, "error": "Pre-restore snapshot failed"}
                     prior_path = prior["path"]
-                    if memory_data is not None:
-                        from memory.memory_manager import restore_memory_file
+                    if protected_data:
                         with open_backup(prior_path) as (previous, protected):
                             if not protected:
                                 raise ValueError("Pre-restore snapshot must be authenticated")
                             previous_files = _validate(previous)
-                        restore_memory_file(safe_resolve_path(BASE_DIR, "memory/long_term.json"), memory_data,
-                                            expected_sha=previous_files.get("memory/long_term.json"))
-                        writing = True
-                        restored.append("memory/long_term.json")
+                            old_data = {rel: previous.read(rel) if rel in previous_files else None
+                                        for rel in protected_data}
+                        for rel, data in protected_data.items():
+                            dst = safe_resolve_path(BASE_DIR, rel)
+                            _install_protected(rel, dst, data, previous_files.get(rel))
+                            protected_changes.append((rel, dst, old_data[rel], hashlib.sha256(data).hexdigest()))
+                            restored.append(rel)
                     for rel in files:
-                        if rel in skipped or rel == "memory/long_term.json":
+                        if rel in skipped or rel in _PROTECTED_RECOVERY_FILES:
                             continue
                         if rel == "config/api_keys.json" and config_data is not None:
                             from memory.config_manager import restore_config_snapshot
@@ -276,10 +314,20 @@ def restore_backup(zip_path: str | Path, *, include_api_keys: bool = False, allo
                 return {"ok": True, "verified": True, "authenticated": authenticated, "restored": restored, "skipped": skipped,
                         "pre_restore_backup": prior_path}
         except Exception as exc:
+            rolled_back, rollback_conflicts = [], []
+            for rel, dst, old, installed_sha in reversed(protected_changes):
+                try:
+                    _rollback_protected(rel, dst, old, installed_sha)
+                    rolled_back.append(rel)
+                    restored.remove(rel)
+                except Exception:
+                    rollback_conflicts.append(rel)
+            partial = writing or bool(rollback_conflicts)
             return {"ok": False, "verified": False, "error": str(exc), "restored": restored,
-                    "pre_restore_backup": prior_path, "may_be_partial": writing,
+                    "pre_restore_backup": prior_path, "may_be_partial": partial,
+                    "rolled_back": rolled_back, "rollback_conflicts": rollback_conflicts,
                     "note": ("Restore may be partial; use the pre-restore snapshot to recover."
-                             if writing else "No destination writes were completed.")}
+                             if partial else "No destination writes remain from this restore.")}
 
 
 def create_encrypted_recovery(

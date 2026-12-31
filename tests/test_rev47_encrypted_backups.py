@@ -9,7 +9,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from core import archive_crypto as crypto, backup_manager as backups, oskey, secretstore
+from core import archive_crypto as crypto, backup_manager as backups, oskey, secretstore, protected_profile
 
 
 class EncryptedBackupTests(unittest.TestCase):
@@ -51,7 +51,9 @@ class EncryptedBackupTests(unittest.TestCase):
         self.assertTrue(backups.validate_backup(archive)["authenticated"])
         with backups.open_backup(archive) as (zf, protected):
             self.assertTrue(protected)
-            self.assertIn(b"fixture private information", zf.read("config/ayat_personality.json"))
+            profile, encrypted = protected_profile.decode(zf.read("config/ayat_personality.json"))
+            self.assertTrue(encrypted)
+            self.assertEqual(profile["private"], "fixture private information")
             self.assertIn(b"fixture database secret", zf.read("memory/life_context.db"))
         self.profile.write_text('{"private":"modified"}')
         with sqlite3.connect(db) as conn:
@@ -60,7 +62,7 @@ class EncryptedBackupTests(unittest.TestCase):
         restored = backups.restore_backup(archive)
         self.assertTrue(restored["ok"], restored)
         self.assertTrue(restored["authenticated"])
-        self.assertIn("fixture private information", self.profile.read_text())
+        self.assertEqual(protected_profile.read(self.profile)["private"], "fixture private information")
         with sqlite3.connect(db) as conn:
             self.assertEqual(conn.execute("SELECT v FROM fixture").fetchone()[0], "fixture database secret")
         conn.close()
@@ -87,10 +89,12 @@ class EncryptedBackupTests(unittest.TestCase):
             self.assertFalse(backups.create_backup()["ok"])
         self.assertFalse(list(self.dest.iterdir()))
         archive = self.make_backup()
+        before = self.profile.read_bytes()
         with patch.object(secretstore, "reveal", return_value=""):
             self.assertFalse(backups.validate_backup(archive)["ok"])
             self.assertFalse(backups.restore_backup(archive)["ok"])
-        self.assertIn("fixture private information", self.profile.read_text())
+        self.assertEqual(self.profile.read_bytes(), before)
+        self.assertEqual(protected_profile.read(self.profile)["private"], "fixture private information")
 
     def test_legacy_requires_explicit_trusted_source_restore(self):
         path = self.root / "legacy.zip"
@@ -107,7 +111,8 @@ class EncryptedBackupTests(unittest.TestCase):
         restored = backups.restore_backup(path, allow_legacy=True)
         self.assertTrue(restored["ok"], restored)
         self.assertFalse(restored["authenticated"])
-        self.assertEqual(self.profile.read_bytes(), old)
+        self.assertNotIn(b"old fixture", self.profile.read_bytes())
+        self.assertEqual(protected_profile.read(self.profile), json.loads(old))
         path.rename(self.root / "legacy.ayatbak")
         self.assertFalse(backups.validate_backup(self.root / "legacy.ayatbak")["ok"])
 
