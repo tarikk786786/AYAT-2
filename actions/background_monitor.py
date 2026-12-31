@@ -4,10 +4,9 @@ Checks DDG news once per day per topic; alerts JARVIS when a new headline appear
 No crypto, no finance, no uninvited tracking.
 """
 import hashlib
-import json
+import copy
 import re
 from datetime import datetime
-from pathlib import Path
 
 
 # ── Blocked categories (never monitor regardless of what user says) ────────────
@@ -42,16 +41,19 @@ def _load() -> dict:
     data = load_memory().get("monitors", {})
     return data if isinstance(data, dict) else {}
 
-def _save(monitors: dict) -> None:
-    from memory.memory_manager import load_memory, MEMORY_PATH, _lock
-    memory = load_memory()
-    memory["monitors"] = monitors
-    with _lock:
-        MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-        MEMORY_PATH.write_text(
-            json.dumps(memory, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+def _save(monitors: dict, previous: dict) -> None:
+    from memory.memory_manager import mutate_memory, MemoryStoreError
+    changed = {key for key in set(monitors) | set(previous) if monitors.get(key) != previous.get(key)}
+    def apply(memory):
+        current = memory.setdefault("monitors", {})
+        if not isinstance(current, dict) or any(current.get(key) != previous.get(key) for key in changed):
+            raise MemoryStoreError("Monitored topics changed; refresh and retry.")
+        for key in changed:
+            if key in monitors:
+                current[key] = monitors[key]
+            else:
+                current.pop(key, None)
+    mutate_memory(apply)
 
 
 # ── Public API ─────────────────────────────────────────────────────────────────
@@ -63,6 +65,7 @@ def add_monitor(topic: str) -> str:
     if _is_blocked(topic):
         return "I don't monitor crypto or financial topics."
     monitors = _load()
+    previous = copy.deepcopy(monitors)
     slug = _slug(topic)
     if slug in monitors:
         return f"Already monitoring: {monitors[slug]['topic']}"
@@ -72,7 +75,7 @@ def add_monitor(topic: str) -> str:
         "last_check": "",
         "last_hash":  "",
     }
-    _save(monitors)
+    _save(monitors, previous)
     print(f"[Monitor] ➕ Added: {topic}")
     return f"Now monitoring: {topic}"
 
@@ -80,17 +83,18 @@ def add_monitor(topic: str) -> str:
 def remove_monitor(topic: str) -> str:
     topic = topic.strip().lower()
     monitors = _load()
+    previous = copy.deepcopy(monitors)
     # exact slug match first
     slug = _slug(topic)
     if slug in monitors:
         label = monitors.pop(slug)["topic"]
-        _save(monitors)
+        _save(monitors, previous)
         return f"Stopped monitoring: {label}"
     # partial match fallback
     for key, val in list(monitors.items()):
         if topic in val.get("topic", "").lower():
             label = monitors.pop(key)["topic"]
-            _save(monitors)
+            _save(monitors, previous)
             return f"Stopped monitoring: {label}"
     return f"Not found in monitored topics: {topic}"
 
@@ -107,6 +111,7 @@ def check_all() -> list[str]:
     from actions.web_search import _ddg_news
 
     monitors = _load()
+    previous = copy.deepcopy(monitors)
     if not monitors:
         return []
 
@@ -154,6 +159,6 @@ def check_all() -> list[str]:
             print(f"[Monitor] ⚠️ Check failed for '{topic}': {e}")
 
     if changed:
-        _save(monitors)
+        _save(monitors, previous)
 
     return alerts
