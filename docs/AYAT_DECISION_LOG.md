@@ -56,6 +56,9 @@ Audit branch tips read-only; the canonical main has never included much of the R
 ### 2027-01-01 — durable tasks and speech recovery
 Recover task effects, storage, research and tools together; fail closed when a prior effect is uncheckpointed instead of automatically repeating it. Verify the exact 12-source inventory from Rev52; preserve ten historical hashes and reconcile only reviewed current main.py/core/gemini.py. Restore bounded STT/voice output and permission revocation without adopting the conflicting free-routing or remote session path. Link the candidate verifier to the same complete source inventory. This is local consistency, not signed code or a real Windows executable.
 
+### 2027-01-01 — reconcile test contracts after zero-cost admission
+Do not re-enable unverified cloud providers just to satisfy historical test assumptions. Exercise permitted OpenRouter request bounds, malformed responses and rate limits without paid fallback, test loopback transport separately from real admission, and use an exact dummy-key fingerprint for Gemini Live positive-path tests. Assert negative paths avoid network/client creation. Preserve the latest recovered 12-file manifest and verify Stop rechecks in the real dashboard relay; no new production routing changes or lowered coverage floors.
+
 ### 2027-01-01 — Windows foundation and LiveKit room isolation
 Recover exact historical Win32 and audio-device failure boundaries and refuse candidate publication without the actual executable. Restore LiveKit per-device rooms, TLS and token scope; merge authenticated device revocation into present dashboard without wholesale replacement of its current ingress policy. Existing issued tokens remain subject to server expiry, not instantaneous disconnection; remote session/transport and Asterisk media isolation still require separate reconciliation. No live provider or real Windows test asserted.
 

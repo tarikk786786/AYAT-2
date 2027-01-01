@@ -114,7 +114,7 @@ def test_opt_in_router_is_in_real_fallback_and_events_are_metadata_only(config):
                                  "provider_omniroute_api_key": "test-router-credential"})
     with patch("core.security_hub.is_emergency_stopped", return_value=False), \
          patch.object(mb, "select_provider_chain", return_value=[]), \
-         patch.object(mb, "_generation_cost_allowed", return_value=True), \
+         patch.object(mb, "_generation_cost_allowed", side_effect=lambda pid, model: pid == "omniroute"), \
          patch.object(mb, "omniroute_chat", return_value={"ok": True, "provider": "omniroute", "text": "hi"} ) as chat:
         result = mb.chat_with_fallback("private prompt")
         assert result["ok"] and result["model"] == "free/model"
@@ -128,6 +128,7 @@ def test_opt_in_router_is_in_real_fallback_and_events_are_metadata_only(config):
     assert any(e["state"] == "COMPLETED" for e in events)
     assert "private prompt" not in str(events)
     assert "test-router-credential" not in str(events)
+
     with patch.object(mb, "select_provider_chain", return_value=[]), patch.object(mb, "omniroute_chat") as chat:
         assert not mb.chat_with_fallback("unverified router")["ok"]
         chat.assert_not_called()
@@ -149,18 +150,40 @@ def test_router_is_not_enabled_by_key_alone_and_error_is_bounded(config):
 
 
 def test_recursion_guard_survives_second_turn(config):
+    from core import multi_brain as mb
+    from unittest.mock import Mock
+
+    def nested(*args, **kwargs):
+        assert not mb.chat_with_fallback("nested", preferred="openrouter")["ok"]
+        response = Mock(status_code=200)
+        response.json.return_value = {"choices": [{"message": {"content": "answer"}}]}
+        return response
+
+    with patch("core.security_hub.is_emergency_stopped", return_value=False), \
+         patch.object(mb, "select_provider_chain", return_value=["openrouter"]), \
+         patch.object(mb, "_next_key", return_value="test-router-credential"), \
+         patch.object(mb, "_cooldowns", {}), \
+         patch.object(mb, "_record_stat"), \
+         patch("httpx.Client") as client:
+        post = client.return_value.__enter__.return_value.post
+        post.side_effect = nested
+        for _ in range(2):
+            assert mb.chat_with_fallback("turn")["ok"]
+        assert post.call_count == 2
+
+
+def test_synthetic_gemini_recursion_guard(config):
     from core import multi_brain as mb, gemini
     def nested(*args, **kwargs):
         assert not mb.chat_with_fallback("nested", preferred="gemini")["ok"]
         return "answer"
     with patch("core.security_hub.is_emergency_stopped", return_value=False), \
          patch.object(mb, "select_provider_chain", return_value=["gemini"]), \
-         patch.object(mb, "_generation_cost_allowed", return_value=True),  \
+         patch.object(mb, "_generation_cost_allowed", side_effect=lambda pid, model: pid == "gemini"), \
          patch.object(mb, "_next_key", return_value="test-gemini-credential"), \
          patch.object(gemini, "text", side_effect=nested):
         for _ in range(2):
             assert mb.chat_with_fallback("turn")["ok"]
-
 
 def test_female_voice_default_and_male_rejection():
     from core.tts import create_tts_player, pick_indian_female_edge_voice

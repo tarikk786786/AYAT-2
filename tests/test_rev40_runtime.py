@@ -141,12 +141,18 @@ def test_news_local_then_cache_then_fallback(runtime_module, monkeypatch):
     fallback.assert_called_with("Balasore Odisha local news today")
 
 
-@pytest.mark.parametrize("config,usable", [({},False),({"gemini_api_key":"  "},False),({"gemini_api_key":"test"},True),({"gemini_api_key":"test","local_only":True},False)])
-def test_live_usable(runtime_module,monkeypatch,config,usable):
-    monkeypatch.setattr(cm,"load_api_keys",lambda:config)
+@pytest.mark.parametrize("config,attested,usable", [
+    ({}, False, False), ({"gemini_api_key": "  "}, False, False),
+    ({"gemini_api_key": "test"}, False, False),
+    ({"gemini_api_key": "test"}, True, True),
+    ({"gemini_api_key": "other"}, True, False),
+    ({"gemini_api_key": "test", "local_only": True}, True, False),
+])
+def test_live_usable(runtime_module,monkeypatch,config,attested,usable):
     monkeypatch.delenv("AYAT_GEMINI_FREE_KEY_SHA256", raising=False)
-    assert not runtime_module._gemini_usable()
-    monkeypatch.setenv("AYAT_GEMINI_FREE_KEY_SHA256", hashlib.sha256(b"test").hexdigest())
+    if attested:
+        monkeypatch.setenv("AYAT_GEMINI_FREE_KEY_SHA256", hashlib.sha256(b"test").hexdigest())
+    monkeypatch.setattr(cm,"load_api_keys",lambda:config)
     assert runtime_module._gemini_usable() is usable
 
 
@@ -568,11 +574,53 @@ async def test_session_context_closes_and_clears_engine(live,runtime_module,monk
         client=Mock(return_value=NS(aio=NS(live=NS(connect=connect))))
         monkeypatch.setattr(m.genai,"Client",client)
         monkeypatch.setattr(m,"_get_api_key",lambda:"fixture-key")
-        monkeypatch.setenv("AYAT_GEMINI_FREE_KEY_SHA256", hashlib.sha256(b"fixture-key").hexdigest())
         monkeypatch.setattr(m,"get_voice",lambda:"Aoede")
+        monkeypatch.delenv("AYAT_GEMINI_FREE_KEY_SHA256", raising=False)
+        with pytest.raises(RuntimeError, match="billing unverified"):
+            async with live._open_session("fixture-model", "cfg"):
+                pytest.fail("unattested session opened")
+        client.assert_not_called()
+        monkeypatch.setenv("AYAT_GEMINI_FREE_KEY_SHA256", hashlib.sha256(b"fixture-key").hexdigest())
         async with live._open_session("fixture-model","cfg") as session:assert session is fixture
         assert trace==[{"model":"fixture-model","config":"cfg"},"closed"]
         client.assert_called_once_with(api_key="fixture-key",http_options={"api_version":"v1alpha"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stop_check,expected", [(1, False), (2, False), (3, False), (None, True)])
+async def test_remote_dashboard_rechecks_stop_before_dispatch(live, monkeypatch, stop_check, expected):
+    # A real relay coroutine consuming a disposable command, not a real device.
+    drained = asyncio.Event()
+    reads = 0
+    checks = 0
+
+    async def get():
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            return "fixture command"
+        drained.set()
+        await asyncio.Event().wait()
+
+    def blocked():
+        nonlocal checks
+        checks += 1
+        return stop_check is not None and checks >= stop_check
+
+    live._dashboard = NS(_command_queue=NS(get=get))
+    live.session = NS(send_client_content=AsyncMock())
+    monkeypatch.setattr(security_hub, "tool_execution_blocked", blocked)
+    task = asyncio.create_task(live._process_dashboard_commands())
+    try:
+        await asyncio.wait_for(drained.wait(), 2)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    if expected:
+        live.session.send_client_content.assert_awaited_once_with(
+            turns={"role": "user", "parts": [{"text": "fixture command"}]}, turn_complete=True)
+    else:
+        live.session.send_client_content.assert_not_awaited()
 
 
 @pytest.mark.asyncio

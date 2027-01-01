@@ -9,12 +9,58 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx
+import pytest
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
 
 
-def test_multibrain_malformed_json_and_429_failover():
+@pytest.mark.parametrize("status,bad_json", [(429, False), (200, True)])
+def test_multibrain_malformed_json_and_429_failover(status, bad_json):
+    from core import multi_brain as mb
+
+    class _BadResp:
+        def __init__(self, status_code: int, bad_json: bool = False, text: str = ""):
+            self.status_code = status_code
+            self._bad = bad_json
+            self._text = text
+
+        def json(self):
+            if self._bad:
+                raise ValueError("malformed json")
+            return {"choices": [{"message": {"content": self._text}}]}
+
+    calls: list[str] = []
+
+    class _FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def post(self, url, **kw):
+            calls.append(url)
+            assert url == "https://openrouter.ai/api/v1/chat/completions"
+            assert set(kw["json"]["provider"]["max_price"].values()) == {0}
+            return _BadResp(status, bad_json=bad_json)
+
+    with (
+        patch.object(mb, "select_provider_chain", return_value=["deepseek", "openrouter", "nvidia"]),
+        patch.object(mb, "_next_key", return_value="test-key"),
+        patch.object(mb, "_cooldowns", {}),
+        patch.object(mb, "_record_stat"),
+        patch("httpx.Client", _FakeClient),
+    ):
+        res = mb.chat_with_fallback("hello test", task_type="reasoning", use_cache=False)
+    assert res["ok"] is False
+    assert "failed" in res["error"].lower()
+    assert len(calls) == 1
+    assert any("429" in e if status == 429 else "ValueError" in e for e in res["details"])
+    assert sum("zero-cost eligibility unverified" in e for e in res["details"]) == 2
+
+
+def test_synthetic_multi_provider_transport_failover():
     from core import multi_brain as mb
 
     class _BadResp:
@@ -50,6 +96,7 @@ def test_multibrain_malformed_json_and_429_failover():
         patch.object(mb, "_generation_cost_allowed", return_value=True),  # synthetic transport only
         patch.object(mb, "_cooldowns", {}),
         patch.object(mb, "_next_key", return_value="test-key"),
+        patch.object(mb, "_record_stat"),
         patch("httpx.Client", _FakeClient),
     ):
         res = mb.chat_with_fallback("hello test", task_type="reasoning", use_cache=False)
@@ -57,17 +104,6 @@ def test_multibrain_malformed_json_and_429_failover():
     assert res["provider"] == "nvidia"
     assert res["text"] == "Fallback ok!"
     assert len(calls) == 3
-    # Without the fixture-only admission override, malformed free-route output
-    # must fail closed rather than reach paid fallback providers.
-    calls.clear()
-    with (
-        patch.object(mb, "select_provider_chain", return_value=["deepseek", "openrouter", "nvidia"]),
-        patch.object(mb, "_next_key", return_value="test-key"),
-        patch("httpx.Client", _FakeClient),
-    ):
-        result = mb.chat_with_fallback("fixture", use_cache=False)
-    assert not result["ok"]
-    assert len(calls) == 1 and "openrouter.ai" in calls[0]
 
 
 def test_multibrain_network_unavailable_bounded():
