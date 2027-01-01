@@ -1,0 +1,11 @@
+{
+  "dependencies": {
+    "esbuild": "0.25.12",
+    "globe.gl": "2.46.2",
+    "maplibre-gl": "5.9.0",
+    "three": "0.180.0"
+  },
+  "scripts": {
+    "build": "esbuild world.js --bundle --minify --loader:.jpg=dataurl --outdir=build && node bundle.mjs"
+  }
+}

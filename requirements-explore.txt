@@ -1,0 +1,4 @@
+# Optional local adapters. Install only when using Explore.
+langgraph==1.3.6
+livekit==1.4.0
+PyQt6-WebEngine==6.140.1

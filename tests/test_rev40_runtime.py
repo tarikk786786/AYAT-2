@@ -187,14 +187,17 @@ def test_wake_state_manual_and_disabled(runtime_module,live,monkeypatch):
     saved.assert_called_with(False)
 
 
-def test_detector_failure_keeps_listening(runtime_module,live,monkeypatch):
+def test_detector_failure_requires_manual_wake(runtime_module,live,monkeypatch):
     monkeypatch.setattr(runtime_module,"wake_is_ready",lambda:True)
     monkeypatch.setattr(runtime_module,"save_wake_word_enabled",Mock())
     detector=Mock(ready=False);detector.start.return_value=False
     monkeypatch.setattr(runtime_module,"WakeWordDetector",Mock(return_value=detector))
-    assert live._ui_wake_toggle(True)=="enabled" and live._awake
+    assert live._ui_wake_toggle(True)=="enabled" and not live._awake
+    live.ui.set_state.assert_called_with("SLEEPING")
     detector.start.assert_called_once()
-    assert "could not start" in live.ui.write_log.call_args.args[0]
+    assert any("could not start" in c.args[0] for c in live.ui.write_log.call_args_list)
+    live._ui_wake_manual()
+    assert live._awake
 
 
 @pytest.mark.parametrize("attribute,value",[("session",None),("_loop",None),("_awake",False),("_rx_deadline",42),("_receiving_turn",True),("_is_speaking",True)])

@@ -256,11 +256,9 @@ class NativeLiveWorkbench(QWidget):
                 EVENT_BUS.emit("FAILED", source="omniroute", category="Errors", error=str(res.get("error") or "unavailable"))
             else:
                 EVENT_BUS.emit("COMPLETED", source="omniroute", category="Updates", message=f"Discovered {len(res.get('models') or [])} models")
+            from core.native_activity import get_native_activity_snapshot
             self._snapshot_ready.emit({
-                "primary_app": "python-pyqt6-native",
-                "brain_integrity_ok": True,
-                "emergency_stopped": False,
-                "pack_count": 14,
+                **get_native_activity_snapshot(),
                 "provider_health": get_provider_health_snapshot(),
                 "omniroute_discovery": {"ok": bool(res.get("ok")), "count": len(res.get("models") or []), "error": res.get("error")},
             })

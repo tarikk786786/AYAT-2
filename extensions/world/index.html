@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:; style-src file: 'unsafe-inline'; img-src data: blob: https://gibs.earthdata.nasa.gov https://tilecache.rainviewer.com; worker-src blob:; connect-src https://api.rainviewer.com https://tilecache.rainviewer.com https://gibs.earthdata.nasa.gov data: blob:">
+<title>AYAT · Earth</title>
+<link rel="stylesheet" href="build/world.css">
+<style>
+body{margin:0;background:#10171c;color:#e6f1f3;font:15px system-ui;display:grid;grid-template-rows:auto 1fr auto;height:100vh}
+nav,footer{padding:12px;display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+b{letter-spacing:.12em;color:#95dec9}button,input{font:inherit;padding:7px;border-radius:6px;border:1px solid #46565f;background:#18282e;color:inherit}
+input[type=number]{width:86px}button:enabled{cursor:pointer}button:disabled{opacity:.45}
+main{position:relative;min-height:0}main div#surface{position:absolute;inset:0}
+footer{font-size:13px}#notice{flex:1;min-width:220px}small{color:#c5d2d9}
+</style>
+<nav><b>AYAT / EARTH</b><button id="globe">Earth</button><button id="map">Satellite</button>
+<label>Lat <input id="lat" type="number" min="-85" max="85" step="any" value="21.49"></label>
+<label>Lon <input id="lon" type="number" min="-180" max="180" step="any" value="86.93"></label>
+<button id="go">Locate</button><button id="radar">Load radar</button></nav>
+<main><div id="surface"></div></main>
+<footer><span id="notice" role="status"></span><button disabled id="play">Play</button><input disabled aria-label="Observation time" id="frame" type="range" min="0"><small>NASA GIBS · Radar by RainViewer</small></footer>
+<script src="build/world.js"></script></html>

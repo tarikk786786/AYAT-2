@@ -94,7 +94,7 @@ HIDDEN_IMPORTS = [
 
 # Only public runtime source and assets from the selected commit enter the build.
 # Never include the working copy's configuration, caches or ignored plugin files.
-PUBLIC_FILES = ("main.py", "ui.py", "LICENSE", "config/__init__.py",
+PUBLIC_FILES = ("extensions/world/earth.sha256", "main.py", "ui.py", "LICENSE", "config/__init__.py",
                 "config/ayat.ico", "config/ayat_icon.png", "config/brain_hashes.json",
                 "memory/__init__.py", "memory/config_manager.py", "memory/memory_manager.py")
 PRIVATE_NAMES = frozenset({"api_keys.json", "long_term.json", "owner_voiceprint.json", "hey_ayat_template.npz",
@@ -189,6 +189,23 @@ def build_candidate(installer: list[str], source: Path, commit: str) -> int:
         ip = source / "config" / icon_name
         if ip.exists():
             cmd.extend(["--add-data", f"{ip};config"])
+
+    # A separate explicit build step prepares this one asset. Never include
+    # node_modules or a developer's other output in a release.
+    if os.environ.get("AYAT_BUILD_EXPLORE") == "1":
+        earth = ROOT / "extensions/world/build/earth.html"
+        expected = (source / "extensions/world/earth.sha256").read_text().strip()
+        payload = earth.read_bytes() if earth.is_file() and not earth.is_symlink() else b""
+        if not payload or hashlib.sha256(payload).hexdigest() != expected:
+            raise ValueError("Missing or unreviewed Earth bundle. Run npm ci and npm run build in extensions/world.")
+        target = source / "extensions/world/build"
+        target.mkdir(exist_ok=True)
+        (target / "earth.html").write_bytes(payload)
+        cmd.extend(["--add-data", f"{target / 'earth.html'};extensions/world/build"])
+        for package in ("langgraph", "livekit.rtc", "PyQt6.QtWebEngineWidgets"):
+            if importlib.util.find_spec(package) is None:
+                raise RuntimeError(f"Missing Explore package: {package}")
+            cmd.extend(["--collect-all", package])
 
     for mod in EXCLUDES:
         cmd.extend(["--exclude-module", mod])

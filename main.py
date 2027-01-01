@@ -929,7 +929,10 @@ class JarvisLive:
             detector.reset()        # nothing heard before sleeping may wake it again
         self.set_speaking(False)
         self.ui.set_state("SLEEPING")
-        self.ui.write_log(f"SYS: Sleeping — {reason}. Say 'Hey AYAT' to wake me.")
+        if reason == "wake detector unavailable":
+            self.ui.write_log("SYS: Sleeping. Use the manual wake button.")
+        else:
+            self.ui.write_log(f"SYS: Sleeping — {reason}. Say 'Hey AYAT' to wake me.")
 
     async def _run_sleep_watch(self) -> None:
         """Auto-sleep after the configured silence window (wake-word mode only)."""
@@ -959,7 +962,8 @@ class JarvisLive:
             save_wake_word_enabled(True)
             if not self._ensure_wake_detector():
                 self.ui.write_log("SYS: Wake word is on, but the detector could not start — "
-                                  "listening normally.")
+                                  "use manual wake.")
+                self.sleep(reason="wake detector unavailable")
                 return "enabled"
             self.sleep(reason="wake word enabled")
             return "enabled"
@@ -2102,7 +2106,35 @@ class JarvisLive:
                 )
             ), timeout=5.0)
 
+    async def _supervise_microphone(self):
+        if sd is None:
+            self.ui.write_log("SYS: Local microphone unavailable (PortAudio could not load); text and phone remain available.")
+            return
+        while True:
+            self._duplex = None
+            try:
+                from memory.config_manager import load_api_keys
+                if await asyncio.to_thread(lambda: load_api_keys().get("webrtc_audio") is True):
+                    from core.webrtc_audio import Duplex
+                    self._duplex = await asyncio.to_thread(Duplex)
+                    self.ui.write_log("SYS: WebRTC echo and noise processing enabled.")
+            except Exception as exc:
+                self.ui.write_log(f"SYS: WebRTC unavailable ({type(exc).__name__}). Using EchoGuard.")
+            try:
+                await self._listen_audio()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                if hasattr(self.ui, "set_state"):
+                    self.ui.set_state("SLEEPING")
+                self.ui.write_log(f"SYS: Microphone lost ({type(exc).__name__}). Reconnecting...")
+            finally:
+                self._duplex = None
+            await asyncio.sleep(1.0)
+
     async def _listen_audio(self):
+        last_frame = 0.0
+        dsp = getattr(self, "_duplex", None)
         if sd is None:
             self.ui.write_log("SYS: Local microphone unavailable (PortAudio could not load); text and phone remain available.")
             return
@@ -2118,6 +2150,8 @@ class JarvisLive:
             nonlocal capture_blocked
             if not capture_blocked:
                 capture_blocked = True
+                if dsp is not None:
+                    dsp.clear()
                 engine = getattr(self, "_engine", None)
                 if engine is not None:
                     loop.call_soon_threadsafe(engine.discard_microphone)
@@ -2144,12 +2178,14 @@ class JarvisLive:
         def callback(indata, frames, time_info, status):
             # Locked (core/inputlock): this computer's microphone is not
             # listened to at all - not even for the wake word.
-            nonlocal barge_pending, capture_blocked
+            nonlocal barge_pending, capture_blocked, last_frame, dsp
+            last_frame = time.monotonic()
             if inputlock.held() or self.ui.muted:
                 barge_frames.clear()
                 revoke_capture()
                 return
             if self._phone_active:
+                revoke_capture()
                 barge_frames.clear()
                 return
             # ── Wake-word gate ───────────────────────────────────────────────
@@ -2169,15 +2205,27 @@ class JarvisLive:
                 barge_frames.clear()
                 revoke_capture()
                 return
-            capture_blocked = False
             if self._ptt_enabled and not self._ptt_held:
+                if dsp is not None:
+                    dsp.clear()
                 barge_frames.clear()
                 return
             if self._wake_enabled and not self._awake:
+                revoke_capture()
                 det = self._wake_detector
                 if det is not None:
                     det.feed(indata)
                 return
+            capture_blocked = False
+            if dsp is not None and self._duplex is None:
+                dsp = None
+            if dsp is not None:
+                try:
+                    indata = dsp.capture(indata)
+                except Exception:
+                    self._duplex = dsp = None
+                    loop.call_soon_threadsafe(self.ui.write_log, "SYS: WebRTC capture failed. Using EchoGuard.")
+                    return
             with self._speaking_lock:
                 jarvis_speaking = self._is_speaking
 
@@ -2267,16 +2315,23 @@ class JarvisLive:
 
             try:
                 await asyncio.to_thread(_mic_stream.start)
-                print("[AYAT] 🎤 Mic stream open")
+                opened = time.monotonic()
+                announced = False
                 while True:
-                    await asyncio.sleep(0.1)
+                    await asyncio.sleep(0.25)
+                    if not _mic_stream.active or time.monotonic() - (last_frame or opened) > 3:
+                        raise RuntimeError("Microphone stream stalled")
+                    if last_frame and not announced:
+                        announced = True
+                        self.ui.write_log("SYS: Microphone frames received.")
+                        if self._awake and not self.ui.muted and not capture_blocked and not self._is_speaking:
+                            self.ui.set_state("LISTENING")
             finally:
                 await asyncio.to_thread(_mic_stream.close)
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            print(f"[AYAT] ⚠️ Mic recover: {e}")
-            await asyncio.sleep(1.0)
+            raise RuntimeError("Microphone stream ended") from e
 
     def _discard_pending_vision(self) -> None:
         close_preview = self._vision_cam_active or self._vision_close_pending
@@ -2672,6 +2727,13 @@ class JarvisLive:
                         stream = await asyncio.to_thread(_try_open_speaker)
                     if stream is not None:
                         try:
+                            processor = getattr(self, "_duplex", None)
+                            if processor is not None:
+                                try:
+                                    processor.playback(bytes(batch))
+                                except Exception:
+                                    self._duplex = None
+                                    self.ui.write_log("SYS: WebRTC reference failed. Reconnect voice to reset.")
                             await asyncio.to_thread(stream.write, bytes(batch))
                         except (RuntimeError, asyncio.CancelledError):
                             raise
@@ -3347,12 +3409,6 @@ class JarvisLive:
                     # network, the server rotating the connection — used to put an
                     # assistant the user was talking to back to sleep mid-sentence.
                     #
-                    # And never asleep with nothing listening. When the detector
-                    # could not start (the package missing for the Python this
-                    # launch used, a model that will not load), the assistant used
-                    # to sleep for good and only a button could wake it — which
-                    # reads exactly as "the wake word stopped working after a
-                    # restart". It stays awake now and says why.
                     first_connect = not getattr(self, "_connected_once", False)
                     self._connected_once = True
                     wake_ok = False
@@ -3361,15 +3417,16 @@ class JarvisLive:
                         wake_ok = await asyncio.to_thread(self._ensure_wake_detector)
                         if not wake_ok:
                             self.ui.write_log(
-                                "SYS: Wake word could not start — listening normally instead. "
+                                "SYS: Wake word could not start — use manual wake. "
                                 "Turn WAKE WORD off and on in CONTROLS to set it up again.")
-                    if self._wake_enabled and wake_ok and (first_connect or not self._awake):
+                    if self._wake_enabled and (not wake_ok or first_connect or not self._awake):
                         self._awake = False
                         self.ui.set_state("SLEEPING")
-                        self.ui.write_log("SYS: AYAT online (Made by TARIK) — sleeping. Say 'Hey AYAT' to wake me.")
+                        if wake_ok:
+                            self.ui.write_log("SYS: Sleeping. Say Hey AYAT to wake me.")
                     else:
                         self._awake = True
-                        self.ui.set_state("LISTENING")
+                        self.ui.write_log("SYS: Waiting for microphone frames.")
                         self.ui.write_log("SYS: AYAT online (Made by TARIK).")
 
                     if first_connect:
@@ -3408,7 +3465,7 @@ class JarvisLive:
                     tg.create_task(self._watch_reconnect())
                     tg.create_task(self._watch_stall())
                     tg.create_task(self._send_realtime())
-                    tg.create_task(self._listen_audio())
+                    tg.create_task(self._supervise_microphone())
                     tg.create_task(self._receive_audio())
                     tg.create_task(self._play_audio())
                     tg.create_task(self._run_system_monitor())

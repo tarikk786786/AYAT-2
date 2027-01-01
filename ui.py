@@ -100,6 +100,9 @@ def _apply_ui_scale() -> None:
 class JarvisUI:
     def __init__(self, face_path: str, size=None):
         _apply_ui_scale()
+        if not QApplication.instance():
+            from PyQt6.QtCore import QCoreApplication, Qt as QtAttr
+            QCoreApplication.setAttribute(QtAttr.ApplicationAttribute.AA_ShareOpenGLContexts)
         self._app = QApplication.instance() or QApplication(sys.argv)
         self._app.setStyle("Fusion")
         self._win = MainWindow(face_path)

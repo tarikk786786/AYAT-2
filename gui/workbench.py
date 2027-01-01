@@ -104,7 +104,13 @@ class NativePreviewPane(QWidget):
         root.setSpacing(7)
         title = QLabel("Browser preview")
         title.setFont(px_font(16))
-        root.addWidget(title)
+        header = QHBoxLayout()
+        header.addWidget(title, 1)
+        tools = QPushButton("Explore")
+        tools.setStyleSheet(btn_css("dim", align="center"))
+        tools.clicked.connect(self.open_extensions)
+        header.addWidget(tools)
+        root.addLayout(header)
         self._image = QLabel("No browser frame captured\nEnter a local browser tab ID, then Capture.")
         self._image.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._image.setWordWrap(True)
@@ -137,6 +143,12 @@ class NativePreviewPane(QWidget):
         self._status.setFont(px_font(11))
         root.addWidget(self._status)
         self._result.connect(self._finish)
+
+    def open_extensions(self):
+        from gui.extension_panel import ExtensionPanel
+        dialog = ExtensionPanel(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     @staticmethod
     def permitted():
