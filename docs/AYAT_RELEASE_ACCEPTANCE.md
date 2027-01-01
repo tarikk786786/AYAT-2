@@ -15,6 +15,8 @@ Scope: Windows-first AYAT-2, zero mandatory paid services, existing frontend, no
 
 - [x] Kokoro runtime no longer silently upgrades packages or clears offline settings; core Hindi Kokoro choices are limited to female presets.
 
+- [x] Core Edge/Kokoro utterance cancellation, queue-failure recovery, playback serialization and stale-audio checks: 11 new deterministic regressions and seven existing voice/cost tests passed together on Python 3.12 Linux. A native inference that does not return may outlive the consumer but cannot overlap a new inference on the same engine. Physical barge-in and the separate streaming provider path remain unverified.
+
 ## Gemini Live: owner-attested free project
 A key by itself does not establish the account's billing tier. Only after confirming in Google AI Studio/Cloud Billing that the exact key's project has no billing account, paid tier or prepaid credits, launch from PowerShell with a key fingerprint (the key is typed privately, not printed):
 
@@ -48,6 +50,7 @@ py -3.12 -m unittest discover -s tests -p test_release_safety_regressions.py -v
 py -3.12 -m unittest discover -s tests -p test_dashboard_ingress_regressions.py -v
 py -3.12 -m unittest discover -s tests -p test_model_cost_policy.py -v
 py -3.12 -m unittest discover -s tests -p test_gemini_voice_safety.py -v
+py -3.12 -m unittest discover -s tests -p test_tts_cancellation_regressions.py -v
 ```
 
 These tests do not start AYAT or verify Windows packaging. The full test suite and Windows executable remain pending. Canonical development branch is main; do not publish a production release until the relevant acceptance gates have evidence.

@@ -84,17 +84,66 @@ def _compress_silence(
     return np.concatenate(out) if out else arr
 
 
-def _play_np(samples, sample_rate: int) -> None:
+class SpeechInterrupted(RuntimeError):
+    """An utterance was cancelled before completion."""
+
+
+_audio_lock = threading.Lock()
+_playback_lock = threading.Lock()
+_active_audio: threading.Event | None = None
+
+
+def _check_cancel(cancel: threading.Event) -> None:
+    from core.security_hub import is_emergency_stopped
+    if cancel.is_set() or is_emergency_stopped():
+        cancel.set()
+        raise SpeechInterrupted("Speech stopped by owner.")
+
+
+def _stop_audio(cancel: threading.Event | None = None) -> None:
+    # Serialize stop with the short playback-start critical section.
+    with _audio_lock:
+        active = _active_audio
+        if active is not None and (cancel is None or active is cancel):
+            active.set()
+            if sd is not None:
+                sd.stop()
+
+
+def _play_np(samples, sample_rate: int, cancel: threading.Event | None = None) -> None:
     """Play float32 mono (or stereo) audio via sounddevice.
     Accepts numpy arrays or PyTorch tensors.
     """
     if sd is None:
         raise RuntimeError("Audio playback unavailable: PortAudio is not installed or could not load.")
-    sd.play(_to_numpy(samples), sample_rate)
-    sd.wait()
+    global _active_audio
+    cancel = cancel if cancel is not None else threading.Event()
+    samples = _to_numpy(samples)
+    _check_cancel(cancel)
+    # sounddevice.play/wait use a process-wide stream; do not overlap them.
+    if not _playback_lock.acquire(blocking=False):
+        raise RuntimeError("Audio playback is already active.")
+    try:
+        with _audio_lock:
+            _check_cancel(cancel)
+            _active_audio = cancel
+            sd.play(samples, sample_rate)
+        sd.wait()
+        _check_cancel(cancel)
+    except Exception:
+        # A driver exception can occur after the stream was opened.
+        try:
+            _stop_audio(cancel)
+        except Exception as exc:
+            print(f"[TTS] Playback cleanup failed: {exc}")
+        raise
+    finally:
+        with _audio_lock:
+            _active_audio = None
+        _playback_lock.release()
 
 
-def _play_audio_bytes(audio_bytes: bytes) -> None:
+def _play_audio_bytes(audio_bytes: bytes, cancel: threading.Event | None = None) -> None:
     """Decode MP3/WAV/OGG bytes and play via sounddevice (uses miniaudio)."""
     import miniaudio
     decoded = miniaudio.decode(
@@ -103,10 +152,7 @@ def _play_audio_bytes(audio_bytes: bytes) -> None:
         nchannels=1,
     )
     samples = np.array(decoded.samples, dtype=np.float32)
-    if sd is None:
-        raise RuntimeError("Audio playback unavailable: PortAudio is not installed or could not load.")
-    sd.play(samples, decoded.sample_rate)
-    sd.wait()
+    _play_np(samples, decoded.sample_rate, cancel)
 
 
 # ---------------------------------------------------------------------------
@@ -139,22 +185,37 @@ class EdgeTTSEngine:
         self.voice = voice
 
     def speak(self, text: str) -> None:
-        loop = asyncio.new_event_loop()
+        self.speak_cancellable(text, threading.Event())
+
+    async def _synth_cancellable(self, text: str, cancel: threading.Event) -> bytes:
+        task = asyncio.create_task(asyncio.wait_for(self._synth(text), timeout=15))
         try:
-            audio_bytes = loop.run_until_complete(asyncio.wait_for(self._synth(text), timeout=15))
+            while not task.done():
+                _check_cancel(cancel)
+                await asyncio.wait({task}, timeout=0.05)
+            _check_cancel(cancel)
+            return task.result()
         finally:
-            loop.close()
-        if not audio_bytes:
-            raise RuntimeError("Neural voice returned no audio.")
+            if not task.done():
+                task.cancel()
+            # Retrieve exceptions even when cancellation races with completion.
+            await asyncio.gather(task, return_exceptions=True)
+
+    def speak_cancellable(self, text: str, cancel: threading.Event) -> None:
         from core.event_bus import EVENT_BUS
-        from core.security_hub import is_emergency_stopped
-        if is_emergency_stopped():
-            raise RuntimeError("Speech stopped by owner.")
-        EVENT_BUS.emit("SPEAKING", source="edge_tts", message="Neural audio playback started")
         try:
-            _play_audio_bytes(audio_bytes)
+            _check_cancel(cancel)
+            audio_bytes = asyncio.run(self._synth_cancellable(text, cancel))
+            _check_cancel(cancel)
+            if not audio_bytes:
+                raise RuntimeError("Neural voice returned no audio.")
+            EVENT_BUS.emit("SPEAKING", source="edge_tts", message="Neural audio playback started")
+            _play_audio_bytes(audio_bytes, cancel)
+        except SpeechInterrupted:
+            EVENT_BUS.emit("INTERRUPTED", source="edge_tts", message="Neural speech interrupted")
+            raise
         except Exception:
-            EVENT_BUS.emit("FAILED", source="edge_tts", message="Neural audio playback failed")
+            EVENT_BUS.emit("FAILED", source="edge_tts", message="Neural speech failed")
             raise
         EVENT_BUS.emit("COMPLETED", source="edge_tts", message="Neural audio playback finished")
 
@@ -271,13 +332,14 @@ class KokoroTTSEngine:
         self.speed     = max(0.5, min(1.8, float(speed)))
         self._pipeline = None
         self._lock     = threading.Lock()
+        self._speak_lock = threading.Lock()
         self._init()   # blocking, but called from background thread
 
     @staticmethod
     def stop() -> None:
         """Immediate interruption support — stop active audio playback."""
         try:
-            sd.stop()
+            _stop_audio()
         except Exception:
             pass
 
@@ -339,47 +401,73 @@ class KokoroTTSEngine:
             print(f"[TTS] Kokoro warmup warning: {e}")
 
     def speak(self, text: str) -> None:
-        text = normalize_hinglish_urdu(text)
-        with self._lock:
-            if self._pipeline is None:
-                self._init()
+        self.speak_cancellable(text, threading.Event())
 
-        # ── Concurrent synthesise + playback ────────────────────────────────
-        # Kokoro generates audio chunks lazily.  Without threading, we:
-        #   synthesise chunk N → play N → synthesise N+1 → play N+1 …
-        # With a producer/consumer pair, chunk N+1 synthesises WHILE chunk N
-        # plays, cutting perceived latency by the playback duration of all but
-        # the last chunk (typically 1-3 s on multi-sentence responses).
+    def speak_cancellable(self, text: str, cancel: threading.Event) -> None:
+        _check_cancel(cancel)
+        if not self._speak_lock.acquire(blocking=False):
+            raise RuntimeError("Kokoro speech is already active.")
         audio_q: "_queue.Queue[np.ndarray | None]" = _queue.Queue(maxsize=4)
         synth_error: list[Exception] = []
+        synthesis_done = threading.Event()
+        text = normalize_hinglish_urdu(text)
+
+        def _put(item) -> bool:
+            while not cancel.is_set():
+                try:
+                    audio_q.put(item, timeout=0.05)
+                    return True
+                except _queue.Full:
+                    continue
+            return False
 
         def _synth():
+            # An uninterruptible native inference must never overlap a new
+            # call on the same pipeline, even after the consumer returns.
+            if not self._lock.acquire(blocking=False):
+                synth_error.append(RuntimeError("Previous Kokoro synthesis is still stopping."))
+                synthesis_done.set()
+                return
             try:
+                _check_cancel(cancel)
+                if self._pipeline is None:
+                    self._init()
                 for _, _, audio in self._pipeline(text, voice=self.voice, speed=self.speed):
+                    _check_cancel(cancel)
                     if audio is not None:
-                        arr = _to_numpy(audio)
-                        arr = _compress_silence(arr)
-                        if arr.size > 0:
-                            audio_q.put(arr)          # blocks if player is slow (backpressure)
+                        arr = _compress_silence(_to_numpy(audio))
+                        if arr.size and not _put(arr):
+                            break
             except Exception as exc:
                 synth_error.append(exc)
             finally:
-                audio_q.put(None)                     # sentinel → player exits
+                self._lock.release()
+                synthesis_done.set()
 
-        synth_thread = threading.Thread(target=_synth, daemon=True)
-        synth_thread.start()
-
-        # Player runs in this thread so sd.wait() doesn't block the synth thread.
-        while True:
-            arr = audio_q.get()
-            if arr is None:
-                break
-            _play_np(arr, 24000)
-
-        synth_thread.join()
-
-        if synth_error:
-            raise synth_error[0]
+        synth_thread = threading.Thread(target=_synth, daemon=True, name="AYAT-Kokoro")
+        try:
+            synth_thread.start()
+            played = False
+            while True:
+                _check_cancel(cancel)
+                try:
+                    arr = audio_q.get(timeout=0.05)
+                except _queue.Empty:
+                    if synthesis_done.is_set() and audio_q.empty():
+                        break
+                    continue
+                _play_np(arr, 24000, cancel)
+                played = True
+            if synth_error:
+                raise synth_error[0]
+            _check_cancel(cancel)
+            if not played:
+                raise RuntimeError("Kokoro returned no audio.")
+        finally:
+            cancel.set()
+            if synth_thread.ident is not None:
+                synth_thread.join(timeout=0.25)
+            self._speak_lock.release()
 
 
 class ElevenLabsTTSEngine:
@@ -406,10 +494,12 @@ class TTSPlayer:
         self._engine  = engine
         self._playing = False
         self._lock    = threading.Lock()
+        self._cancel: threading.Event | None = None
 
     @property
     def is_playing(self) -> bool:
-        return self._playing
+        with self._lock:
+            return self._playing
 
     def speak(
         self,
@@ -418,25 +508,47 @@ class TTSPlayer:
         on_done:  Optional[Callable] = None,
     ) -> None:
         """Synthesise and play text. BLOCKING – call from a dedicated thread."""
+        with self._lock:
+            if self._cancel is not None:
+                # Do not queue stale utterances or overlap a stopping engine.
+                return
+            cancel = self._cancel = threading.Event()
+            self._playing = True
         try:
-            with self._lock:
-                self._playing = True
+            _check_cancel(cancel)
             if on_start:
                 on_start()
-            self._engine.speak(text)
+            _check_cancel(cancel)
+            cancellable = getattr(type(self._engine), "speak_cancellable", None)
+            if callable(cancellable):
+                self._engine.speak_cancellable(text, cancel)
+            else:
+                self._engine.speak(text)
+        except SpeechInterrupted:
+            pass
         except Exception as e:
             print(f"[TTS] Error: {e}")
         finally:
             with self._lock:
                 self._playing = False
-            if on_done:
-                on_done()
+            try:
+                if on_done:
+                    on_done()
+            finally:
+                with self._lock:
+                    self._cancel = None
 
     def stop(self) -> None:
-        if sd is not None:
-            sd.stop()
         with self._lock:
+            cancel = self._cancel
+            if cancel is not None:
+                cancel.set()
             self._playing = False
+        if cancel is not None:
+            try:
+                _stop_audio(cancel)
+            except Exception as exc:
+                print(f"[TTS] Stop failed: {exc}")
 
 
 # ---------------------------------------------------------------------------
