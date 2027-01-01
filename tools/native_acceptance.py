@@ -103,6 +103,11 @@ def run(out: Path) -> dict:
                 for key in ("_input", "_mute_btn", "_interrupt_btn"):
                     contained(getattr(win, key), win.centralWidget(), f"{label} {key}")
                 contained(win.hud, win.centralWidget(), f"{label} HUD")
+                contained(win._preview_pane, win.centralWidget(), f"{label} main browser preview")
+                if win._preview_pane.width() < 180:
+                    result["issues"].append(f"{label}: preview too narrow")
+                if not win._preview_pane.isVisible() or not win.hud.isVisible():
+                    result["issues"].append(f"{label}: preview and core must both be visible")
                 result["layouts"].append({"requested": [width, height],
                                           "actual": [win.width(), win.height()],
                                           "hud": [win.hud.width(), win.hud.height()]})
@@ -111,6 +116,13 @@ def run(out: Path) -> dict:
                         f"dashboard-request-{label}-actual-{actual}")
 
             win.resize(1280, 720)
+            win._rail_tabs.setCurrentIndex(1)
+            pump()
+            capture(win, "system-and-tasks")
+            if not win._left_panel.isVisible():
+                result["issues"].append("System and tasks rail not reachable")
+            win._rail_tabs.setCurrentIndex(0)
+            pump()
             for name, ids in WORKSPACES:
                 win._open_workspace(name)
                 pump()

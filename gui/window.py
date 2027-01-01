@@ -30,7 +30,7 @@ from PyQt6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
     QMainWindow, QPushButton, QScrollArea, QSizePolicy, QSplitter,
     QGraphicsScene, QGraphicsView, QGraphicsPixmapItem,
-    QStackedWidget, QTextEdit, QVBoxLayout, QWidget, QProgressBar, QSlider,
+    QStackedWidget, QTextEdit, QVBoxLayout, QWidget, QProgressBar, QSlider, QTabWidget,
 )
 
 from gui.theme import (
@@ -59,6 +59,7 @@ from gui.theme import (
 from gui.metrics import (
     _metrics,
 )
+from gui.workbench import NativePreviewPane
 from gui.hud import (
     HudCanvas,
 )
@@ -134,14 +135,13 @@ class MainWindow(QMainWindow):
 
         # Apply the saved UI colour BEFORE panels/stylesheets are built
         _ui_color = (_cfg.get("ui_color") or "").strip()
-        if _ui_color and _ui_color.lower() != DEFAULT_UI_COLOR:
+        if _ui_color and _ui_color.lower() not in (DEFAULT_UI_COLOR, "#2de2c6"):
             apply_ui_accent(_ui_color)
 
         self.setWindowTitle(f"{_display} — {APP_VERSION}")
         self.setMinimumSize(_MIN_W, _MIN_H)
-        self.resize(_DEFAULT_W, _DEFAULT_H)
-
         screen = QApplication.primaryScreen().availableGeometry()
+        self.resize(min(_DEFAULT_W, screen.width()), min(_DEFAULT_H, screen.height()))
         self.move(
             screen.x() + max(0, (screen.width() - _DEFAULT_W) // 2),
             screen.y() + max(0, (screen.height() - _DEFAULT_H) // 2),
@@ -181,11 +181,13 @@ class MainWindow(QMainWindow):
         root.addWidget(self._build_workspace_bar())
 
         body = QHBoxLayout()
-        body.setContentsMargins(10, 10, 10, 10)
+        body.setContentsMargins(12, 10, 12, 10)
         body.setSpacing(10)
 
         self._left_panel = self._build_left_panel()
-        body.addWidget(self._left_panel, stretch=0)
+        # Systems and tasks live in the side rail, not in a third column.
+        self._left_panel.setMinimumWidth(0)
+        self._left_panel.setMaximumWidth(16777215)
 
         # Center column: HUD + resizable content panel via QSplitter
         self.hud = HudCanvas(face_path, _display)
@@ -369,7 +371,17 @@ class MainWindow(QMainWindow):
             QSplitter::handle {{ background: transparent; }}
             QSplitter::handle:hover {{ background: {C.PRI_GHO}; }}
         """)
-        self._center_split.addWidget(self._hud_cam_stack)
+        self._stage = QSplitter(Qt.Orientation.Horizontal)
+        self._stage.setObjectName("ayatWorkbenchStage")
+        self._stage.setHandleWidth(8)
+        self._preview_pane = NativePreviewPane()
+        self._stage.addWidget(self._preview_pane)
+        self._stage.addWidget(self._hud_cam_stack)
+        self._stage.setCollapsible(0, False)
+        self._stage.setCollapsible(1, False)
+        self._stage.setStretchFactor(0, 3)
+        self._stage.setStretchFactor(1, 2)
+        self._center_split.addWidget(self._stage)
         self._center_split.addWidget(self._content_panel)
         self._center_split.addWidget(self._quiz_panel)
         self._center_split.setStretchFactor(0, 3)
@@ -1215,11 +1227,15 @@ class MainWindow(QMainWindow):
 
     def _update_metrics(self):
         self._refresh_permissions()
+        if hasattr(self, "_preview_pane"):
+            self._preview_pane.refresh_privacy()
         if self.isMinimized():
             return
         snap = _metrics.snapshot()
 
         cpu, mem = snap["cpu"], snap["mem"]
+        rss = snap.get("ayat_rss_mib")
+        self._sys_panel.set_code(f"AYAT {rss:.0f} MiB" if rss is not None else "AYAT RSS N/A")
         self._g_cpu.set_value(cpu, f"{cpu:.0f}%")
         self._g_mem.set_value(mem, f"{mem:.0f}%")
         # The worker samples resource policy and slow OS data; the UI only paints.
@@ -1273,18 +1289,18 @@ class MainWindow(QMainWindow):
         lay = QHBoxLayout(w)
         lay.setContentsMargins(14, 6, 14, 8)
         lay.setSpacing(10)
-        lay.addWidget(ArcLogo())
+
 
         name_col = QVBoxLayout()
         name_col.setSpacing(0)
         display = self._assistant_name.upper()
         self._title_lbl = QLabel(display)
-        self._title_lbl.setFont(px_font(19, QFont.Weight.Light, spacing=3.5))
+        self._title_lbl.setFont(px_font(23, QFont.Weight.DemiBold, spacing=.8))
         self._title_lbl.setStyleSheet(f"color: {C.WHITE}; background: transparent;")
         self._title_lbl.setToolTip(self._subtitle(display))
         name_col.addWidget(self._title_lbl)
-        self._sub_lbl = QLabel(f"{APP_VERSION}  ·  PERSONAL AI COMPANION")
-        self._sub_lbl.setFont(px_font(9, QFont.Weight.DemiBold, spacing=2.2))
+        self._sub_lbl = QLabel("Personal workbench")
+        self._sub_lbl.setFont(px_font(11, QFont.Weight.Normal, spacing=.2))
         self._sub_lbl.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent;")
         name_col.addWidget(self._sub_lbl)
         lay.addLayout(name_col)
@@ -1300,6 +1316,12 @@ class MainWindow(QMainWindow):
         self._mic_status_lbl.setFont(px_font(10, QFont.Weight.DemiBold))
         states.addWidget(self._mic_status_lbl)
         lay.addLayout(states)
+        self._provider_shortcut = QPushButton("Providers")
+        self._provider_shortcut.setMinimumHeight(32)
+        self._provider_shortcut.setToolTip("Configure conversation, hearing and speaking providers")
+        self._provider_shortcut.setStyleSheet(btn_css("dim", align="center"))
+        self._provider_shortcut.clicked.connect(lambda: self._open_providers())
+        lay.addWidget(self._provider_shortcut)
         lay.addStretch()
 
         clock_col = QVBoxLayout()
@@ -1353,6 +1375,7 @@ class MainWindow(QMainWindow):
         self._tv_mode = bool(enabled)
         if enabled:
             self._tv_was_fullscreen = self.isFullScreen()
+            self._rail_before_tv = self._rail_tabs.currentIndex()
             self._close_popups()
             self.showFullScreen()
         elif not self._tv_was_fullscreen and self.isFullScreen():
@@ -1360,6 +1383,8 @@ class MainWindow(QMainWindow):
         self._tv_btn.setText("Exit TV" if enabled else "TV mode")
         self._tv_channels_btn.setVisible(enabled)
         self._fit_side_columns()
+        if not enabled:
+            self._rail_tabs.setCurrentIndex(getattr(self, "_rail_before_tv", 0))
 
     def _tick_clock(self):
         self._clock_lbl.setText(time.strftime("%I:%M:%S %p").lstrip("0"))
@@ -1376,8 +1401,6 @@ class MainWindow(QMainWindow):
         """Side columns grow with the window, within limits, so the centre keeps
         the space a larger window was opened for."""
         left, right, compact = side_columns(self.width(), self.height(), self._tv_mode)
-        if hasattr(self, "_left_panel"):
-            self._left_panel.setFixedWidth(left)
         if hasattr(self, "_right_panel"):
             self._right_panel.setFixedWidth(right)
         # The network graph is the first thing to give up its space: below this
@@ -1393,11 +1416,13 @@ class MainWindow(QMainWindow):
             self._apps_panel.setVisible(_OS == "Windows" and not compact and LOOK.module_on("windows"))
         if hasattr(self, "_tasks_panel"):
             self._tasks_panel.setVisible(LOOK.module_on("tasks"))
-        if hasattr(self, "_left_panel"):
-            self._left_panel.setVisible(not self._tv_mode and any(
-                panel is not None and not panel.isHidden() for panel in
-                (getattr(self, name, None) for name in
-                 ("_sys_panel", "_apps_panel", "_net_panel", "_status_panel", "_tasks_panel"))))
+        if hasattr(self, "_rail_tabs"):
+            if self._tv_mode:
+                self._rail_tabs.setCurrentIndex(0)
+            self._rail_tabs.setTabEnabled(1, not self._tv_mode)
+        if hasattr(self, "_stage"):
+            # The browser remains accessible at narrow sizes, with a compact sphere.
+            self._preview_pane.setVisible(not self._tv_mode)
         QTimer.singleShot(0, self._update_connectors)
 
     def _refresh_identity_rows(self) -> None:
@@ -1724,14 +1749,27 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
 
-        comm = HoloPanel("COMMUNICATIONS", "LOG")
+        comm = HoloPanel("Conversation", "")
         comm.set_side("right", 6)
         self._comm_panel = comm
         self._log = LogWidget()
         comm.body.addWidget(self._log)
-        lay.addWidget(comm, stretch=1)
+        self._rail_tabs = QTabWidget()
+        self._rail_tabs.setObjectName("ayatActivityRail")
+        self._rail_tabs.setStyleSheet(f"""
+            QTabWidget::pane {{ border: 0; }}
+            QTabBar::tab {{ background: {C.BG}; color: {C.TEXT_DIM}; padding: 8px 12px; }}
+            QTabBar::tab:selected {{ background: {C.PANEL}; color: {C.WHITE}; }}
+        """)
+        self._rail_tabs.addTab(comm, "Activity")
+        monitor = QScrollArea()
+        monitor.setWidgetResizable(True)
+        monitor.setFrameShape(QFrame.Shape.NoFrame)
+        monitor.setWidget(self._left_panel)
+        self._rail_tabs.addTab(monitor, "System & tasks")
+        lay.addWidget(self._rail_tabs, stretch=1)
 
-        cmd = HoloPanel("COMMAND", "INPUT")
+        cmd = HoloPanel("Command", "")
         cmd.set_side("right", 7)
         self._cmd_panel = cmd
         self._drop_zone = FileDropZone()
@@ -2606,33 +2644,11 @@ class MainWindow(QMainWindow):
         return out
 
     def _update_connectors(self) -> None:
-        try:
-            root = self.centralWidget()
-            if not isinstance(root, HudRoot):
-                return
-            hud = self.hud
-            showing = (LOOK.hud and hud.isVisible()
-                       and self._hud_cam_stack.currentWidget() is hud)
-            if not showing:
-                root.set_geometry_hints([], None)
-                hud.set_connectors([])
-                return
-            gx, gy, r = hud.core_geometry()
-            off = hud.mapTo(root, QPoint(0, 0))
-            cx, cy = gx + off.x(), gy + off.y()
-            R = r * (1.18 if hud.hud_style == "deck" else 1.05)
-            lines = []
-            for _key, panel, side in self._modules():
-                if not panel.isVisible() or panel.height() < 40:
-                    continue
-                n = panel.node_point()
-                q = panel.mapTo(root, QPoint(int(n.x()), int(n.y())))
-                lines.append(connector(QPointF(q), -1 if side == "left" else 1, cx, cy, R))
-            root.set_geometry_hints(lines, (cx, cy, r))
-            hud.set_connectors([[QPointF(pt.x() - off.x(), pt.y() - off.y()) for pt in l]
-                                for l in lines])
-        except Exception as e:
-            print(f"[HUD] lines to the core not drawn: {e}")
+        # The workbench has independent surfaces, not wires across the desktop.
+        root = self.centralWidget()
+        if isinstance(root, HudRoot):
+            root.set_geometry_hints([], None)
+        self.hud.set_connectors([])
 
     def _start_boot(self) -> None:
         try:
@@ -2663,7 +2679,10 @@ class MainWindow(QMainWindow):
         self._close_setup()
         self._close_controls()
         cfg = _read_full_config()
-        ov = AppearanceOverlay(self.hud.hud_style, cfg.get("ui_color", "") or DEFAULT_UI_COLOR,
+        accent = cfg.get("ui_color", "") or DEFAULT_UI_COLOR
+        if accent.lower() == "#2de2c6":
+            accent = DEFAULT_UI_COLOR
+        ov = AppearanceOverlay(self.hud.hud_style, accent,
                                parent=self.centralWidget())
         ov.centre_picked.connect(self._set_hud_style)
         ov.accent_picked.connect(self._set_accent)
@@ -2964,13 +2983,13 @@ class MainWindow(QMainWindow):
         # None of them is "off", so all read as active — this is a choice
         # between looks, not a switch with a disabled side. Each tap moves on.
         self._hud_btn.setText({"face": "🧑  HUD: ANIMATED FACE", "core": "◉  HUD: REACTOR CORE"}
-                              .get(style, "◎  HUD: DECK CORE"))
+                              .get(style, "◎  HUD: SPHERE"))
         self._hud_btn.setStyleSheet(btn_css("choice"))
         self._hud_btn.setToolTip({
             "face": "An animated head that speaks your words and shows what JARVIS is "
                     "doing. Tap to switch to the reactor core.",
             "core": "A 3-D reactor core that turns with the state and moves with your "
-                    "voice. Tap to switch to the deck core.",
+                    "voice. Tap to switch to the sphere.",
         }.get(style, "Rings around the voice: cyan while listening, amber while speaking. "
                      "Tap to switch to the animated head."))
 
@@ -2989,7 +3008,7 @@ class MainWindow(QMainWindow):
         self._refresh_hud_btn()
         self._log.append_log({"face": "SYS: HUD switched to the animated face.",
                               "core": "SYS: HUD switched to the reactor core."}.get(
-                                  want, "SYS: HUD switched to the deck core."))
+                                  want, "SYS: HUD switched to the sphere."))
 
     def _toggle_ptt(self):
         from memory.config_manager import (get_push_to_talk_enabled,
@@ -3493,7 +3512,7 @@ class MainWindow(QMainWindow):
         if self._overlay:
             self._overlay.hide()
             self._overlay = None
-        self._apply_state("LISTENING")
+        self._apply_state("INITIALISING")
         self._assistant_name = _read_full_config().get("assistant_name", "AYAT") or "AYAT"
         self._log.append_log(f"SYS: Initialised. OS={os_name.upper()}. {self._assistant_name} online.")
 

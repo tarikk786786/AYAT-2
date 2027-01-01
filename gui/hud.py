@@ -51,7 +51,7 @@ class HudCanvas(QWidget):
     def __init__(self, face_path: str, assistant_name: str = "A.Y.A.T", parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
-        self.setMinimumSize(300, 300)
+        self.setMinimumSize(150, 150)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
         self.muted    = False
@@ -997,6 +997,16 @@ class HudCanvas(QWidget):
             return
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         from gui.look import LOOK
+        if self.hud_style == "deck":
+            from gui.workbench import paint_sphere
+            state = "MUTED" if self.muted else ("SPEAKING" if self.speaking else self.state)
+            density = {"low_power": 72, "balanced": 216, "quality": 320}.get(LOOK.get("perf_mode"), 216)
+            density = max(24, int(density * max(.25, LOOK.get("particle_density", 70)/70)))
+            phase = self._mphase * (.4 + LOOK.get("anim_speed", 65)/65)
+            amp = 0. if self.muted and not self.speaking else min(1., self._amp_disp * (LOOK.get("audio_sensitivity",70)/70))
+            paint_sphere(p, self.width(), self.height(), phase, amp, state, density)
+            p.end()
+            return
         W, H, cx, sy, band_t, band_h = self._band()
         hud = LOOK.hud and self._ground(p, W, H)
         if not hud:

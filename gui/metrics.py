@@ -93,6 +93,7 @@ class _SysMetrics:
         self.uptime = -1.0
         self.processes = -1
         self.animation_fps = 12
+        self.ayat_rss_mib = None
         self._lock = threading.Lock()
         self._last_net = psutil.net_io_counters()
         self._last_net_t = time.time()
@@ -124,6 +125,10 @@ class _SysMetrics:
         mem = vm.percent
         disk, uptime, processes = self.disk, self.uptime, self.processes
         fps = self.animation_fps
+        try:
+            ayat_rss = psutil.Process().memory_info().rss / (1024 ** 2)
+        except (psutil.Error, OSError):
+            ayat_rss = None
         try:
             root = os.environ.get("SystemDrive", "C:") + chr(92) if _OS == "Windows" else "/"
             disk = psutil.disk_usage(root).percent
@@ -176,6 +181,7 @@ class _SysMetrics:
             self.tmp = tmp
             self.disk, self.uptime, self.processes = disk, uptime, processes
             self.animation_fps = fps
+            self.ayat_rss_mib = ayat_rss
 
     def _get_gpu(self) -> float:
         # pynvml — subprocess-free; initialise once and reuse the handle.
@@ -265,6 +271,7 @@ class _SysMetrics:
                 "tmp": self.tmp,
                 "disk": self.disk, "uptime": self.uptime,
                 "processes": self.processes, "animation_fps": self.animation_fps,
+                "ayat_rss_mib": self.ayat_rss_mib,
             }
 
 

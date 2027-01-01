@@ -35,9 +35,9 @@ def test_setup_roundtrip(make,monkeypatch,os_name,expected):
     monkeypatch.setattr(o,"_OS",os_name)
     w=make(o.SetupOverlay);done=Mock();w.done.connect(done)
     assert w._sel_os==expected and w._key_input.echoMode()==QLineEdit.EchoMode.Password
-    button(w,"INITIALISE").click();done.assert_not_called()
+    button(w,"SAVE GEMINI KEY").click();done.assert_not_called()
     w._os_btns["windows"].click();w._key_input.setText("  fixture  ")
-    button(w,"INITIALISE").click();done.assert_called_once_with("fixture","windows")
+    button(w,"SAVE GEMINI KEY").click();done.assert_called_once_with("fixture","windows")
     done.reset_mock();button(w,"NO KEY").click();done.assert_called_once_with("","windows")
 
 

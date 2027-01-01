@@ -640,71 +640,33 @@ class HoloPanel(QWidget):
             x -= 6
 
     def paintEvent(self, _):
-        """Mark 58: dark glass with a faint scanline texture, a hairline frame
-        and bright L-shaped brackets on the four corners - the panel reads as a
-        projected display, not a box. The header: a lit marker, the title, the
-        code in amber, and a segmented line under them that is brightest where
-        the title starts."""
+        """Solid, rounded workbench card with readable, non-decorative title."""
         p = QPainter(self)
         if not p.isActive():
             return
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         W, H = self.width(), self.height()
+        p.setPen(QPen(qcol(C.BORDER), 1))
         from gui.look import LOOK
-        if LOOK.hud:
-            self._paint_hud(p, W, H)
-            p.end()
-            return
-        r = QRectF(0.5, 0.5, W - 1, H - 1)
-
-        g = QLinearGradient(0, 0, 0, H)
-        g.setColorAt(0.0, blend(C.PRI, 0.075))
-        g.setColorAt(0.35, blend(C.PRI, 0.035))
-        g.setColorAt(1.0, blend(C.PRI, 0.018))
-        p.fillRect(r, QBrush(g))
-        # scanlines: one faint line every 3 px
-        p.setPen(QPen(with_alpha(C.PRI, 0.035), 1))
-        y = 2.0
-        while y < H:
-            p.drawLine(QLineF(1, y, W - 1, y))
-            y += 3.0
-        # the hairline frame
-        p.setPen(QPen(with_alpha(C.PRI, 0.22), 1))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRect(r)
-        # corner brackets
-        k = min(16.0, W / 5, H / 5)
-        p.setPen(QPen(qcol(C.PRI), 2))
-        for (x, y, dx, dy) in ((1, 1, 1, 1), (W - 1, 1, -1, 1), (1, H - 1, 1, -1), (W - 1, H - 1, -1, -1)):
-            p.drawLine(QLineF(x, y, x + dx * k, y))
-            p.drawLine(QLineF(x, y, x, y + dy * k))
+        p.setBrush(QBrush(with_alpha(C.PANEL, max(.65,min(1.,.73+LOOK.glass*.2)))))
+        corner = 9 if LOOK.hud else 0
+        p.drawRoundedRect(QRectF(.5,.5,W-1,H-1), corner, corner)
         if self._title:
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QBrush(qcol(C.PRI)))
-            p.drawPolygon(QPolygonF([QPointF(12, 11), QPointF(17, 16), QPointF(12, 21)]))
+            p.setFont(px_font(13, QFont.Weight.DemiBold))
             right = self._header_right()
-            code_w = 0.0
+            code_w = 0
             if self._code:
-                p.setFont(px_font(10, mono=True))
-                code_w = p.fontMetrics().horizontalAdvance(self._code) + 8
-                p.setPen(QPen(qcol(C.AMB)))
-                p.drawText(QRectF(right - code_w, 6, code_w, 20),
-                           Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, self._code)
-            p.setFont(px_font(11, QFont.Weight.DemiBold, spacing=2.2))
-            p.setPen(QPen(qcol(C.PRI)))
-            room = max(10.0, right - code_w - 26)
-            p.drawText(QRectF(23, 6, room, 20), Qt.AlignmentFlag.AlignVCenter,
-                       p.fontMetrics().elidedText(self._title, Qt.TextElideMode.ElideRight, int(room)))
-            # the segmented line under the header
-            yh = float(self.HEADER)
-            x, i = 12.0, 0
-            while x < W - 12:
-                seg = 10.0 if i % 4 else 22.0
-                bright = max(0.10, 0.75 - i * 0.05)
-                p.setPen(QPen(with_alpha(C.PRI, bright), 1.4 if i == 0 else 1.0))
-                p.drawLine(QLineF(x, yh, min(W - 12, x + seg), yh))
-                x += seg + 4
-                i += 1
+                p.setFont(px_font(10))
+                code_w = min(max(0, right/2), p.fontMetrics().horizontalAdvance(self._code)+8)
+                p.setPen(QPen(qcol(C.TEXT_DIM)))
+                p.drawText(QRectF(right-code_w, 4, code_w, 22),
+                           Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                           p.fontMetrics().elidedText(self._code, Qt.TextElideMode.ElideRight, int(code_w)))
+            p.setFont(px_font(13, QFont.Weight.DemiBold))
+            p.setPen(QPen(qcol(C.WHITE)))
+            room = max(1, int(right-code_w-14))
+            p.drawText(QRectF(12, 4, room, 22), Qt.AlignmentFlag.AlignVCenter,
+                       p.fontMetrics().elidedText(self._title.title(), Qt.TextElideMode.ElideRight, room))
         p.end()
 
     # ── Mark 58 HUD modules ─────────────────────────────────────────────────
@@ -1311,32 +1273,15 @@ class StateChip(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         W, H = self.width(), self.height()
         col = qcol(getattr(C, self._COLOURS.get(self._state, "PRI")))
-        from gui.look import LOOK
-        if LOOK.hud:
-            p.setBrush(QBrush(with_alpha(col, 0.07)))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.drawRect(QRectF(4, 4, W - 8, H - 8))
-            p.setPen(QPen(with_alpha(col, 0.85), 1.4))
-            for x, d in ((1.5, 1), (W - 1.5, -1)):
-                p.drawLine(QLineF(x, 3, x, H - 3))
-                p.drawLine(QLineF(x, 3, x + d * 7, 3))
-                p.drawLine(QLineF(x, H - 3, x + d * 7, H - 3))
-        else:
-            p.setBrush(QBrush(blend(col, 0.10)))
-            p.setPen(QPen(blend(col, 0.55), 1))
-            p.drawPolygon(chamfer(QRectF(0.5, 0.5, W - 1, H - 1), 9, ("tl", "tr", "br", "bl")))
-        g = QRadialGradient(22, H / 2, 10)
-        g.setColorAt(0, with_alpha(col, 0.9))
-        g.setColorAt(1, with_alpha(col, 0.0))
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(g))
-        p.drawEllipse(QPointF(22, H / 2), 10, 10)
+        p.setBrush(QBrush(qcol(C.PANEL2)))
+        p.drawRoundedRect(QRectF(2, 2, W-4, H-4), 8, 8)
         p.setBrush(QBrush(col))
-        p.drawEllipse(QPointF(22, H / 2), 3.5, 3.5)
-        p.setFont(px_font(12, QFont.Weight.DemiBold, spacing=2.6))
+        p.drawEllipse(QPointF(15, H/2), 3.5, 3.5)
+        p.setFont(px_font(12, QFont.Weight.DemiBold))
         p.setPen(QPen(col))
-        p.drawText(QRectF(38, 0, W - 44, H), Qt.AlignmentFlag.AlignVCenter,
-                   p.fontMetrics().elidedText(self._state, Qt.TextElideMode.ElideRight, int(W - 44)))
+        p.drawText(QRectF(26, 0, W-32, H), Qt.AlignmentFlag.AlignVCenter,
+                   p.fontMetrics().elidedText(self._state.title(), Qt.TextElideMode.ElideRight, W-32))
         p.end()
 
 
@@ -1348,51 +1293,9 @@ class HeaderBar(QWidget):
         p = QPainter(self)
         if not p.isActive():
             return
-        W, H = self.width(), self.height()
-        from gui.look import LOOK
-        if LOOK.hud:
-            p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            cx = W / 2
-            half = 150.0
-            base = H - 12.0
-            x0, x1 = cx - half, cx + half
-            fill = QPolygonF([QPointF(x0 - 22, 0), QPointF(x1 + 22, 0), QPointF(x1 + 22, base),
-                              QPointF(x1, H - 1.5), QPointF(x0, H - 1.5), QPointF(x0 - 22, base)])
-            fg = QLinearGradient(0, 0, 0, H)
-            fg.setColorAt(0.0, with_alpha(C.PRI, 0.0))
-            fg.setColorAt(1.0, with_alpha(C.PRI, 0.09))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QBrush(fg))
-            p.drawPolygon(fill)
-            lg = QLinearGradient(0, 0, W, 0)
-            lg.setColorAt(0.0, with_alpha(C.PRI, 0.06))
-            lg.setColorAt(0.5, with_alpha(C.PRI, 0.6))
-            lg.setColorAt(1.0, with_alpha(C.PRI, 0.06))
-            p.setPen(QPen(QBrush(lg), 1))
-            p.drawPolyline(QPolygonF([QPointF(0, base), QPointF(x0 - 22, base), QPointF(x0, H - 1.5),
-                                      QPointF(x1, H - 1.5), QPointF(x1 + 22, base), QPointF(W, base)]))
-            p.setPen(QPen(qcol(C.PRI), 2))
-            p.drawLine(QLineF(x0 + 10, H - 1.5, x0 + 60, H - 1.5))
-            p.drawLine(QLineF(x1 - 60, H - 1.5, x1 - 10, H - 1.5))
-            p.setPen(QPen(with_alpha(C.PRI, 0.35), 1))
-            for side in (-1, 1):
-                for k in range(10):
-                    x = cx + side * (half + 40 + k * 7)
-                    p.drawLine(QLineF(x, base, x, base - (5 if k % 5 == 0 else 2.5)))
-            p.end()
-            return
-        g = QLinearGradient(0, 0, 0, H)
-        g.setColorAt(0, blend(C.PRI, 0.06))
-        g.setColorAt(1, qcol(C.BG))
-        p.fillRect(self.rect(), QBrush(g))
-        lg = QLinearGradient(0, 0, W, 0)
-        lg.setColorAt(0.0, with_alpha(C.PRI, 0.05))
-        lg.setColorAt(0.5, with_alpha(C.PRI, 0.9))
-        lg.setColorAt(1.0, with_alpha(C.PRI, 0.05))
-        p.setPen(QPen(QBrush(lg), 1))
-        p.drawLine(QLineF(0, H - 1.5, W, H - 1.5))
-        p.setPen(QPen(qcol(C.PRI), 2))
-        p.drawLine(QLineF(W / 2 - 70, H - 1.5, W / 2 + 70, H - 1.5))
+        p.fillRect(self.rect(), qcol(C.PANEL))
+        p.setPen(QPen(qcol(C.BORDER), 1))
+        p.drawLine(QLineF(0, self.height()-.5, self.width(), self.height()-.5))
         p.end()
 
 
@@ -1725,24 +1628,7 @@ class FrameDecor(QWidget):
         if not p.isActive():
             return
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        W, H = self.width(), self.height()
-        p.setPen(QPen(with_alpha(C.PRI, 0.030), 1))
-        y = 2.0
-        while y < H:
-            p.drawLine(QLineF(1, y, W - 1, y))
-            y += 3.0
-        p.setPen(QPen(with_alpha(C.PRI, 0.30), 1))
+        p.setPen(QPen(qcol(C.BORDER_B), 1))
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRect(QRectF(0.5, 0.5, W - 1, H - 1))
-        k = min(22.0, W / 6, H / 6)
-        p.setPen(QPen(qcol(C.PRI), 2.2))
-        for (x, y, dx, dy) in ((1, 1, 1, 1), (W - 1, 1, -1, 1), (1, H - 1, 1, -1), (W - 1, H - 1, -1, -1)):
-            p.drawLine(QLineF(x, y, x + dx * k, y))
-            p.drawLine(QLineF(x, y, x, y + dy * k))
-        top = QLinearGradient(0, 0, W, 0)
-        top.setColorAt(0.0, with_alpha(C.PRI, 0.0))
-        top.setColorAt(0.5, with_alpha(C.PRI, 0.8))
-        top.setColorAt(1.0, with_alpha(C.PRI, 0.0))
-        p.setPen(QPen(QBrush(top), 1.4))
-        p.drawLine(QLineF(W * 0.25, 1.0, W * 0.75, 1.0))
+        p.drawRoundedRect(QRectF(.5,.5,self.width()-1,self.height()-1), 9, 9)
         p.end()

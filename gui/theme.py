@@ -88,7 +88,7 @@ def _read_full_config() -> dict:
 APP_VERSION  = "AYAT · MADE BY TARIK"
 APP_PROTOCOL = "TARIK"
 
-_DEFAULT_W, _DEFAULT_H = 980, 700
+_DEFAULT_W, _DEFAULT_H = 1280, 760
 _MIN_W,     _MIN_H     = 820, 580
 _LEFT_W  = 148
 _RIGHT_W = 340
@@ -97,31 +97,28 @@ _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
 
 class C:
-    BG        = "#02060c"
-    PANEL     = "#04111a"
-    PANEL2    = "#061622"
-    BORDER    = "#124254"
-    BORDER_B  = "#268096"
-    BORDER_A  = "#165068"
-    PRI       = "#2de2c6"
-    PRI_DIM   = "#12857a"
-    PRI_GHO   = "#042628"
-    ACC       = "#ff6b9d"
-    ACC2      = "#ffd166"
-    # Mark 58 Deck: what needs attention (a value running high, the voice while
-    # it speaks). Not linked to the accent the user picks, on purpose: amber
-    # has to stay amber against any cyan, green or violet.
-    AMB       = "#ffb547"
-    GREEN     = "#00ff9d"
-    GREEN_D   = "#00aa66"
-    RED       = "#ff3864"
-    MUTED_C   = "#ff3864"
-    TEXT      = "#b8fff4"
-    TEXT_DIM  = "#4a9aa0"
-    TEXT_MED  = "#7ad4cc"
-    WHITE     = "#e6fffb"
-    DARK      = "#030d14"
-    BAR_BG    = "#051924"
+    BG        = "#15171a"
+    PANEL     = "#202327"
+    PANEL2    = "#2b2e33"
+    BORDER    = "#393d43"
+    BORDER_B  = "#626970"
+    BORDER_A  = "#4d535b"
+    PRI       = "#c5aa83"
+    PRI_DIM   = "#ab967c"
+    PRI_GHO   = "#35302b"
+    ACC       = "#e3c7a0"
+    ACC2      = "#edc895"
+    AMB       = "#e8b66e"
+    GREEN     = "#8bbca2"
+    GREEN_D   = "#65947e"
+    RED       = "#e58b83"
+    MUTED_C   = "#e58b83"
+    TEXT      = "#dedfdf"
+    TEXT_DIM  = "#9da3ac"
+    TEXT_MED  = "#bbc1c8"
+    WHITE     = "#f5f2ec"
+    DARK      = "#191b1e"
+    BAR_BG    = "#25282c"
 
 
 # Keys tied to the accent colour — status colours (ACC, GREEN, RED…) stay fixed
@@ -170,6 +167,7 @@ def apply_ui_accent(accent_hex: str) -> bool:
         r, g, b = colorsys.hsv_to_rgb((h + dh) % 1.0, s, v)
         setattr(C, key, "#{:02x}{:02x}{:02x}".format(
             int(r * 255 + 0.5), int(g * 255 + 0.5), int(b * 255 + 0.5)))
+    C.PRI = accent_hex
     return True
 
 

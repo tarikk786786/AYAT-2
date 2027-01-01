@@ -136,132 +136,28 @@ class HudRoot(QWidget):
 
 
 def _render_ground(W: int, H: int, dpr: float, lines, core) -> QPixmap:
+    """Quiet cached workbench surface, without decorative HUD wires."""
     pm = QPixmap(int(W * dpr), int(H * dpr))
     pm.setDevicePixelRatio(dpr)
     pm.fill(qcol(C.BG))
+    pattern = LOOK.get("backdrop", "plain")
+    if pattern == "plain":
+        return pm
     p = QPainter(pm)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    g = LOOK.glow
-    ccx, ccy = (core[0], core[1]) if core else (W / 2, H * 0.45)
-
-    # light: a wide soft glow where the core is
-    lg = QRadialGradient(ccx, ccy, max(W, H) * 0.72)
-    lg.setColorAt(0.0, blend(C.PRI, min(0.16, 0.085 * g)))
-    lg.setColorAt(0.45, blend(C.PRI, min(0.06, 0.030 * g)))
-    lg.setColorAt(1.0, qcol(C.BG))
-    p.fillRect(QRectF(0, 0, W, H), QBrush(lg))
-
-    kind = LOOK.get("backdrop", "grid")
-    if kind == "grid":
-        step = 32
-        x = (W / 2) % step
-        i = 0
-        while x < W:
-            major = round((x - W / 2) / step) % 4 == 0
-            p.setPen(QPen(with_alpha(C.PRI, 0.055 if major else 0.026), 1))
-            p.drawLine(QLineF(x, 0, x, H))
-            x += step
-            i += 1
-        y = (H / 2) % step
-        while y < H:
-            major = round((y - H / 2) / step) % 4 == 0
-            p.setPen(QPen(with_alpha(C.PRI, 0.055 if major else 0.026), 1))
-            p.drawLine(QLineF(0, y, W, y))
-            y += step
-        p.setPen(QPen(with_alpha(C.PRI, 0.22), 1))
-        x0, y0 = (W / 2) % (step * 4), (H / 2) % (step * 4)
-        x = x0
-        while x < W:
-            y = y0
-            while y < H:
-                p.drawLine(QLineF(x - 3, y, x + 3, y))
-                p.drawLine(QLineF(x, y - 3, x, y + 3))
-                y += step * 4
-            x += step * 4
-    elif kind == "hex":
-        s = 20.0
-        h = s * math.sqrt(3)
-        p.setPen(QPen(with_alpha(C.PRI, 0.045), 1))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        row = 0
-        y = -h
-        while y < H + h:
-            x = -s * 1.5 + (s * 1.5 if row % 2 else 0)
-            while x < W + s * 3:
-                p.drawPolygon(QPolygonF([QPointF(x + s * math.cos(math.radians(a)),
-                                                 y + s * math.sin(math.radians(a)))
-                                         for a in range(0, 360, 60)]))
-                x += s * 3
-            y += h / 2
-            row += 1
-    elif kind == "stars":
+    p.setPen(QPen(with_alpha(C.TEXT_DIM, .05), 1))
+    if pattern == "grid":
+        for x in range(0,W,48):
+            p.drawLine(x, 0, x, H)
+        for y in range(0,H,48):
+            p.drawLine(0, y, W, y)
+    elif pattern == "hex":
+        for y in range(0,H,34):
+            for x in range(0,W,60):
+                p.drawEllipse(QPointF(x+(30 if (y//34)%2 else 0),y), 2,2)
+    elif pattern == "stars":
         rnd = random.Random(58)
-        p.setPen(Qt.PenStyle.NoPen)
-        for _ in range(int(W * H / 2200)):
-            x, y = rnd.uniform(0, W), rnd.uniform(0, H)
-            a = rnd.uniform(0.08, 0.55)
-            r = rnd.uniform(0.5, 1.4)
-            c = C.WHITE if rnd.random() < 0.35 else C.PRI
-            p.setBrush(QBrush(with_alpha(c, a)))
-            p.drawEllipse(QPointF(x, y), r, r)
-
-    # vignette: the pattern fades out toward the edges
-    vg = QRadialGradient(ccx, ccy, max(W, H) * 0.75)
-    vg.setColorAt(0.0, with_alpha(C.BG, 0.0))
-    vg.setColorAt(0.55, with_alpha(C.BG, 0.25))
-    vg.setColorAt(1.0, with_alpha(C.BG, 0.90))
-    p.fillRect(QRectF(0, 0, W, H), QBrush(vg))
-
-    if core:
-        cx, cy, r = core
-        # guide circles: the core's rings carried out across the screen
-        for k, a, dash in ((1.32, 0.10, (2, 6)), (1.62, 0.06, (1, 9)), (2.05, 0.04, (1, 14))):
-            pen = QPen(with_alpha(C.PRI, a), 1)
-            pen.setDashPattern(list(dash))
-            p.setPen(pen)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawEllipse(QPointF(cx, cy), r * k, r * k)
-        # cross-hair rules through the core, fading out
-        for sgn in (-1, 1):
-            hg = QLinearGradient(cx + sgn * r * 1.15, 0, cx + sgn * r * 2.3, 0)
-            hg.setColorAt(0.0, with_alpha(C.PRI, 0.16))
-            hg.setColorAt(1.0, with_alpha(C.PRI, 0.0))
-            p.setPen(QPen(QBrush(hg), 1))
-            p.drawLine(QLineF(cx + sgn * r * 1.15, cy, cx + sgn * r * 2.3, cy))
-
-    # the lines from each panel to the core
-    for line in lines:
-        if len(line) < 2:
-            continue
-        path = QPainterPath(line[0])
-        for q in line[1:]:
-            path.lineTo(q)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(with_alpha(C.PRI, 0.07 * max(0.4, g)), 4))
-        p.drawPath(path)
-        p.setPen(QPen(with_alpha(C.PRI, 0.36), 1))
-        p.drawPath(path)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(qcol(C.PRI)))
-        p.drawEllipse(line[0], 2.6, 2.6)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(with_alpha(C.PRI, 0.8), 1.2))
-        p.drawEllipse(line[-1], 3.2, 3.2)
-        # a short tick across every bend
-        for q in line[1:-1]:
-            p.setPen(QPen(with_alpha(C.PRI, 0.55), 1))
-            p.drawEllipse(q, 1.4, 1.4)
-
-    # the screen's edges: rulers on both sides and brackets in the corners
-    p.setPen(QPen(with_alpha(C.PRI, 0.16), 1))
-    y = H * 0.22
-    i = 0
-    while y < H * 0.78:
-        ln = 7 if i % 5 == 0 else 3
-        p.drawLine(QLineF(2, y, 2 + ln, y))
-        p.drawLine(QLineF(W - 2, y, W - 2 - ln, y))
-        y += 9
-        i += 1
+        for _ in range(min(900,W*H//2400)):
+            p.drawPoint(rnd.randrange(max(1,W)), rnd.randrange(max(1,H)))
     p.end()
     return pm
 
@@ -313,31 +209,14 @@ class DockButton(QPushButton):
             return
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         W = self.width()
-        hot = self.underMouse()
-        on = self.isChecked() or self.isDown()
-        col = qcol(C.PRI)
-        cx, cy, r = W / 2, 18.0, 15.5
-        g = QRadialGradient(cx, cy, r + 6)
-        g.setColorAt(0.0, with_alpha(C.PRI, 0.30 if on else 0.16 if hot else 0.06))
-        g.setColorAt(1.0, with_alpha(C.PRI, 0.0))
+        on = self.isChecked() or self.isDown() or self.underMouse()
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(g))
-        p.drawEllipse(QPointF(cx, cy), r + 6, r + 6)
-        p.setBrush(QBrush(with_alpha(C.BG, 0.6)))
-        p.setPen(QPen(with_alpha(C.PRI, 0.95 if (on or hot) else 0.42), 1.2))
-        p.drawEllipse(QPointF(cx, cy), r, r)
-        # two lit arcs on the ring
-        pen = QPen(with_alpha(C.PRI, 1.0 if (on or hot) else 0.75), 2.2)
-        pen.setCapStyle(Qt.PenCapStyle.FlatCap)
-        p.setPen(pen)
-        rr = QRectF(cx - r - 3, cy - r - 3, (r + 3) * 2, (r + 3) * 2)
-        for st in (35, 215):
-            p.drawArc(rr, st * 16, 40 * 16)
-        paint_icon(p, self._kind, QRectF(cx - 8, cy - 8, 16, 16),
-                   qcol(C.WHITE) if (on or hot) else col)
-        p.setFont(px_font(8, QFont.Weight.DemiBold, spacing=1.4))
-        p.setPen(QPen(qcol(C.WHITE) if (on or hot) else with_alpha(C.PRI, 0.75)))
-        p.drawText(QRectF(0, 37, W, 14), Qt.AlignmentFlag.AlignCenter, self._label)
+        p.setBrush(QBrush(qcol(C.PANEL2 if on else C.PANEL)))
+        p.drawRoundedRect(QRectF(2, 2, W-4, self.height()-4), 8, 8)
+        paint_icon(p, self._kind, QRectF(W/2-8, 8, 16, 16), qcol(C.PRI if on else C.TEXT_MED))
+        p.setFont(px_font(10, QFont.Weight.DemiBold))
+        p.setPen(QPen(qcol(C.WHITE if on else C.TEXT_MED)))
+        p.drawText(QRectF(0, 29, W, 16), Qt.AlignmentFlag.AlignCenter, self._label)
         p.end()
 
 
@@ -388,26 +267,9 @@ class Dock(QWidget):
         else:
             x0 = x1 = W / 2
         base = 16.0
-        # the plate the buttons sit on
-        plate = QPolygonF([QPointF(x0 - 20, base), QPointF(x0, 3), QPointF(x1, 3),
-                           QPointF(x1 + 20, base), QPointF(x1 + 20, H), QPointF(x0 - 20, H)])
-        pg = QLinearGradient(0, 0, 0, H)
-        pg.setColorAt(0.0, with_alpha(C.PRI, 0.10))
-        pg.setColorAt(1.0, with_alpha(C.PRI, 0.02))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(pg))
-        p.drawPolygon(plate)
-        # the rule along the top, rising over the plate
-        lg = QLinearGradient(0, 0, W, 0)
-        lg.setColorAt(0.0, with_alpha(C.PRI, 0.05))
-        lg.setColorAt(0.5, with_alpha(C.PRI, 0.55))
-        lg.setColorAt(1.0, with_alpha(C.PRI, 0.05))
-        p.setPen(QPen(QBrush(lg), 1))
-        p.drawPolyline(QPolygonF([QPointF(0, base), QPointF(x0 - 20, base), QPointF(x0, 3),
-                                  QPointF(x1, 3), QPointF(x1 + 20, base), QPointF(W, base)]))
-        p.setPen(QPen(qcol(C.PRI), 2))
-        p.drawLine(QLineF(x0 + 8, 3, x0 + 48, 3))
-        p.drawLine(QLineF(x1 - 48, 3, x1 - 8, 3))
+        p.fillRect(QRectF(0, 0, W, H), qcol(C.PANEL))
+        p.setPen(QPen(qcol(C.BORDER), 1))
+        p.drawLine(QLineF(0, .5, W, .5))
         # status on the left, shortcuts on the right, in the band under the rule
         p.setFont(px_font(9, QFont.Weight.DemiBold, spacing=1.3))
         fm = p.fontMetrics()
@@ -434,9 +296,8 @@ class Dock(QWidget):
 
 
 # ── the Appearance panel ─────────────────────────────────────────────────────
-ACCENTS = (("CYAN", "#00d4ff"), ("ICE", "#8fe3ff"), ("EMERALD", "#00ffa3"),
-           ("GOLD", "#ffc233"), ("CRIMSON", "#ff3b5c"), ("VIOLET", "#a879ff"),
-           ("WHITE", "#d8e6ee"))
+ACCENTS = (("Sand", "#c5aa83"), ("Silver", "#b8c0c8"), ("Sage", "#8bbca2"),
+           ("Slate", "#889baa"), ("Copper", "#c9977b"), ("Ivory", "#e2d8c6"))
 
 
 class _Seg(QWidget):
@@ -564,7 +425,7 @@ class AppearanceOverlay(QFrame):
             grid.addWidget(w, rowi[0], 1)
             rowi[0] += 1
 
-        self._centre = _Seg((("deck", "ARC CORE"), ("core", "REACTOR"), ("face", "FACE")), centre)
+        self._centre = _Seg((("deck", "SPHERE"), ("core", "REACTOR"), ("face", "FACE")), centre)
         self._centre.picked.connect(self.centre_picked.emit)
         row("CENTRE", self._centre)
 
@@ -597,7 +458,7 @@ class AppearanceOverlay(QFrame):
             row(label, s)
             return s
 
-        seg("panels", (("hud", "HUD"), ("classic", "CLASSIC")), "PANELS")
+        seg("panels", (("hud", "ROUNDED"), ("classic", "SQUARE")), "PANELS")
         seg("backdrop", (("grid", "GRID"), ("hex", "HEX"), ("stars", "STARS"), ("plain", "PLAIN")),
             "BACKGROUND")
         seg("motion", (("full", "FULL"), ("calm", "CALM"), ("off", "STILL")), "MOTION")
@@ -728,14 +589,14 @@ class AppearanceOverlay(QFrame):
         self._close(rebuild=True)
 
     def _restore_original(self) -> None:
-        """Restore the original classic Mark-LVIII appearance fallback."""
+        """Restore the quieter reactor appearance; keep the new workbench."""
         for k, v in UI_LOOK_DEFAULTS.items():
             LOOK[k] = dict(v) if isinstance(v, dict) else v
         LOOK["quantum_reactor"] = False
         LOOK["perf_mode"] = "balanced"
         LOOK.set("quantum_reactor", False)
-        self.centre_picked.emit("reactor")
-        self.accent_picked.emit("#00d4ff")
+        self.centre_picked.emit("core")
+        self.accent_picked.emit("#b8c0c8")
         self.look_changed.emit("*")
         self._close(rebuild=True)
 

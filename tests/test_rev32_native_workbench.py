@@ -60,6 +60,19 @@ class TestRev32NativeWorkbench(unittest.TestCase):
         self.assertEqual(baseline["gui/overlays.py"],
                          "54ee333b3ac5e24cd35f54000ad39463169448e54823d8477ce479cc0f4e2100")
         baseline["gui/overlays.py"] = "d8fed3a77c131d70ed19458fde2087f1ed04a6e344ad113cc3f180b52062bc75"
+        # Owner explicitly requested the startup-workbench redesign. Keep the
+        # historical manifest unchanged and pin each reviewed replacement.
+        baseline.update({
+            "gui/window.py": "82a2213e297c0d0c6b6d24ee9097f9d28125eb7869fd427c059cdb853c460c02",
+            "gui/hud.py": "e21955558b46416acd05e23237ffab2beab23b959f9d892df8f6800d474ed2bd",
+            "gui/theme.py": "6649429a331ef2b900c58800805b068658a92e8ce1ee11f43ed3e4d59a8289aa",
+            "gui/style.py": "101ebcdaba9ff0e44c9e631d78b0250f1a3369c62403685086fe225515bbb846",
+            "gui/widgets.py": "ce1c11e5a8de1535624d67ea0de797100e0babc992f615bacc8e433feeb6c8c8",
+            "gui/overlays.py": "d4c256c858949440bf8be990c2ace514e3b813d9e8afbf8724b4dde00562bfbc",
+            "gui/look.py": "3f3162e441864635c1aabdc1b68997c3ab4135628f7d3da58b42cba669cea137",
+            "gui/workbench.py": "907cb072b31a7cc972ab51b64bb139e2960b84a3f46bc194e368c4dfe2f074b6",
+            "gui/metrics.py": "017b14efc183cc67f72ddd6b49ec8e378b19e949b4be55415fc147db78559310",
+        })
         # gui/ayat_hub.py has exactly one additive LIVE WORKBENCH button binding.
         for rel, expected in baseline.items():
             if rel == "gui/ayat_hub.py":
