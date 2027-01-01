@@ -37,6 +37,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -68,6 +69,7 @@ class _MockServer(BaseHTTPRequestHandler):
 
     vision = True
     turn = [0]
+    posts = 0
 
     def log_message(self, *a):
         pass
@@ -84,6 +86,7 @@ class _MockServer(BaseHTTPRequestHandler):
         self._json({"data": [{"id": "qwen3:8b"}, {"id": "gemma3:4b"}]})
 
     def do_POST(self):
+        type(self).posts += 1
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         content = body["messages"][-1].get("content")
         has_image = isinstance(content, list) and any(
@@ -305,9 +308,21 @@ async def test_full_stack_over_http():
     section("[3] Engine -> httpx -> HTTP -> server")
     _MockServer.turn[0] = 0
     srv = start_server()
+    admission = None
     try:
         llm = OpenAICompatLLM({"base_url": f"http://127.0.0.1:{srv.server_port}",
                                "model": "qwen3:8b"})
+        original_posts = _MockServer.posts
+        try:
+            llm.complete([{"role": "user", "content": "fixture"}])
+            blocked = False
+        except RuntimeError as exc:
+            blocked = "Zero-cost model eligibility unverified" in str(exc)
+        check("unverified loopback generation blocked before HTTP", blocked and
+              _MockServer.posts == original_posts)
+        admission = patch("core.model_cost_policy.allows_generation",
+                          side_effect=lambda base, model: base == llm.base and model == llm.model)
+        admission.start()
         eng = PipelineEngine(llm, config=Cfg())
         said, ran = [], []
 
@@ -341,7 +356,10 @@ async def test_full_stack_over_http():
         check("both turns' text arrived", "".join(said) == "One moment.Done.",
               repr("".join(said)))
     finally:
+        if admission is not None:
+            admission.stop()
         srv.shutdown()
+        srv.server_close()
 
 
 def test_vision_is_asked_not_guessed():
@@ -358,8 +376,13 @@ def test_vision_is_asked_not_guessed():
         saved = {}
         llm = OpenAICompatLLM({"base_url": f"http://127.0.0.1:{srv.server_port}",
                                "model": "llava:7b"})
-        check("a fresh model is measured without TEST being pressed",
-              llm.ensure_vision_known(save=saved.update) is True)
+        before = _MockServer.posts
+        check("unverified vision probe cannot dispatch generation",
+              llm.can_see() is False and _MockServer.posts == before)
+        with patch("core.model_cost_policy.allows_generation",
+                   side_effect=lambda base, model: base == llm.base and model == llm.model):
+            check("a fresh model is measured without TEST being pressed",
+                  llm.ensure_vision_known(save=saved.update) is True)
         check("the answer is stored with the model it was measured on",
               saved.get("vision") == "1" and saved.get("vision_model") == "llava:7b",
               str(saved))
@@ -381,6 +404,7 @@ def test_vision_is_asked_not_guessed():
               changed._vision_known == "", changed._vision_known)
     finally:
         srv.shutdown()
+        srv.server_close()
 
     for can_see in (True, False):
         _MockServer.vision = can_see
@@ -388,11 +412,14 @@ def test_vision_is_asked_not_guessed():
         try:
             llm = OpenAICompatLLM({"base_url": f"http://127.0.0.1:{srv.server_port}",
                                    "model": "m"})
-            ok, msg = llm.probe()
+            with patch("core.model_cost_policy.allows_generation",
+                       side_effect=lambda base, model: base == llm.base and model == llm.model):
+                ok, msg = llm.probe()
             check(f"server vision={can_see} -> detected {llm.caps['vision']}",
                   ok and llm.caps["vision"] is can_see, msg)
         finally:
             srv.shutdown()
+            srv.server_close()
     _MockServer.vision = True
 
 
@@ -497,9 +524,13 @@ async def test_failures_name_the_part():
     logs2: list[str] = []
     from providers.llm_openai import OpenAICompatLLM
     dead = OpenAICompatLLM({"base_url": "http://127.0.0.1:9", "model": "m"})
-    said2 = await run(PipelineEngine(dead, config=Cfg(), log=logs2.append))
+    import httpx
+    with patch("core.model_cost_policy.allows_generation",
+               side_effect=lambda base, model: base == dead.base and model == dead.model), \
+         patch.object(httpx.AsyncClient, "stream", side_effect=httpx.ConnectError("fixture connection refused")):
+        said2 = await run(PipelineEngine(dead, config=Cfg(), log=logs2.append))
     check("an unreachable model is reported as the MODEL",
-          any("the language model failed" in l for l in logs2), str(logs2))
+          any("the language model failed" in l and "ConnectError" in l for l in logs2), str(logs2))
     check("the model's address is named",
           any("127.0.0.1:9" in l for l in logs2), str(logs2))
     check("what it says out loud names the part too",

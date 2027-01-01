@@ -35,6 +35,11 @@ def tracked_production_paths(root: Path = ROOT) -> list[str]:
     return sorted(set(paths))
 
 
+def coverage_include_arg(paths: list[str]) -> str:
+    """Anchor Git-relative names to the report cwd, not arbitrary basenames."""
+    return "--include=" + ",".join("./" + path for path in paths)
+
+
 def validate_inventory(report: Path, expected: list[str]) -> None:
     """Never report 100% when discovery silently drops an application file."""
     data = json.loads(report.read_text(encoding="utf-8"))
@@ -172,8 +177,8 @@ def main():
     whole.mkdir(exist_ok=True)
     all_paths = tracked_production_paths()
     scoped_paths = [p for p in all_paths if p.split("/")[0] in SCOPED_PACKAGES]
-    scoped = "--include=" + ",".join(scoped_paths)
-    broad = "--include=" + ",".join(all_paths)
+    scoped = coverage_include_arg(scoped_paths)
+    broad = coverage_include_arg(all_paths)
     env = os.environ.copy()
     # Never inherit service proxy credentials; all HTTP in the suite is
     # in-process, local loopback, or mocked. No live integration tests here.

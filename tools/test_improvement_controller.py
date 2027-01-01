@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -37,19 +38,41 @@ def test_improvement_state_files_present() -> None:
 
 
 def test_controller_and_scorecard() -> None:
-    from core.improvement_controller import IMPROVEMENT_CONTROLLER, compute_scorecard
+    from core.improvement_controller import ImprovementController, compute_scorecard
 
     sc = compute_scorecard()
     assert 0 <= sc["overall_score"] <= 100
     assert len(sc["categories"]) == 14
     assert "REQ-CALL-03" in sc["blocked_requirements"]
 
-    assert IMPROVEMENT_CONTROLLER.start()["ok"] is True
-    assert IMPROVEMENT_CONTROLLER.pause()["paused"] is True
-    assert IMPROVEMENT_CONTROLLER.resume()["paused"] is False
-    hc = IMPROVEMENT_CONTROLLER.run_health_check_now()
-    assert (hc["ok"] is True and hc["brain_ok"] is True) or hc.get("skipped") is True
-    assert IMPROVEMENT_CONTROLLER.emergency_stop()["emergency"] is True
+    controller = ImprovementController()
+    # Exercise the lifecycle without starting unrelated scheduled jobs. Test
+    # both headless and working-device results instead of requiring hardware.
+    with (patch.object(controller, "_loop", side_effect=controller._stop_event.wait),
+          patch("core.improvement_controller.is_emergency_stopped", return_value=False),
+          patch.object(controller, "_under_high_load", return_value=False),
+          patch("core.improvement_controller.audit_event"),
+          patch("core.system_diagnostics.audio_devices_summary") as audio):
+        try:
+            assert controller.start()["ok"] is True
+            assert controller.pause()["paused"] is True
+            assert controller.resume()["paused"] is False
+            for audio_ok in (True, False):
+                audio.return_value = {"ok": audio_ok, "inputs": [], "outputs": [],
+                                      "error": "" if audio_ok else "no audio device"}
+                hc = controller.run_health_check_now()
+                assert hc["brain_ok"] is True, hc
+                assert hc["ok"] is audio_ok, hc
+                assert hc["audio"] == audio.return_value
+                job = controller.status()["jobs"]["health_check"]
+                assert job["status"] == ("PASS" if audio_ok else "WARNING")
+            with patch.object(controller, "_under_high_load", return_value=True):
+                assert controller.run_health_check_now()["skipped"] is True
+        finally:
+            assert controller.emergency_stop()["emergency"] is True
+            if controller._thread is not None:
+                controller._thread.join(timeout=2)
+                assert not controller._thread.is_alive()
     print(f"PASS  ImprovementController & Quality Scorecard (overall={sc['overall_score']})")
 
 

@@ -1,10 +1,12 @@
 """Repository-wide inventory cannot silently lose unexecuted Python files."""
 import json
+import os
 import subprocess
+import sys
 
 import pytest
 
-from tools.coverage_gate import tracked_production_paths, validate_inventory
+from tools.coverage_gate import coverage_include_arg, tracked_production_paths, validate_inventory
 
 
 def test_tracked_python_inventory_excludes_tests_but_not_entry_points(tmp_path):
@@ -31,3 +33,18 @@ def test_report_inventory_detects_missing_and_unexpected_files(tmp_path):
         validate_inventory(path, ["core/example.py", "main.py", "unused.py"])
     with pytest.raises(RuntimeError, match="unexpected=.*main.py"):
         validate_inventory(path, ["core/example.py"])
+
+
+def test_coverage_filter_does_not_match_nested_dependency_basename(tmp_path):
+    # Run the real reporting CLI against identical filenames at two locations.
+    (tmp_path / "vendor").mkdir()
+    for name in ("main.py", "vendor/main.py"):
+        (tmp_path / name).write_text("value = 1\n", encoding="utf-8")
+    runner = tmp_path / "runner.py"
+    runner.write_text("import runpy\nrunpy.run_path('main.py')\nrunpy.run_path('vendor/main.py')\n", encoding="utf-8")
+    config = tmp_path / ".coveragerc"
+    config.write_text("[run]\nbranch = True\nsource = .\n", encoding="utf-8")
+    env = dict(os.environ, COVERAGE_FILE=str(tmp_path / ".coverage"), COVERAGE_RCFILE=str(config))
+    for args in (("run", "runner.py"), ("json", coverage_include_arg(["main.py"]), "-o", "report.json")):
+        subprocess.run([sys.executable, "-m", "coverage", *args], cwd=tmp_path, env=env, check=True)
+    validate_inventory(tmp_path / "report.json", ["main.py"])

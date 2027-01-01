@@ -64,3 +64,6 @@ Recover exact historical Win32 and audio-device failure boundaries and refuse ca
 
 ### 2027-01-01 — CI failure reconciliation
 Use hosted Windows traceback to fix the actual post-commit memory logging failure, rather than hiding it by forcing UTF-8 in CI. Preserve the production free-only admission boundary; old success-path tests may explicitly substitute admission only while using a local fake transport or mock provider, with real-policy refusal checked separately. No test removed or marked expected failure.
+
+### 2027-01-01 — complete deterministic coverage reconciliation
+Exercise actual health results rather than assuming a physical audio device on a headless runner; isolate scheduler side effects and check both successful and warning outcomes. Preserve the fail-closed zero-cost gate and assert zero loopback generation POSTs without admission, then test transport under a narrow synthetic admission. Anchor coverage filters to exact tracked relative paths so a dependency's `main.py` cannot pollute the inventory; retain strict inventory equality and all existing floors. Use the combined 199-file evidence for prioritization, not the narrower scoped metric or a claim of complete application validation. No new package, paid service, frontend or production policy change.
