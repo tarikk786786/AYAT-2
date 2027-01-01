@@ -5,6 +5,7 @@ legal book discovery via OpenLibrary & Project Gutenberg.
 """
 from __future__ import annotations
 
+from contextlib import closing
 import hashlib
 import json
 import re
@@ -17,7 +18,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from core.security_hub import audit_event, wrap_untrusted
+from core.security_hub import audit_event, wrap_untrusted, tool_execution_blocked, is_permitted
 
 from core.paths import data_dir
 
@@ -101,6 +102,8 @@ def _split_chapters(text: str, default_title: str) -> list[tuple[str, str]]:
 
 
 def import_document(file_path: str | Path, title: str | None = None) -> dict[str, Any]:
+    if tool_execution_blocked() or not is_permitted("file_write_enabled"):
+        return {"ok": False, "error": "Knowledge import blocked by permissions"}
     p = Path(file_path)
     if not p.exists() or not p.is_file():
         return {"ok": False, "error": f"File not found: {file_path}"}
@@ -114,7 +117,9 @@ def import_document(file_path: str | Path, title: str | None = None) -> dict[str
     words = len(text.split())
     chapters = _split_chapters(text, doc_title)
 
-    with _conn() as c:
+    if tool_execution_blocked() or not is_permitted("file_write_enabled"):
+        return {"ok": False, "error": "Knowledge import blocked by permissions"}
+    with closing(_conn()) as c, c:
         existing = c.execute("SELECT id, title FROM documents WHERE sha256 = ?", (sha,)).fetchone()
         if existing:
             return {"ok": False, "duplicate": True, "existing_id": existing[0], "error": f"Duplicate of '{existing[1]}'"}
@@ -132,7 +137,7 @@ def import_document(file_path: str | Path, title: str | None = None) -> dict[str
 
 
 def list_documents() -> list[dict[str, Any]]:
-    with _conn() as c:
+    with closing(_conn()) as c, c:
         rows = c.execute(
             "SELECT id, title, doc_type, word_count, added_at, source_path FROM documents ORDER BY id DESC"
         ).fetchall()
@@ -143,30 +148,33 @@ def list_documents() -> list[dict[str, Any]]:
 
 
 def search_library(query: str, limit: int = 8) -> list[dict[str, Any]]:
-    q = re.sub(r"[^\w\s]", " ", str(query or "")).strip()
-    if not q:
+    terms = re.findall(r"[^\W_]+", str(query or ""))[:32]
+    if not terms:
         return []
-    with _conn() as c:
+    # FTS5 treats unquoted AND/OR/NOT/NEAR as syntax. Treat user words
+    # literally and bound the query and result size.
+    q = " AND ".join(f'"{term}"' for term in terms)
+    with closing(_conn()) as c, c:
         rows = c.execute(
             """SELECT d.id, d.title, c.chapter_title, snippet(doc_chunks, 2, '[', ']', '...', 24)
                FROM doc_chunks c
                JOIN documents d ON d.id = c.doc_id
                WHERE doc_chunks MATCH ?
                LIMIT ?""",
-            (q, max(1, limit)),
+            (q, max(1, min(100, int(limit)))),
         ).fetchall()
     return [{"doc_id": r[0], "title": r[1], "chapter": r[2], "snippet": r[3]} for r in rows]
 
 
 def export_to_obsidian(doc_id: int) -> dict[str, Any]:
-    with _conn() as c:
+    if tool_execution_blocked() or not is_permitted("file_write_enabled"):
+        return {"ok": False, "error": "Knowledge export blocked by permissions"}
+    with closing(_conn()) as c, c:
         doc = c.execute("SELECT title, doc_type, added_at, sha256 FROM documents WHERE id = ?", (doc_id,)).fetchone()
         if not doc:
             return {"ok": False, "error": f"Document {doc_id} not found"}
         chunks = c.execute("SELECT chapter_title, content FROM doc_chunks WHERE doc_id = ?", (doc_id,)).fetchall()
-    EXPORT_DIR.mkdir(parents=True, exist_ok=True)
     safe_name = re.sub(r"[^\w\- ]", "", doc[0]).strip().replace(" ", "_") or f"doc_{doc_id}"
-    out = EXPORT_DIR / f"{safe_name}.md"
     lines = [
         "---",
         f'title: "{doc[0]}"',
@@ -183,16 +191,28 @@ def export_to_obsidian(doc_id: int) -> dict[str, Any]:
         lines.append(f"## {ch_title}")
         lines.append(body)
         lines.append("")
-    out.write_text("\n".join(lines), encoding="utf-8")
+    if tool_execution_blocked() or not is_permitted("file_write_enabled"):
+        return {"ok": False, "error": "Knowledge export blocked by permissions"}
+    # A second document with the same title must not overwrite an earlier file.
+    out = EXPORT_DIR / f"{safe_name[:100]}-{doc_id}.md"
+    from memory.memory_manager import _atomic_bytes
+    try:
+        _atomic_bytes(out, "\n".join(lines).encode("utf-8"))
+    except OSError:
+        return {"ok": False, "error": "Knowledge export could not be saved"}
     return {"ok": True, "path": str(out)}
 
 
 def discover_books(query: str, limit: int = 5) -> dict[str, Any]:
     """Search OpenLibrary & Gutendex (Project Gutenberg) for legal books."""
-    q = urllib.parse.quote_plus(str(query or "").strip())
+    if tool_execution_blocked():
+        return {"ok": False, "error": "Emergency stop active", "results": []}
+    q = urllib.parse.quote_plus(str(query or "").strip()[:300])
+    limit = max(1, min(20, int(limit)))
     if not q:
         return {"ok": False, "error": "Empty book query", "results": []}
     results: list[dict[str, Any]] = []
+    sources_ok = []
     try:
         req = urllib.request.Request(
             f"https://openlibrary.org/search.json?q={q}&limit={limit}",
@@ -200,17 +220,24 @@ def discover_books(query: str, limit: int = 5) -> dict[str, Any]:
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        for doc in (data.get("docs") or [])[:limit]:
-            results.append({
+        if not isinstance(data, dict) or not isinstance(data.get("docs"), list):
+            raise ValueError("Invalid OpenLibrary response")
+        source_results = []
+        for doc in data["docs"][:limit]:
+            source_results.append({
                 "source": "OpenLibrary",
                 "title": doc.get("title", ""),
                 "authors": ", ".join((doc.get("author_name") or [])[:2]),
                 "year": doc.get("first_publish_year", ""),
                 "url": f"https://openlibrary.org{doc.get('key', '')}",
             })
+        results.extend(source_results)
+        sources_ok.append("OpenLibrary")
     except Exception:
         pass
 
+    if tool_execution_blocked():
+        return {"ok": False, "error": "Emergency stop active", "results": []}
     try:
         req = urllib.request.Request(
             f"https://gutendex.com/books/?search={q}",
@@ -218,16 +245,25 @@ def discover_books(query: str, limit: int = 5) -> dict[str, Any]:
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
             gdata = json.loads(resp.read().decode("utf-8"))
-        for b in (gdata.get("results") or [])[:limit]:
+        if not isinstance(gdata, dict) or not isinstance(gdata.get("results"), list):
+            raise ValueError("Invalid Gutendex response")
+        source_results = []
+        for b in gdata["results"][:limit]:
             authors = ", ".join(a.get("name", "") for a in (b.get("authors") or [])[:2])
-            results.append({
+            source_results.append({
                 "source": "Project Gutenberg",
                 "title": b.get("title", ""),
                 "authors": authors,
                 "year": "Public Domain",
                 "url": f"https://www.gutenberg.org/ebooks/{b.get('id', '')}",
             })
+        results.extend(source_results)
+        sources_ok.append("Project Gutenberg")
     except Exception:
         pass
 
-    return {"ok": True, "count": len(results), "results": results, "untrusted_note": wrap_untrusted("books_api", json.dumps(results[:3]))}
+    if tool_execution_blocked():
+        return {"ok": False, "error": "Emergency stop active", "results": []}
+    return {"ok": bool(sources_ok), "partial": len(sources_ok) == 1, "sources_ok": sources_ok,
+            "count": len(results), "results": results,
+            "untrusted_note": wrap_untrusted("books_api", json.dumps(results[:3]))}

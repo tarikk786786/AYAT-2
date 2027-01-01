@@ -11,9 +11,12 @@ import urllib.request
 from typing import Any
 
 from memory.config_manager import load_api_keys
+from core.security_hub import tool_execution_blocked, wrap_untrusted
 
 
 def search_movies(query: str) -> dict[str, Any]:
+    if tool_execution_blocked():
+        return {"ok": False, "error": "Emergency stop active", "results": []}
     q = str(query or "").strip()
     if not q:
         return {"ok": False, "error": "Please provide a movie title.", "results": []}
@@ -39,13 +42,18 @@ def search_movies(query: str) -> dict[str, Any]:
         }
 
     try:
-        enc = urllib.parse.quote_plus(q)
+        if tool_execution_blocked():
+            return {"ok": False, "error": "Emergency stop active", "results": []}
         req = urllib.request.Request(
-            f"https://api.themoviedb.org/3/search/movie?api_key={tmdb_key}&query={enc}&region=IN",
+            f"https://api.themoviedb.org/3/search/movie?{urllib.parse.urlencode({'api_key': tmdb_key, 'query': q, 'region': 'IN'})}",
             headers={"User-Agent": "AYAT-Media/1.0"},
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
             data = json.loads(resp.read().decode("utf-8"))
+        if tool_execution_blocked():
+            return {"ok": False, "error": "Emergency stop active", "results": []}
+        if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+            raise ValueError("Invalid movie response")
         movies = [
             {
                 "id": m.get("id"),
@@ -56,6 +64,7 @@ def search_movies(query: str) -> dict[str, Any]:
             }
             for m in (data.get("results") or [])[:5]
         ]
-        return {"ok": True, "provider": "TMDB", "tmdb_configured": True, "results": movies}
-    except Exception as e:
-        return {"ok": False, "error": str(e), "results": []}
+        return {"ok": True, "provider": "TMDB", "tmdb_configured": True, "results": movies,
+                "wrapped": wrap_untrusted("tmdb", json.dumps(movies))}
+    except Exception:
+        return {"ok": False, "error": "TMDB request failed or returned invalid data", "results": []}

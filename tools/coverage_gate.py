@@ -198,7 +198,8 @@ def main():
         # individual tests can still be run on a minimal developer install.
         run("-c", "import pandas, openpyxl, PIL.Image, docx, pptx, fastapi, multipart, bs4, requests, google.genai")
         run("-m", "coverage", "erase")
-        run("-m", "coverage", "run", "-m", "pytest", "tests/", "-q")
+        run("-m", "coverage", "run", "-m", "pytest", "tests/", "-q", "--junitxml", str(out / "pytest.xml"))
+        run(str(ROOT / "tools" / "section_acceptance.py"), "--junit", str(out / "pytest.xml"), "--out", str(out / "section-acceptance.json"))
         run("-m", "coverage", "json", scoped, "-o", str(out / "main.json"))
         run("-m", "coverage", "json", broad, "-o", str(whole / "main.json"))
         validate_inventory(out / "main.json", scoped_paths)

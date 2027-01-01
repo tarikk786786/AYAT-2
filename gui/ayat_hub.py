@@ -801,14 +801,16 @@ class AyatControlCenter(QWidget):
                 def _work():
                     from actions.background_monitor import list_monitors
                     routines_list = []
+                    routine_state = "NOT ATTACHED"
                     try:
                         from core.routines import desktop
                         eng = desktop.engine()
                         if eng is not None:
-                            routines_list = [{"id": r.get("id"), "name": r.get("name"), "enabled": r.get("enabled"), "when": eng.describe(r)} for r in eng.list_routines()]
+                            routines_list = [{"id": r.get("id"), "name": r.get("name"), "enabled": r.get("enabled"), "when": eng.describe(r)} for r in eng.list()]
+                            routine_state = "LOADED"
                     except Exception:
-                        pass
-                    return {"monitors": list_monitors(), "routines": routines_list}
+                        routine_state = "UNAVAILABLE"
+                    return {"monitors": list_monitors(), "routines": routines_list, "routine_state": routine_state}
                 self._run_async(o7, _work, "Loading reminders & routines...")
             def _r_add():
                 q = rem_in.text().strip()
@@ -924,7 +926,10 @@ class AyatControlCenter(QWidget):
             def _s_draft():
                 from core.social_intelligence import add_draft, list_drafts
                 if soc_body.text().strip():
-                    add_draft("social", soc_tag.text().strip() or "general", soc_body.text().strip())
+                    result = add_draft("social", soc_tag.text().strip() or "general", soc_body.text().strip())
+                    if not result.get("ok"):
+                        self._display(o10, result)
+                        return
                     soc_body.clear()
                 self._display(o10, list_drafts())
             l.addLayout(self._row(soc_tag, soc_body))

@@ -33,7 +33,9 @@ jobs:
       - name: Run pytest suites
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest tests/ -v
+        run: python -m pytest tests/ -v --junitxml qa-native/pytest.xml
+      - name: Require section-by-section test evidence
+        run: python tools/section_acceptance.py --junit qa-native/pytest.xml --out qa-native/section-acceptance.json
       - name: Require native Hub test coverage
         env:
           QT_QPA_PLATFORM: offscreen
@@ -110,6 +112,8 @@ jobs:
         with:
           name: AYAT-coverage
           path: |
+            qa-coverage/pytest.xml
+            qa-coverage/section-acceptance.json
             qa-coverage/main.json
             qa-coverage/combined.json
             qa-coverage/coverage-gaps.json

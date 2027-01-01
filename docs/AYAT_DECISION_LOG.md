@@ -76,3 +76,6 @@ The current main controller and native UI remain authoritative. Treat permission
 
 ### 2027-01-01 — evidence-first all-layer testing
 Keep pairing-key length authoritative at the server and test real delivered HTML and actual JS, including duplicate request and reconnect boundaries. Do not advise insecure browser flags; retain only the intentional paired-device credential and require server validation before establishing a new session. Run hosted browser acceptance using a disposable archive and installed browser, not an owner profile or production data. Diagnostics distinguish limited measurements, blocked requirements and genuine checked results; no automatic gateway enrollment or live dispatch merely to report status. Current native Qt/SQLite measurements are scoped local fixtures. No test removed or coverage floor lowered.
+
+### 2027-01-01 — per-section test traceability
+Use actual JUnit evidence for the 18 existing Hub sections, preserve every workspace and map shared backend/boundary suites without summing duplicate counts. Correct observed calendar routine listing, knowledge import/search/export/discovery outcomes, draft atomicity/approval-state, and movie/social emergency gates without new controllers or external dependencies. Keep legacy cross-language/physical tests as explicit skips when unavailable, not green substitutions.
