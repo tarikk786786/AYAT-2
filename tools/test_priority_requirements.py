@@ -96,7 +96,7 @@ def test_03_long_prompt_prefix_cache_isolation():
     with patch.object(multi_brain.httpx, "Client", FakeClient), \
          patch.object(multi_brain, "_get_keys", return_value=["fixture-key-not-real"]), \
          patch.object(multi_brain, "_cache", {}), patch.object(multi_brain, "_cooldowns", {}), \
-         patch.object(multi_brain, "select_provider_chain", return_value=["groq"]):
+         patch.object(multi_brain, "select_provider_chain", return_value=["openrouter"]):
         r1 = multi_brain.chat_with_fallback(p1, task_type="reasoning", use_cache=True)
         r2 = multi_brain.chat_with_fallback(p2, task_type="reasoning", use_cache=True)
         r1_cached = multi_brain.chat_with_fallback(p1, task_type="reasoning", use_cache=True)

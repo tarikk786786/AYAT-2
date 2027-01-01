@@ -47,6 +47,8 @@ def test_multibrain_malformed_json_and_429_failover():
 
     with (
         patch.object(mb, "select_provider_chain", return_value=["deepseek", "openrouter", "nvidia"]),
+        patch.object(mb, "_generation_cost_allowed", return_value=True),  # synthetic transport only
+        patch.object(mb, "_cooldowns", {}),
         patch.object(mb, "_next_key", return_value="test-key"),
         patch("httpx.Client", _FakeClient),
     ):
@@ -55,6 +57,17 @@ def test_multibrain_malformed_json_and_429_failover():
     assert res["provider"] == "nvidia"
     assert res["text"] == "Fallback ok!"
     assert len(calls) == 3
+    # Without the fixture-only admission override, malformed free-route output
+    # must fail closed rather than reach paid fallback providers.
+    calls.clear()
+    with (
+        patch.object(mb, "select_provider_chain", return_value=["deepseek", "openrouter", "nvidia"]),
+        patch.object(mb, "_next_key", return_value="test-key"),
+        patch("httpx.Client", _FakeClient),
+    ):
+        result = mb.chat_with_fallback("fixture", use_cache=False)
+    assert not result["ok"]
+    assert len(calls) == 1 and "openrouter.ai" in calls[0]
 
 
 def test_multibrain_network_unavailable_bounded():

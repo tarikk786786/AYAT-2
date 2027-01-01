@@ -47,11 +47,11 @@ class AdaptiveIntelligenceTests(unittest.TestCase):
     def test_default_chain_skips_paid_only_and_unrequested_local(self):
         with patch.object(mb, "_get_keys", return_value=["test-key"]), patch.object(mb, "_cooldowns", {}):
             chain = mb.select_provider_chain("coding")
-            self.assertIn("groq", chain)
+            self.assertEqual(chain, ["openrouter"])
             self.assertNotIn("deepseek", chain)
             self.assertNotIn("aimlapi", chain)
             self.assertNotIn("ollama", chain)
-            self.assertEqual(mb.select_provider_chain("offline"), ["ollama"])
+            self.assertEqual(mb.select_provider_chain("offline"), [])
 
     def test_text_only_route_cannot_answer_image(self):
         with patch.object(mb, "select_provider_chain", return_value=["gemini", "ollama"]), \

@@ -115,6 +115,7 @@ def test_opt_in_router_is_in_real_fallback_and_events_are_metadata_only(config):
                                  "provider_omniroute_api_key": "test-router-credential"})
     with patch("core.security_hub.is_emergency_stopped", return_value=False), \
          patch.object(mb, "select_provider_chain", return_value=[]), \
+         patch.object(mb, "_generation_cost_allowed", return_value=True), \
          patch.object(mb, "omniroute_chat", return_value={"ok": True, "provider": "omniroute", "text": "hi"} ) as chat:
         result = mb.chat_with_fallback("private prompt")
         assert result["ok"] and result["model"] == "free/model"
@@ -128,6 +129,9 @@ def test_opt_in_router_is_in_real_fallback_and_events_are_metadata_only(config):
     assert any(e["state"] == "COMPLETED" for e in events)
     assert "private prompt" not in str(events)
     assert "test-router-credential" not in str(events)
+    with patch.object(mb, "select_provider_chain", return_value=[]), patch.object(mb, "omniroute_chat") as chat:
+        assert not mb.chat_with_fallback("unverified router")["ok"]
+        chat.assert_not_called()
 
 
 def test_router_is_not_enabled_by_key_alone_and_error_is_bounded(config):
@@ -152,6 +156,7 @@ def test_recursion_guard_survives_second_turn(config):
         return "answer"
     with patch("core.security_hub.is_emergency_stopped", return_value=False), \
          patch.object(mb, "select_provider_chain", return_value=["gemini"]), \
+         patch.object(mb, "_generation_cost_allowed", return_value=True),  \
          patch.object(mb, "_next_key", return_value="test-gemini-credential"), \
          patch.object(gemini, "text", side_effect=nested):
         for _ in range(2):

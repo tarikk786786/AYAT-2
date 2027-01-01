@@ -1,5 +1,6 @@
 """Real main.py runtime regressions; no owner settings, devices or providers."""
 import asyncio
+import hashlib
 import importlib.util
 import io
 import os
@@ -143,6 +144,9 @@ def test_news_local_then_cache_then_fallback(runtime_module, monkeypatch):
 @pytest.mark.parametrize("config,usable", [({},False),({"gemini_api_key":"  "},False),({"gemini_api_key":"test"},True),({"gemini_api_key":"test","local_only":True},False)])
 def test_live_usable(runtime_module,monkeypatch,config,usable):
     monkeypatch.setattr(cm,"load_api_keys",lambda:config)
+    monkeypatch.delenv("AYAT_GEMINI_FREE_KEY_SHA256", raising=False)
+    assert not runtime_module._gemini_usable()
+    monkeypatch.setenv("AYAT_GEMINI_FREE_KEY_SHA256", hashlib.sha256(b"test").hexdigest())
     assert runtime_module._gemini_usable() is usable
 
 
@@ -564,6 +568,7 @@ async def test_session_context_closes_and_clears_engine(live,runtime_module,monk
         client=Mock(return_value=NS(aio=NS(live=NS(connect=connect))))
         monkeypatch.setattr(m.genai,"Client",client)
         monkeypatch.setattr(m,"_get_api_key",lambda:"fixture-key")
+        monkeypatch.setenv("AYAT_GEMINI_FREE_KEY_SHA256", hashlib.sha256(b"fixture-key").hexdigest())
         monkeypatch.setattr(m,"get_voice",lambda:"Aoede")
         async with live._open_session("fixture-model","cfg") as session:assert session is fixture
         assert trace==[{"model":"fixture-model","config":"cfg"},"closed"]

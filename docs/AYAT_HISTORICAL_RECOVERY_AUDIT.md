@@ -230,3 +230,6 @@ Newly reconciled paths (supersede the outstanding list for these paths):
 - `tests/test_rev41_windows_foundation.py`
 - `tests/test_rev59_livekit_room_security.py`
 - `tests/test_windows_historical_recovery.py`
+
+## Hosted CI follow-up
+[Run 53088541967](https://github.com/tarikk786786/AYAT-2/actions/runs/53088541967) passed compile/critical lint but failed the full Windows suite (884 passed, 4 skipped, 300 subtests, 9 failures): eight older test assumptions contradict the current billing gates, and a Windows cp1252 Unicode log raised after memory persistence. Linux coverage failed on the eight outdated assumptions before reporting coverage. Fixed the memory log boundary and reconciled old fixtures without relaxing production billing policy. Local reruns: 14 memory tests, 4 router tests, 9 adaptive tests, 2 direct failure injection and 2 legacy direct cases passed. Full CI rerun pending.

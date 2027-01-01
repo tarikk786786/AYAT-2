@@ -305,7 +305,7 @@ def load_memory() -> dict:
             data = _read_locked()
             return _MemorySnapshot(data, _fingerprint(data))
     except (MemoryStoreError, OSError):
-        print("[Memory] Store unreadable; memory unavailable. Original preserved.")
+        _memory_log("[Memory] Store unreadable; memory unavailable. Original preserved.")
         return _MemorySnapshot(_empty_memory(), None)
 
 
@@ -365,9 +365,18 @@ def _trim_to_limit(memory: dict, *, deferred: list | None = None) -> dict:
     return memory
 
 
+def _memory_log(message: str) -> None:
+    # A closed console or Windows legacy codepage must not turn a completed
+    # encrypted write into an apparent failure and trigger duplicate retries.
+    try:
+        print(message)
+    except (OSError, UnicodeError):
+        pass
+
+
 def _notify_trim(dropped: list) -> None:
-    for key in dropped:
-        print(f"[Memory] 🗑️  Trimmed {key}")
+    if dropped:
+        _memory_log(f"[Memory] Trimmed {len(dropped)} entries")
     if dropped and _trim_notifier:
         try:
             _trim_notifier(
@@ -432,7 +441,7 @@ def update_memory(memory_update: dict) -> dict:
         memory = _read_locked()
         if _recursive_update(memory, memory_update):
             _commit_trimmed_locked(memory)
-            print(f"[Memory] 💾 Saved: {list(memory_update.keys())}")
+            _memory_log(f"[Memory] Saved {len(memory_update)} categories")
         return _MemorySnapshot(memory, _fingerprint(memory))
 
 def _entry_value(entry) -> str:
@@ -784,7 +793,7 @@ def save_session_summary(summary: str, language: str = "") -> None:
         sessions.append(entry)
         memory["sessions"] = sessions[-_SESSION_MAX:]
         _write_locked(memory)
-    print(f"[Memory] Session saved ({entry['date']}).")
+    _memory_log(f"[Memory] Session saved ({entry['date']}).")
 
 
 def pop_last_session() -> dict | None:

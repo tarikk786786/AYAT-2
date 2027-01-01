@@ -1,6 +1,7 @@
 """Actual protected memory codec, migration, cooperative process lock and backup tests."""
 import base64
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -149,6 +150,18 @@ class MemoryProtectionTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             memory.restore_memory_file(self.path, b'{"notes": {}}', expected_sha=None)
         self.assertFalse(self.path.exists())
+
+    def test_legacy_windows_console_encoding_does_not_fail_committed_write(self):
+        with io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict") as console:
+            with patch("sys.stdout", console):
+                memory.remember("नाम", "fixture")
+                memory.save_session_summary("fixture")
+        self.assertIn("नाम", memory.load_memory()["notes"])
+
+    def test_closed_log_sink_does_not_fail_committed_write(self):
+        with patch("builtins.print", side_effect=OSError("closed output")):
+            memory.remember("fixture", "saved")
+        self.assertEqual(memory.load_memory()["notes"]["fixture"]["value"], "saved")
 
     def test_cross_process_updates_are_serialized(self):
         worker = """

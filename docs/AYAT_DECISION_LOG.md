@@ -58,3 +58,6 @@ Recover task effects, storage, research and tools together; fail closed when a p
 
 ### 2027-01-01 — Windows foundation and LiveKit room isolation
 Recover exact historical Win32 and audio-device failure boundaries and refuse candidate publication without the actual executable. Restore LiveKit per-device rooms, TLS and token scope; merge authenticated device revocation into present dashboard without wholesale replacement of its current ingress policy. Existing issued tokens remain subject to server expiry, not instantaneous disconnection; remote session/transport and Asterisk media isolation still require separate reconciliation. No live provider or real Windows test asserted.
+
+### 2027-01-01 — CI failure reconciliation
+Use hosted Windows traceback to fix the actual post-commit memory logging failure, rather than hiding it by forcing UTF-8 in CI. Preserve the production free-only admission boundary; old success-path tests may explicitly substitute admission only while using a local fake transport or mock provider, with real-policy refusal checked separately. No test removed or marked expected failure.

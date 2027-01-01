@@ -74,12 +74,13 @@ def test_05_model_routing_and_failover():
     from core.multi_brain import select_provider_chain
 
     from unittest.mock import patch
-    with patch("core.multi_brain._get_keys", side_effect=lambda pid: ["test-provider"] if pid == "groq" else []):
+    with patch("core.multi_brain._get_keys", return_value=["test-provider"]), \
+         patch("core.multi_brain._cooldowns", {}):
         coding = select_provider_chain("coding")
         reasoning = select_provider_chain("reasoning")
-    offline = select_provider_chain("offline")
-    assert coding == reasoning == ["groq"]
-    assert "ollama" in offline
+        offline = select_provider_chain("offline")
+    assert coding == reasoning == ["openrouter"]
+    assert offline == []
 
 
 def test_06_calling_and_resampling():

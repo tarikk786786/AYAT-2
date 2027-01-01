@@ -5,6 +5,7 @@ import json
 import sys
 import threading
 import unittest
+from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -84,7 +85,10 @@ class TestRev30OmniRouteProvider(unittest.TestCase):
         self.assertEqual(res["models"], ["free/llama-3"])
         self.assertFalse(res["model_identity_verified"])
 
-    def test_chat_success_and_rejects_bad_auth_429_echo_tools(self):
+    @patch.object(multi_brain, "_generation_cost_allowed", return_value=True)
+    def test_chat_success_and_rejects_bad_auth_429_echo_tools(self, _admission):
+        # Only this loopback fake transport bypasses admission to exercise
+        # response validation. Production billing policy is tested separately.
         _MockRouterHandler.mode = "ok"
         res = multi_brain.omniroute_chat("salaam", "free/llama-3", port=self.port, client_key="rk-test-key-12345")
         self.assertTrue(res["ok"], res)
@@ -110,19 +114,20 @@ class TestRev30OmniRouteProvider(unittest.TestCase):
         tc = multi_brain.omniroute_chat("salaam", "free/llama-3", port=self.port, client_key="rk-test-key-12345")
         self.assertFalse(tc["ok"])
 
-    def test_configured_router_is_used_by_authoritative_controller(self):
+    def test_configured_router_cannot_bypass_billing_admission(self):
         from unittest.mock import patch
         _MockRouterHandler.mode = "ok"
         config = {"omniroute_model": "free/llama-3", "omniroute_port": str(self.port),
                   "provider_omniroute_api_key": _MockRouterHandler.expected_key}
         with patch("memory.config_manager.load_api_keys", return_value=config), \
              patch("core.security_hub.is_emergency_stopped", return_value=False), \
-             patch.dict("os.environ", {"OMNIROUTE_PORT": str(self.port)}):
+             patch.dict("os.environ", {"OMNIROUTE_PORT": str(self.port)}), \
+             patch.object(multi_brain, "omniroute_chat") as chat:
             result = multi_brain.chat_with_fallback("salaam")
-            self.assertTrue(result["ok"], result)
-            self.assertEqual(result["provider"], "omniroute")
-            self.assertEqual(result["model"], "free/llama-3")
-            self.assertFalse(result["model_identity_verified"])
+            self.assertFalse(result["ok"], result)
+            chat.assert_not_called()
+        blocked = multi_brain.omniroute_chat("salaam", "free/llama-3", port=self.port, client_key=_MockRouterHandler.expected_key)
+        self.assertEqual(blocked["status"], "BLOCKED")
 
     def test_omniroute_not_selected_automatically_in_default_chains(self):
         for chain in multi_brain.TASK_ROUTING.values():
