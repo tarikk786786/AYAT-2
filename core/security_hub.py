@@ -5,7 +5,6 @@ integrity verification for AYAT.
 """
 from __future__ import annotations
 
-import hashlib
 import os
 import tempfile
 import json
@@ -279,43 +278,29 @@ def wrap_untrusted(source: str, text: str) -> str:
 
 
 def verify_brain_integrity() -> dict[str, Any]:
-    """Verify protected Mark-LVIII brain files against config/brain_hashes.json."""
-    if not BRAIN_HASH_FILE.exists():
-        return {"ok": False, "error": "config/brain_hashes.json not found", "files": {}}
+    """Verify the complete reviewed source inventory, failing closed on invalid metadata."""
+    from core.brain_manifest import load_manifest, verify_sources
     try:
-        recorded = json.loads(BRAIN_HASH_FILE.read_text(encoding="utf-8")).get("hashes", {})
-    except Exception as e:
-        return {"ok": False, "error": str(e), "files": {}}
-
-    results: dict[str, dict[str, Any]] = {}
-    all_match = True
-    for rel, expected in recorded.items():
-        p = BASE_DIR / rel
-        if not p.exists():
-            results[rel] = {"ok": False, "status": "missing"}
-            all_match = False
-            continue
-        normalized = p.read_bytes().replace(b"\r\n", b"\n")
-        actual = hashlib.sha256(normalized).hexdigest()
-        ok = actual == expected
-        if not ok:
-            all_match = False
-        results[rel] = {"ok": ok, "status": "intact" if ok else "modified", "sha256": actual[:16]}
-    return {"ok": all_match, "files": results}
+        manifest = load_manifest(BASE_DIR, BRAIN_HASH_FILE)
+        results = verify_sources(BASE_DIR, manifest["hashes"])
+    except Exception as exc:
+        return {"ok": False, "error": str(exc), "files": {}}
+    return {"ok": all(item["ok"] for item in results.values()), "files": results}
 
 
 def refresh_brain_hashes() -> dict[str, str]:
-    """Recompute LF-normalized SHA-256 hashes for tracked brain files."""
+    """Explicit maintainer operation: rehash the complete inventory, never a subset.
+
+    Runtime verification never invokes this operation automatically.
+    """
+    from core.brain_manifest import load_manifest, source_digest
     if not BRAIN_HASH_FILE.exists():
         return {}
-    data = json.loads(BRAIN_HASH_FILE.read_text(encoding="utf-8"))
-    recorded = data.get("hashes", {})
-    updated: dict[str, str] = {}
-    for rel in recorded:
-        p = BASE_DIR / rel
-        if p.exists():
-            updated[rel] = hashlib.sha256(p.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    data = load_manifest(BASE_DIR, BRAIN_HASH_FILE)
+    updated = {rel: source_digest(BASE_DIR, rel) for rel in data["hashes"]}
     data["hashes"] = updated
     data["line_ending_normalized"] = "lf"
-    BRAIN_HASH_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    # Atomic write only after all sources are read and validated.
+    from core.tasks.store import write_json
+    write_json(BRAIN_HASH_FILE, data)
     return updated

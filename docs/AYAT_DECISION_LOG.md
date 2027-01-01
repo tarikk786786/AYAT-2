@@ -52,3 +52,6 @@ Treat optional audio backend initialization failures (including PortAudio host e
 
 ### 2027-01-01 — selective historical recovery onto main
 Audit branch tips read-only; the canonical main has never included much of the Rev41–61 cumulative line. Recover independent verified capability groups before resolving divergent controller, dashboard and routing changes. Keep newer main cost admission and TTS cancellation, do not force-push or create alternative branches, do not fetch or migrate actual owner data. Preserve stricter delete-error reporting when adding encrypted managed backup retention. Record the source provenance and remaining unreconciled paths in the historical audit.
+
+### 2027-01-01 — durable tasks and speech recovery
+Recover task effects, storage, research and tools together; fail closed when a prior effect is uncheckpointed instead of automatically repeating it. Verify the exact 12-source inventory from Rev52; preserve ten historical hashes and reconcile only reviewed current main.py/core/gemini.py. Restore bounded STT/voice output and permission revocation without adopting the conflicting free-routing or remote session path. Link the candidate verifier to the same complete source inventory. This is local consistency, not signed code or a real Windows executable.

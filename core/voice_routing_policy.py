@@ -121,6 +121,8 @@ class AudioDeviceRecovery:
 
 def split_speech_chunks(text: str, max_chars: int = 240) -> list[str]:
     """Split streaming replies into TTS-safe sentence chunks without breaking boundaries."""
+    if type(max_chars) is not int or max_chars <= 0:
+        raise ValueError("max_chars must be a positive integer.")
     if not isinstance(text, str) or not text.strip():
         return []
     rest = text.strip()

@@ -183,3 +183,30 @@ These differences are candidates, not guaranteed missing features. Some must be 
 ## Release gates
 Full native Windows CI, missing test dependencies, measured repository-wide statement and branch coverage, signed installer and clean-install smoke test, hardware mic/speaker and account/service checks remain open. Earlier historical CI evidence is not a pass for this merged main.
 
+
+## Recovery batch 2
+Restored the task-local effect ledger and checkpoint recovery (Rev51), strict source manifest/candidate acceptance (Rev52), bounded STT and speech output (Rev44/61). Main was manually reconciled for mic revocation only; the divergent remote/session/media work remains to be integrated. Ten protected source digests matched the historical inventory and the two deliberately different current sources (main.py and core/gemini.py) were re-pinned. The actual 12-file source verification passed. This is not a signed release.
+
+Additional validation: 13 task functions run directly with temp-path fixtures, 11 manifest tests, 11 streaming voice tests, seven speech-bound tests, two extracted actual main dispatch tests and five candidate tests (49 additional passes). Full pytest, native Qt, device tests and Ruff are unavailable here. Combined with batch 1, 199 focused case executions; not a measured repository-wide coverage percentage.
+
+Newly reconciled paths (supersede the outstanding list above for these paths):
+- `config/brain_hashes.json`
+- `core/brain_manifest.py`
+- `core/security_hub.py`
+- `core/tasks/effects.py`
+- `core/tasks/engine.py`
+- `core/tasks/research.py`
+- `core/tasks/store.py`
+- `core/tasks/tools.py`
+- `core/voice_routing_policy.py`
+- `main.py`
+- `providers/engine_pipeline.py`
+- `tests/test_candidate_acceptance.py`
+- `tests/test_main_mic_recovery.py`
+- `tests/test_rev40_runtime.py`
+- `tests/test_rev44_voice_reliability.py`
+- `tests/test_rev51_task_effect_recovery.py`
+- `tests/test_rev52_brain_manifest.py`
+- `tests/test_rev61_speech_bounds.py`
+- `tools/candidate_acceptance.py`
+- `tools/test_ayat_upgrade.py`

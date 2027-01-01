@@ -59,3 +59,4 @@ These tests do not start AYAT or verify Windows packaging. The full test suite a
 - [x] 82 recovered regression tests for screen privacy, memory and profile protection, authenticated and portable recovery, registry contract and ordinary/credential restore conflict handling.
 - [x] 68 existing/current regression tests passed after recovery, 150 total in this targeted Linux run.
 - [ ] Complete historical reconciliation (Windows platform, streaming voice, durable tasks and integrity inventory, remote sessions/transport, call media and routing policy), full CI and System Doctor with dependencies, Windows and real-device gates. See `docs/AYAT_HISTORICAL_RECOVERY_AUDIT.md`.
+- [x] Rev51 durable task effect/checkpoint, Rev52 strict source manifest and candidate checks, Rev44/61 streaming speech bounds and main dispatch: 49 additional focused fixture cases passed. All 12 protected source digests match; System Doctor's security lint remains blocked by missing Ruff.

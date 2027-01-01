@@ -2064,9 +2064,13 @@ class JarvisLive:
             # emergency stop, or device/session transitions.
             try:
                 from core.security_hub import is_permitted
-                if self.ui.muted or inputlock.held() or not is_permitted("mic_enabled"):
-                    continue
+                allowed = not self.ui.muted and not inputlock.held() and is_permitted("mic_enabled")
             except Exception:
+                allowed = False
+            if not allowed:
+                engine = getattr(self, "_engine", None)
+                if engine is not None:
+                    engine.discard_microphone()
                 continue
             if time.monotonic() - msg.get("captured_at", time.monotonic()) > 0.75:
                 continue
@@ -2092,6 +2096,15 @@ class JarvisLive:
         barge_frames = deque(maxlen=3)
         barge_pending = False
         session_queue = self.out_queue
+        capture_blocked = False
+
+        def revoke_capture():
+            nonlocal capture_blocked
+            if not capture_blocked:
+                capture_blocked = True
+                engine = getattr(self, "_engine", None)
+                if engine is not None:
+                    loop.call_soon_threadsafe(engine.discard_microphone)
 
         def enqueue_pcm(packets, interrupt=False):
             nonlocal barge_pending
@@ -2115,11 +2128,12 @@ class JarvisLive:
         def callback(indata, frames, time_info, status):
             # Locked (core/inputlock): this computer's microphone is not
             # listened to at all - not even for the wake word.
-            nonlocal barge_pending
-            if inputlock.held() or self.ui.muted or self._phone_active:
+            nonlocal barge_pending, capture_blocked
+            if inputlock.held() or self.ui.muted:
                 barge_frames.clear()
+                revoke_capture()
                 return
-            if self._ptt_enabled and not self._ptt_held:
+            if self._phone_active:
                 barge_frames.clear()
                 return
             # ── Wake-word gate ───────────────────────────────────────────────
@@ -2133,8 +2147,14 @@ class JarvisLive:
                 from core.security_hub import is_permitted
                 if not is_permitted("mic_enabled"):
                     barge_frames.clear()
+                    revoke_capture()
                     return
             except Exception:
+                barge_frames.clear()
+                revoke_capture()
+                return
+            capture_blocked = False
+            if self._ptt_enabled and not self._ptt_held:
                 barge_frames.clear()
                 return
             if self._wake_enabled and not self._awake:
@@ -3139,8 +3159,14 @@ class JarvisLive:
                                       "Choose a neural voice in Voice settings for natural speech.")
             return registry.build(pid, cfg)
 
+        def microphone_allowed():
+            from core.security_hub import is_permitted
+            return (not self.ui.muted and not inputlock.held()
+                    and is_permitted("mic_enabled"))
+
         engine = PipelineEngine(part("llm"), part("stt"), part("tts"),
-                                config=config, log=self.ui.write_log)
+                                config=config, log=self.ui.write_log,
+                                mic_allowed=microphone_allowed)
         # Without push-to-talk nothing else knows when a sentence ended, so the
         # engine finds it in the audio. With push-to-talk the key release is the
         # signal and the detector stays out of the way.
