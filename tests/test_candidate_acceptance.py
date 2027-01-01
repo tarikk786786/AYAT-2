@@ -47,6 +47,15 @@ class CandidateInspectionTests(unittest.TestCase):
         self.assertFalse(result["protected"]["main.py"])
         self.assertEqual(result["known_private_files"], [str(Path("config/api_keys.json"))])
 
+    def test_candidate_rejects_private_wake_enrollment(self):
+        folder = self.root / "_internal" / "models"
+        folder.mkdir()
+        (folder / "hey_ayat_template.npz").write_bytes(b"fixture")
+        result = inspect_candidate(self.exe)
+        self.assertFalse(result["ok"])
+        self.assertIn(str(Path("_internal/models/hey_ayat_template.npz")), result["known_private_files"])
+
+
     def test_incomplete_candidate_manifest_is_rejected(self):
         manifest = self.root / "_internal" / "config" / "brain_hashes.json"
         data = json.loads(manifest.read_text(encoding="utf-8"))
@@ -140,6 +149,13 @@ class CommittedBuildSourceTests(unittest.TestCase):
     def test_committed_private_runtime_file_fails_closed(self):
         from build_windows_exe import snapshot_sources
         self.write("core/credentials.json", "fixture private")
+        self.commit()
+        with self.assertRaisesRegex(ValueError, "private committed asset"):
+            snapshot_sources(self.root, self.snapshot)
+
+    def test_committed_wake_template_fails_closed(self):
+        from build_windows_exe import snapshot_sources
+        self.write("models/hey_ayat_template.npz", "private enrollment fixture")
         self.commit()
         with self.assertRaisesRegex(ValueError, "private committed asset"):
             snapshot_sources(self.root, self.snapshot)

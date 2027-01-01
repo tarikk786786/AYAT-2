@@ -97,7 +97,7 @@ HIDDEN_IMPORTS = [
 PUBLIC_FILES = ("main.py", "ui.py", "LICENSE", "config/__init__.py",
                 "config/ayat.ico", "config/ayat_icon.png", "config/brain_hashes.json",
                 "memory/__init__.py", "memory/config_manager.py", "memory/memory_manager.py")
-PRIVATE_NAMES = frozenset({"api_keys.json", "long_term.json", "owner_voiceprint.json",
+PRIVATE_NAMES = frozenset({"api_keys.json", "long_term.json", "owner_voiceprint.json", "hey_ayat_template.npz",
                            "permissions.json", "audit_log.jsonl", "knowledge_index.db",
                            ".env", "credentials.json", "token.json"})
 

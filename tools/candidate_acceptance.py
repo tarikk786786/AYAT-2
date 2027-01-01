@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from core.brain_manifest import load_manifest, verify_sources  # noqa: E402
-PRIVATE_NAMES = {"api_keys.json", "long_term.json", "owner_voiceprint.json",
+PRIVATE_NAMES = {"api_keys.json", "long_term.json", "owner_voiceprint.json", "hey_ayat_template.npz",
                  "permissions.json", "audit_log.jsonl", "knowledge_index.db",
                  ".env", "credentials.json", "token.json"}
 
@@ -131,7 +131,7 @@ def main() -> int:
             parser.error("Build from a clean separate Git checkout; existing data is not copied")
         for private in PRIVATE_NAMES:
             if any(ROOT.joinpath(directory, private).is_file()
-                   for directory in ("config", "memory", "core", "plugins", "actions")):
+                   for directory in ("config", "memory", "core", "plugins", "actions", "models")):
                 parser.error("Private runtime data present. Use a fresh checkout.")
         build = subprocess.run([sys.executable, str(ROOT / "build_windows_exe.py")],
                                cwd=ROOT, text=True, capture_output=True,

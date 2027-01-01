@@ -111,3 +111,7 @@ config/.*.json.lock
 memory/.*.json.lock
 config/.*.json.*.tmp
 memory/.*.json.*.tmp
+
+# Private owner wake-phrase enrollment and atomic staging.
+models/hey_ayat_template.npz
+models/.hey_ayat_template.*.tmp

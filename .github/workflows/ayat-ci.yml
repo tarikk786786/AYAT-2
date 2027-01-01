@@ -49,14 +49,17 @@ jobs:
         env:
           QT_QPA_PLATFORM: windows
         run: python tools/native_acceptance.py --out qa-native
+      - name: Install Playwright-matched headless Chromium (CI only)
+        timeout-minutes: 6
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ayat-playwright
+        run: python -m playwright install chromium --only-shell
       - name: Real browser pairing acceptance (isolated loopback)
+        timeout-minutes: 5
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ayat-playwright
         shell: pwsh
         run: |
-          $chrome = @(
-            "$env:ProgramFiles/Google/Chrome/Application/chrome.exe",
-            "${env:ProgramFiles(x86)}/Google/Chrome/Application/chrome.exe"
-          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $chrome) { throw "Hosted Chrome executable unavailable; browser acceptance not run" }
           $fixture = "$env:RUNNER_TEMP/ayat-browser-fixture"
           $evidence = "$env:GITHUB_WORKSPACE/qa-browser"
           New-Item -ItemType Directory -Force -Path $fixture, "$fixture/home", $evidence | Out-Null
@@ -70,7 +73,7 @@ jobs:
             $env:USERPROFILE = "$fixture/home"
             Push-Location "$fixture/source"
             try {
-              python tools/browser_acceptance.py --browser-executable "$chrome" --out "$evidence/browser.json"
+              python tools/browser_acceptance.py --out "$evidence/browser.json"
               if ($LASTEXITCODE -ne 0) { throw "Browser acceptance failed" }
             } finally {
               Pop-Location

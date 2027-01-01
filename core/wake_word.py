@@ -1,5 +1,5 @@
 """
-Local wake-word detection for JARVIS ("Hey Jarvis").
+Local wake-word detection for AYAT ("Hey AYAT").
 
 Design goals:
   • ZERO cost when the feature is off — openwakeword is imported ONLY inside
@@ -13,7 +13,8 @@ Design goals:
     network call except the one-time model download the user triggers from the UI.
 
 openwakeword ships small ONNX models (a few MB each) and runs comfortably on a
-CPU. The pretrained wake phrase used here is "Hey Jarvis".
+CPU. AYAT requires an owner-enrolled experimental spectral template or a
+compatible custom AYAT ONNX model; never silently switch to another phrase.
 """
 from __future__ import annotations
 
@@ -24,10 +25,43 @@ import threading
 from pathlib import Path
 from typing import Callable
 
+from core.paths import data_dir, resource
+
 # Custom "Hey AYAT" ONNX path or enrolled spectral template path.
-_CUSTOM_AYAT_MODEL = Path(__file__).resolve().parent.parent / "models" / "hey_ayat.onnx"
-_CUSTOM_AYAT_TMPL  = Path(__file__).resolve().parent.parent / "models" / "hey_ayat_template.npz"
-WAKE_MODEL = str(_CUSTOM_AYAT_MODEL) if _CUSTOM_AYAT_MODEL.exists() else "hey_jarvis"
+_CUSTOM_AYAT_MODEL = resource("models", "hey_ayat.onnx")
+# Keep owner enrollment alongside the installed executable, never inside the
+# temporary bundled resources directory. Source installs retain the same path.
+_CUSTOM_AYAT_TMPL = data_dir() / "models" / "hey_ayat_template.npz"
+WAKE_MODEL = str(_CUSTOM_AYAT_MODEL)
+
+
+def _mic_allowed() -> bool:
+    try:
+        from core.security_hub import is_permitted
+        return is_permitted("mic_enabled") is True
+    except Exception:
+        return False
+
+
+def _load_template():
+    """Validate only the small local feature template, not speech recognition quality."""
+    try:
+        import numpy as np
+        if not _CUSTOM_AYAT_TMPL.is_file() or _CUSTOM_AYAT_TMPL.stat().st_size > 16384:
+            return None
+        with np.load(str(_CUSTOM_AYAT_TMPL), allow_pickle=False) as data:
+            vector = np.asarray(data["vec"], dtype=np.float32)
+            rate = data["sample_rate"]
+            if rate.shape != () or rate.item() != 16000 or vector.shape != (48,):
+                return None
+            if not np.all(np.isfinite(vector)):
+                return None
+            norm = float(np.linalg.norm(vector))
+            if not np.isfinite(norm) or norm <= 0:
+                return None
+            return vector / norm
+    except Exception:
+        return None
 
 
 def _extract_wake_vec(pcm_int16):
@@ -45,22 +79,71 @@ def _extract_wake_vec(pcm_int16):
 def enroll_hey_ayat_sample(pcm_int16, sample_rate: int = 16000) -> dict:
     """Save a custom 'Hey AYAT' spectral template from recorded int16 PCM."""
     import numpy as np
+    if not _mic_allowed():
+        return {"ok": False, "error": "Microphone permission denied or emergency stop active."}
+    if type(sample_rate) is not int or sample_rate != 16000:
+        return {"ok": False, "error": "Wake enrollment needs 16 kHz mono PCM."}
     arr = np.asarray(pcm_int16, dtype=np.float32).flatten()
+    if arr.size > sample_rate * 5 or not np.all(np.isfinite(arr)):
+        return {"ok": False, "error": "Invalid or oversized wake sample."}
     rms = float(np.sqrt(np.mean(arr * arr))) if arr.size else 0.0
     if arr.size < sample_rate // 2 or rms < 40.0:
         return {"ok": False, "error": f"Audio too quiet or short (RMS={rms:.1f}). Speak 'Hey AYAT' clearly."}
     vec = _extract_wake_vec(arr)
-    _CUSTOM_AYAT_TMPL.parent.mkdir(parents=True, exist_ok=True)
-    np.savez(str(_CUSTOM_AYAT_TMPL), vec=vec, sample_rate=sample_rate)
-    return {"ok": True, "path": str(_CUSTOM_AYAT_TMPL), "rms": round(rms, 1)}
+    if not _mic_allowed():
+        return {"ok": False, "error": "Microphone permission revoked."}
+    import os
+    import tempfile
+    tmp = None
+    try:
+        _CUSTOM_AYAT_TMPL.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=_CUSTOM_AYAT_TMPL.parent, prefix=".hey_ayat_template.",
+                                         suffix=".tmp", delete=False) as stream:
+            tmp = Path(stream.name)
+            np.savez(stream, vec=vec, sample_rate=sample_rate)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if not _mic_allowed():
+            return {"ok": False, "error": "Microphone permission revoked."}
+        os.replace(tmp, _CUSTOM_AYAT_TMPL)
+        return {"ok": True, "path": str(_CUSTOM_AYAT_TMPL), "rms": round(rms, 1),
+                "experimental": True}
+    except OSError as exc:
+        return {"ok": False, "error": f"Wake template could not be saved ({type(exc).__name__})."}
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
 
 
 def record_and_enroll_hey_ayat(seconds: float = 2.5) -> dict:
     """Record from default mic and enroll custom 'Hey AYAT' wake template."""
-    import sounddevice as sd
-    rec = sd.rec(int(seconds * 16000), samplerate=16000, channels=1, dtype="int16")
-    sd.wait()
-    return enroll_hey_ayat_sample(rec[:, 0], 16000)
+    if not _mic_allowed():
+        return {"ok": False, "error": "Microphone permission denied or emergency stop active."}
+    if not isinstance(seconds, (int, float)) or not 0.5 <= seconds <= 5:
+        return {"ok": False, "error": "Wake enrollment must be 0.5 to 5 seconds."}
+    # Own the capture stream; sounddevice.rec()/stop() operate on a global
+    # convenience stream and can interrupt unrelated playback.
+    try:
+        import numpy as np
+        import sounddevice as sd
+        remaining = int(seconds * 16000)
+        frames = []
+        with sd.InputStream(samplerate=16000, channels=1, dtype="int16", blocksize=800) as stream:
+            while remaining:
+                if not _mic_allowed():
+                    return {"ok": False, "error": "Microphone permission revoked."}
+                count = min(800, remaining)
+                chunk, overflowed = stream.read(count)
+                if not _mic_allowed():
+                    return {"ok": False, "error": "Microphone permission revoked."}
+                if overflowed or chunk.shape != (count, 1):
+                    return {"ok": False, "error": "Wake enrollment audio capture incomplete."}
+                frames.append(chunk[:, 0].copy())
+                remaining -= count
+        return enroll_hey_ayat_sample(np.concatenate(frames), 16000)
+    except Exception as exc:
+        return {"ok": False, "error": f"Wake enrollment unavailable ({type(exc).__name__})."}
+
 # Score in [0,1]; above this counts as a detection. Tunable per environment.
 DEFAULT_THRESHOLD = 0.5
 # Mic frames arrive at 16 kHz int16; this is just the detector's input rate.
@@ -77,27 +160,22 @@ def is_installed() -> bool:
 
 
 def is_ready() -> bool:
-    """True if openwakeword is installed AND its model files are present on disk.
+    """True if an enrolled template is valid or custom model resources exist.
 
     This is a cheap, DETERMINISTIC file-existence check. It deliberately does NOT
     construct a Model to probe readiness — doing that is slow and, worse, can clash
     with the detector's own Model when it's already running, which intermittently
     returned False and made the UI flicker to 'not downloaded'. Never raises.
     """
+    if not _CUSTOM_AYAT_MODEL.is_file():
+        return _load_template() is not None
     if not is_installed():
         return False
     try:
         import openwakeword
         models_dir = Path(openwakeword.__file__).resolve().parent / "resources" / "models"
-        if not models_dir.is_dir():
-            return False
-        has_wake = (any(models_dir.glob(f"{WAKE_MODEL}*.onnx"))
-                    or any(models_dir.glob(f"{WAKE_MODEL}*.tflite")))
-        has_mel = (any(models_dir.glob("melspectrogram*.onnx"))
-                   or any(models_dir.glob("melspectrogram*.tflite")))
-        has_emb = (any(models_dir.glob("embedding_model*.onnx"))
-                   or any(models_dir.glob("embedding_model*.tflite")))
-        return bool(has_wake and has_mel and has_emb)
+        return (any(models_dir.glob("melspectrogram*.onnx"))
+                and any(models_dir.glob("embedding_model*.onnx")))
     except Exception:
         return False
 
@@ -109,6 +187,10 @@ def install_and_download(logger: Callable[[str], None] = print,
     download the wake model. Returns (ok, message). Never raises — every failure
     is reported through the returned message and the logger.
     """
+    if not _CUSTOM_AYAT_MODEL.is_file() and _load_template() is not None:
+        return True, "Hey AYAT experimental enrolled template is ready."
+    if not _CUSTOM_AYAT_MODEL.is_file():
+        return False, "No Hey AYAT model enrolled. Use ENROLL 'HEY AYAT' in Voice & Communication."
     _tell = notify or (lambda _msg: None)
     try:
         if not is_installed():
@@ -127,7 +209,7 @@ def install_and_download(logger: Callable[[str], None] = print,
         try:
             import openwakeword.utils as _u
             try:
-                _u.download_models([WAKE_MODEL])
+                _u.download_models([])
             except TypeError:
                 _u.download_models()   # older signature downloads the default set
         except Exception as e:
@@ -170,23 +252,26 @@ class WakeWordDetector:
         Safe to call again — a no-op if already running. Never raises."""
         if self._running:
             return True
-        # Custom enrolled "Hey AYAT" spectral template works even without openwakeword
-        self._tmpl_vec = None
-        if not _CUSTOM_AYAT_MODEL.exists() and _CUSTOM_AYAT_TMPL.exists():
-            try:
-                import numpy as np
-                self._tmpl_vec = np.load(str(_CUSTOM_AYAT_TMPL))["vec"]
-                self._ready = True
-                self._running = True
-                self._thread = threading.Thread(target=self._loop_template, daemon=True, name="WakeWordAyat")
-                self._thread.start()
-                self._logger("Wake word: listening for 'Hey AYAT' (custom enrolled template).")
-                return True
-            except Exception as e:
-                self._logger(f"Wake word: template load error ({e}); falling back.")
+        if self._thread is not None and self._thread.is_alive():
+            return False  # previous worker must exit before reusing its queue
+        self._drain()
+        self._reset_pending = False
+        # Prefer an explicitly enrolled AYAT template; a custom ONNX model
+        # is optional. An unrelated wake phrase must never stand in for AYAT.
+        self._tmpl_vec = _load_template()
+        if self._tmpl_vec is not None and not _CUSTOM_AYAT_MODEL.is_file():
+            self._ready = True
+            self._running = True
+            self._thread = threading.Thread(target=self._loop_template, daemon=True, name="WakeWordAyat")
+            self._thread.start()
+            self._logger("Wake word: listening for 'Hey AYAT' (experimental enrolled template).")
+            return True
+        if not _CUSTOM_AYAT_MODEL.is_file():
+            self._notify("Hey AYAT not enrolled — use Voice & Communication or WAKE NOW.")
+            return False
         try:
             from openwakeword.model import Model
-            self._model = Model(wakeword_models=[WAKE_MODEL], inference_framework="onnx")
+            self._model = Model(wakeword_models=[str(_CUSTOM_AYAT_MODEL)], inference_framework="onnx")
         except Exception as e:
             self._logger(f"Wake word: could not load model — {e}")
             self._notify("Wake word unavailable — use the WAKE NOW button.")
@@ -196,14 +281,12 @@ class WakeWordDetector:
         self._ready = True
         self._thread = threading.Thread(target=self._loop, daemon=True, name="WakeWordThread")
         self._thread.start()
-        if _CUSTOM_AYAT_MODEL.exists():
-            self._logger("Wake word: listening for 'Hey AYAT' (custom model).")
-        else:
-            self._logger("Wake word: models/hey_ayat.onnx not installed — using fallback 'hey_jarvis' model.")
+        self._logger("Wake word: listening for 'Hey AYAT' (custom model).")
         return True
 
     def stop(self) -> None:
         self._running = False
+        self._drain()
         # unblock the thread if it's waiting on the queue
         try:
             self._queue.put_nowait(None)
@@ -237,12 +320,10 @@ class WakeWordDetector:
         never block — the frame is copied and dropped if the queue is backed up."""
         if not self._running:
             return
-        try:
-            from core.security_hub import is_permitted
-            if not is_permitted("mic_enabled"):
-                return
-        except Exception:
-            pass
+        if not _mic_allowed():
+            self._reset_pending = True
+            self._drain()
+            return
         try:
             # frame_int16 is a numpy int16 array (possibly 2-D mono) — flatten to 1-D
             data = frame_int16[:, 0].copy() if getattr(frame_int16, "ndim", 1) > 1 else frame_int16.copy()
@@ -259,19 +340,20 @@ class WakeWordDetector:
                 frame = self._queue.get()
                 if frame is None or not self._running:
                     break
+                if not _mic_allowed():
+                    self._reset_pending = True
+                    self._drain()
+                    continue
                 if self._reset_pending:
                     self._reset_pending = False
                     self._reset_model()
                 scores = self._model.predict(np.asarray(frame, dtype=np.int16))
                 score = 0.0
                 if isinstance(scores, dict):
-                    # match the jarvis model regardless of exact key suffix
-                    for k, v in scores.items():
-                        if "jarvis" in k.lower():
-                            score = max(score, float(v))
-                    if score == 0.0 and scores:
+                    # The detector loads exactly one explicitly selected model.
+                    if scores:
                         score = max(float(v) for v in scores.values())
-                if score >= self._threshold:
+                if score >= self._threshold and self._running and _mic_allowed():
                     # drain any backlog and clear the model, so one utterance is one wake
                     self._drain()
                     self._reset_model()
@@ -291,6 +373,12 @@ class WakeWordDetector:
                 frame = self._queue.get()
                 if frame is None or not self._running:
                     break
+                if self._reset_pending or not _mic_allowed():
+                    self._reset_pending = False
+                    buf.fill(0)
+                    cooldown = 0
+                    self._drain()
+                    continue
                 f = np.asarray(frame, dtype=np.int16).flatten()
                 if f.size == 0:
                     continue
@@ -305,7 +393,7 @@ class WakeWordDetector:
                 if rms < 120.0:
                     continue
                 sim = float(np.dot(_extract_wake_vec(buf), self._tmpl_vec))
-                if sim >= 0.88:
+                if sim >= 0.88 and self._running and _mic_allowed():
                     cooldown = 20
                     self._drain()
                     try:
