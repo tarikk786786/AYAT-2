@@ -76,6 +76,7 @@ def _get_gemini_key() -> str | None:
     from memory.config_manager import get_gemini_key
     return get_gemini_key()
 
+PAIRING_KEY_LENGTH = 8
 _KEY_CHARS = [c for c in (string.ascii_uppercase + string.digits)
               if c not in ('O', 'I', 'L', '0', '1')]
 
@@ -807,7 +808,7 @@ class DashboardServer:
         # why the QR code leads nowhere instead of showing it regardless.
         self._bind_error: str = ""
         self._transport_mode = "pending"
-        self._login_html                  = _read("login.html")
+        self._login_html                  = _read("login.html").replace("__PAIRING_KEY_LENGTH__", str(PAIRING_KEY_LENGTH))
         self._app_html                    = _read("app.html")
         self.app                          = self._build_app()
 
@@ -816,7 +817,7 @@ class DashboardServer:
     def new_key(self, expiry_secs: int = 600) -> str:
         now = time.time()
         self._pending_keys = {k: v for k, v in self._pending_keys.items() if v > now}
-        key = ''.join(secrets.choice(_KEY_CHARS) for _ in range(8))
+        key = ''.join(secrets.choice(_KEY_CHARS) for _ in range(PAIRING_KEY_LENGTH))
         self._pending_keys[key] = now + expiry_secs
         return key
 
@@ -1166,7 +1167,10 @@ class DashboardServer:
 
         @app.get("/login", response_class=HTMLResponse)
         async def login_page():
-            return HTMLResponse(self._login_html, headers={"Cache-Control": "no-store", "Clear-Site-Data": '"cache", "storage"'})
+            # Retain the explicitly paired device token for the reconnect
+            # flow; the login script discards old session credentials and the
+            # server validates the saved device token before issuing any bearer.
+            return HTMLResponse(self._login_html, headers={"Cache-Control": "no-store", "Clear-Site-Data": '"cache"'})
 
         @app.get("/", response_class=HTMLResponse)
         async def index():

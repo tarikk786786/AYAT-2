@@ -139,16 +139,15 @@
     <p id="reconnecting">Reconnecting…</p>
     <p class="hint">Press <strong style="color:var(--text)">Remote Control</strong> in the AYAT desktop app to get a QR code or session key.</p>
     <div class="key-wrap">
-      <input class="key-input" id="key" type="text" maxlength="6"
+      <input class="key-input" id="key" type="text" maxlength="__PAIRING_KEY_LENGTH__"
              autocomplete="off" autocorrect="off" spellcheck="false"
-             placeholder="· · · · · ·">
+             placeholder="Session key">
     </div>
     <div class="err" id="err"></div>
-    <button class="btn" onclick="doLogin()">CONNECT</button>
+    <button class="btn" id="connect" onclick="doLogin()">CONNECT</button>
     <p class="voice-note">
-      🎤 <strong style="color:var(--text)">Voice commands:</strong> open
-      <code>chrome://flags</code> on your phone, search
-      <code>Insecure origins treated as secure</code>, add your AYAT URL, tap Relaunch.
+      Voice commands require a trusted HTTPS connection and microphone permission.
+      Use the secure URL shown by AYAT; do not disable browser security.
     </p>
   </div>
 
@@ -156,10 +155,14 @@
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister())).catch(() => {});
     }
+    // A login page is a new authentication flow, not an old bearer session.
+    sessionStorage.removeItem('jarvis_key');
+    sessionStorage.removeItem('jarvis_token');
     // Try auto-reconnect with stored device token (set on first QR login)
+    let reconnecting = true;
     (async function() {
       const devTok = localStorage.getItem('jarvis_device_token');
-      if (!devTok) return;
+      if (!devTok) { reconnecting = false; return; }
       document.getElementById('reconnecting').style.display = 'block';
       try {
         const r = await fetch('/api/device-login', {
@@ -178,20 +181,25 @@
       // Device token rejected (server restarted) — clear it and show normal form
       localStorage.removeItem('jarvis_device_token');
       document.getElementById('reconnecting').style.display = 'none';
+      reconnecting = false;
     })();
 
     const inp = document.getElementById('key');
     inp.focus();
+    let submitting = false;
 
     inp.addEventListener('input', () => {
       inp.value = inp.value.toUpperCase().replace(/[^A-Z2-9]/g, '');
-      if (inp.value.length === 6) doLogin();
+      if (inp.value.length === inp.maxLength) doLogin();
     });
     inp.addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
 
     async function doLogin() {
       const key = inp.value.trim();
-      if (key.length < 6) { shake(); return; }
+      if (reconnecting || submitting) return;
+      if (key.length !== inp.maxLength) { shake(); return; }
+      submitting = true;
+      document.getElementById('connect').disabled = true;
       let data;
       try {
         const r = await fetch('/login', {
@@ -203,6 +211,9 @@
       } catch (e) {
         document.getElementById('err').textContent = 'Connection error';
         shake(); return;
+      } finally {
+        submitting = false;
+        document.getElementById('connect').disabled = false;
       }
       if (data.ok && data.token) {
         sessionStorage.setItem('jarvis_key', key);

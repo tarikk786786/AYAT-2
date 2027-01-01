@@ -89,3 +89,20 @@ def test_legacy_unscoped_rows_preserved_but_not_relabelled(fixture):
     assert na.list_awareness_items() == []
     with sqlite3.connect(na.AWARENESS_DB) as con:
         assert con.execute("SELECT title,region_key FROM awareness_items").fetchall() == [("Old city", None)]
+
+
+def test_source_health_recovers_after_failures(fixture):
+    """Success must reset the recorded failure state; no SQL binding mismatch."""
+    url = "https://example.test/rss"
+    na._record_source_health(url, False, "timeout")
+    na._record_source_health(url, False, "rate limited")
+    with sqlite3.connect(na.AWARENESS_DB) as con:
+        assert con.execute("SELECT status,fail_count,last_error FROM source_health WHERE url=?",
+                           (url,)).fetchone() == ("degraded", 2, "rate limited")
+    na._record_source_health(url, True)
+    with sqlite3.connect(na.AWARENESS_DB) as con:
+        status, count, error, last_ok = con.execute(
+            "SELECT status,fail_count,last_error,last_ok FROM source_health WHERE url=?", (url,)
+        ).fetchone()
+        assert (status, count, error) == ("ok", 0, "")
+        assert last_ok > 0

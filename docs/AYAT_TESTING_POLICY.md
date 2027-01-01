@@ -9,3 +9,10 @@
   5. `build_windows_exe.py` + `AYAT.exe` smoke test when packaging
 - Never mark mocked or HTTP-200-only checks as live verified.
 - Keep dev/test packages in `evaluation/.venv`, separate from production `dist/AYAT/AYAT.exe`.
+
+## Evidence scope and browser acceptance
+
+- Run full/coverage/native/browser test harnesses only in a disposable, credential-free developer source fixture (Git archive or isolated CI checkout, not an owner installation). Developer-only test tools do not become runtime dependencies.
+- The doctor distinguishes an actual read-only SQLite integrity/soak pass from missing or corrupt data; calling it does not enroll an MCP server or contact external services. Integration, audio-device enumeration/TTS dependency detection, static EXE inspection and doctor-only process measurements are partial or blocked (nonzero CLI exit), not live acceptance. Use the candidate and physical checks for those capabilities.
+- Hosted Windows CI requires real Chromium pairing against an isolated loopback ASGI server; it exercises typed key length, replay rejection and QR device-token reconnect. The deterministic Node simulated-DOM regression is additional evidence, not a substitute for a browser or phone. Never change browser secure-origin settings; LAN access requires trusted HTTPS.
+- Do not mark the entire system ready based on source hashes, a browser/Qt render, a passing fixture suite, or local diagnostic process memory. Report skips and the exact scope of each test.

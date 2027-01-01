@@ -44,6 +44,44 @@ jobs:
         env:
           QT_QPA_PLATFORM: windows
         run: python tools/native_acceptance.py --out qa-native
+      - name: Real browser pairing acceptance (isolated loopback)
+        shell: pwsh
+        run: |
+          $chrome = @(
+            "$env:ProgramFiles/Google/Chrome/Application/chrome.exe",
+            "${env:ProgramFiles(x86)}/Google/Chrome/Application/chrome.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $chrome) { throw "Hosted Chrome executable unavailable; browser acceptance not run" }
+          $fixture = "$env:RUNNER_TEMP/ayat-browser-fixture"
+          $evidence = "$env:GITHUB_WORKSPACE/qa-browser"
+          New-Item -ItemType Directory -Force -Path $fixture, "$fixture/home", $evidence | Out-Null
+          git archive --format=zip --output="$env:RUNNER_TEMP/ayat-browser-source.zip" HEAD
+          if ($LASTEXITCODE -ne 0) { throw "Git archive failed" }
+          Expand-Archive -Path "$env:RUNNER_TEMP/ayat-browser-source.zip" -DestinationPath "$fixture/source"
+          $oldHome = $env:HOME
+          $oldProfile = $env:USERPROFILE
+          try {
+            $env:HOME = "$fixture/home"
+            $env:USERPROFILE = "$fixture/home"
+            Push-Location "$fixture/source"
+            try {
+              python tools/browser_acceptance.py --browser-executable "$chrome" --out "$evidence/browser.json"
+              if ($LASTEXITCODE -ne 0) { throw "Browser acceptance failed" }
+            } finally {
+              Pop-Location
+            }
+          } finally {
+            $env:HOME = $oldHome
+            $env:USERPROFILE = $oldProfile
+          }
+      - name: Upload browser acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AYAT-browser-acceptance
+          path: qa-browser/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Upload native desktop evidence
         if: always()
         uses: actions/upload-artifact@v4
