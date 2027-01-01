@@ -6,7 +6,9 @@ excluding dev/test tools and never bundling user secrets or personal memories.
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -15,6 +17,8 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
+import zipfile
+import stat
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -88,18 +92,77 @@ HIDDEN_IMPORTS = [
 ]
 
 
+# Only public runtime source and assets from the selected commit enter the build.
+# Never include the working copy's configuration, caches or ignored plugin files.
+PUBLIC_FILES = ("main.py", "ui.py", "LICENSE", "config/__init__.py",
+                "config/ayat.ico", "config/ayat_icon.png", "config/brain_hashes.json",
+                "memory/__init__.py", "memory/config_manager.py", "memory/memory_manager.py")
+PRIVATE_NAMES = frozenset({"api_keys.json", "long_term.json", "owner_voiceprint.json",
+                           "permissions.json", "audit_log.jsonl", "knowledge_index.db",
+                           ".env", "credentials.json", "token.json"})
+
+
+def snapshot_sources(root: Path, destination: Path) -> str:
+    """Extract immutable committed runtime files, not a second Git checkout."""
+    status = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], cwd=root)
+    if status.strip():
+        raise ValueError("Commit tracked source changes before building a candidate")
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root).decode().strip()
+    paths = [*PUBLIC_FILES, *(src for src, _ in DATA_DIRS)]
+    # Resolve only tracked files; optional directories and assets can be absent.
+    inventory = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", "-z", commit, "--", *paths], cwd=root)
+    tracked = [name.decode("utf-8") for name in inventory.split(b"\0") if name]
+    if not all(name in tracked for name in ("main.py", "ui.py", "LICENSE", "config/brain_hashes.json", "config/ayat.ico")):
+        raise ValueError("Required public runtime source, license or assets are missing")
+    archive = subprocess.check_output(["git", "archive", "--format=zip", commit, "--", *tracked], cwd=root)
+    extracted = set()
+    with zipfile.ZipFile(io.BytesIO(archive)) as z:
+        for entry in z.infolist():
+            rel = Path(entry.filename)
+            if (rel.is_absolute() or ".." in rel.parts or "\\" in entry.filename
+                    or stat.S_ISLNK(entry.external_attr >> 16)):
+                raise ValueError(f"Unsafe committed asset: {entry.filename}")
+            if entry.is_dir():
+                continue
+            if (rel.as_posix() not in tracked or rel.name.casefold() in PRIVATE_NAMES
+                    or rel.suffix.casefold() in {".db", ".sqlite", ".sqlite3", ".jsonl", ".pem", ".key", ".pyc"}):
+                raise ValueError(f"Unexpected or private committed asset: {entry.filename}")
+            target = destination / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(entry) as src, target.open("xb") as out:
+                shutil.copyfileobj(src, out)
+            extracted.add(rel.as_posix())
+    if extracted != set(tracked):
+        raise ValueError("Committed archive omitted runtime source or assets")
+    return commit
+
+
 def main() -> int:
     installer = _pyinstaller_command()
     if not installer:
         print("PyInstaller not found in this environment. Install it in the build venv.")
         return 1
+    if sys.platform != "win32":
+        print("BUILD_FAILED: Windows packaging must run on Windows")
+        return 1
+    try:
+        with tempfile.TemporaryDirectory(prefix="ayat-build-source-") as tmp:
+            source = Path(tmp)
+            commit = snapshot_sources(ROOT, source)
+            return build_candidate(installer, source, commit)
+    except (OSError, ValueError, subprocess.CalledProcessError, zipfile.BadZipFile) as exc:
+        print(f"BUILD_FAILED: {exc}")
+        return 1
 
+
+def build_candidate(installer: list[str], source: Path, commit: str) -> int:
     dist_dir = ROOT / "dist"
     build_dir = ROOT / "build"
     # Build in a fresh directory. Never remove or overwrite an installed copy,
     # including legacy runtime data that may live inside _internal.
     dist_dir.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix="ayat-candidate-", dir=dist_dir))
+    (build_dir / stage.name).mkdir(parents=True, exist_ok=True)
     cmd = [
         *installer,
         "--noconfirm",
@@ -109,20 +172,21 @@ def main() -> int:
         "--name", "AYAT",
         "--distpath", str(stage),
         "--workpath", str(build_dir / stage.name),
-        "--icon", str(ROOT / "config" / "ayat.ico"),
-        "--paths", str(ROOT),
+        "--specpath", str(build_dir / stage.name),
+        "--icon", str(source / "config" / "ayat.ico"),
+        "--paths", str(source),
     ]
     for s in BASE_SITES:
         cmd.extend(["--paths", str(s)])
 
     for src, dst in DATA_DIRS:
-        p = ROOT / src
+        p = source / src
         if p.exists():
             cmd.extend(["--add-data", f"{p};{dst}"])
 
     # Include only public icon and integrity metadata (never user config or secrets).
     for icon_name in ("ayat.ico", "ayat_icon.png", "brain_hashes.json"):
-        ip = ROOT / "config" / icon_name
+        ip = source / "config" / icon_name
         if ip.exists():
             cmd.extend(["--add-data", f"{ip};config"])
 
@@ -136,14 +200,14 @@ def main() -> int:
         if importlib.util.find_spec(mod) is not None:
             cmd.extend(["--hidden-import", mod])
 
-    cmd.extend(["--add-data", f"{ROOT / 'main.py'};."])
-    cmd.append(str(ROOT / "main.py"))
+    cmd.extend(["--add-data", f"{source / 'main.py'};."])
+    cmd.append(str(source / "main.py"))
 
     print("Building AYAT.exe...")
     env = os.environ.copy()
-    if BASE_SITES:
-        env["PYTHONPATH"] = os.pathsep.join([str(ROOT), *(str(s) for s in BASE_SITES)])
-    res = subprocess.run(cmd, cwd=str(ROOT), env=env, check=False)
+    env["PYTHONPATH"] = os.pathsep.join([str(source), *(str(s) for s in BASE_SITES)])
+    env["PYTHONNOUSERSITE"] = "1"
+    res = subprocess.run(cmd, cwd=str(source), env=env, check=False)
     if res.returncode != 0:
         return res.returncode
 
@@ -156,7 +220,7 @@ def main() -> int:
         (out_app / sub).mkdir(exist_ok=True)
     # Copy static dashboard & face_model.obj cleanly beside EXE for get_base_dir()
     for rel in ("dashboard/static", "core/face_model.obj", "core/prompt.txt"):
-        src_p = ROOT / rel
+        src_p = source / rel
         dst_p = out_app / rel
         if src_p.is_dir():
             if not dst_p.exists():
@@ -165,6 +229,7 @@ def main() -> int:
             dst_p.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src_p, dst_p)
 
+    shutil.copy2(source / "LICENSE", out_app / "LICENSE")
     installed = dist_dir / "AYAT"
     if not installed.exists():
         out_app.rename(installed)
@@ -176,7 +241,8 @@ def main() -> int:
     total_bytes = sum(p.stat().st_size for p in out_app.rglob("*") if p.is_file())
     print(f"BUILD_OK: {exe_path} (launcher {exe_path.stat().st_size / 1048576:.2f} MB, total installed tree {total_bytes / 1048576:.2f} MB)")
     print("BUILD_RESULT_JSON=" + json.dumps({"path": str(exe_path), "launcher_bytes": exe_path.stat().st_size,
-                                            "installed_bytes": total_bytes}))
+                                            "installed_bytes": total_bytes, "source_commit": commit,
+                                            "launcher_sha256": hashlib.sha256(exe_path.read_bytes()).hexdigest()}))
     return 0
 
 

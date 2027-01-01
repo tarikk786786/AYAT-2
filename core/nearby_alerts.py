@@ -5,6 +5,8 @@ and official advisory discovery with permission gating, deduplication, and quiet
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import os
 import tempfile
 import threading
@@ -13,7 +15,7 @@ import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from core.security_hub import is_emergency_stopped, is_permitted
 
@@ -25,6 +27,44 @@ _alerts_lock = threading.RLock()
 DEFAULT_SOURCES = ("weather", "news", "youtube", "instagram", "facebook", "rsshub")
 _recent_weather: dict[str, Any] | None = None
 _weather_lock = threading.Lock()
+CACHE_MAX_AGE_SEC = 24 * 3600
+
+
+def _allowed() -> bool:
+    return not is_emergency_stopped() and is_permitted("location_monitoring_enabled")
+
+
+def _blocked() -> dict[str, Any]:
+    return {"ok": False, "error": "Emergency stop active" if is_emergency_stopped() else
+            "Location monitoring disabled or request cancelled", "digest": "", "entries": []}
+
+
+def _region_key(city: str, country: str) -> str:
+    clean = " ".join(city.casefold().split())
+    if clean in {"balasore", "baleshwar"}:
+        clean = "balasore"
+    return f"{clean}|{' '.join(country.casefold().split())}"
+
+
+def _selected_region(city: str | None = None) -> str:
+    cfg = get_alerts_config()
+    return _region_key(str(city or cfg.get("city") or ""), str(cfg.get("country") or "India"))
+
+
+def _published_timestamp(value: Any) -> int | None:
+    if not value:
+        return None
+    try:
+        try:
+            date = parsedate_to_datetime(str(value))
+        except (ValueError, TypeError):
+            date = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if date.tzinfo is None:
+            return None  # unknown timezone is not verified publication time
+        return int(date.astimezone(timezone.utc).timestamp())
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
+
 
 
 def get_alerts_config() -> dict[str, Any]:
@@ -82,6 +122,8 @@ def in_quiet_hours(cfg: dict[str, Any] | None = None) -> bool:
 
 
 def geocode_city(city: str) -> dict[str, Any]:
+    if not _allowed():
+        return _blocked()
     q = urllib.parse.quote_plus(city.strip())
     req = urllib.request.Request(
         f"https://nominatim.openstreetmap.org/search?q={q}&format=json&limit=1",
@@ -89,6 +131,8 @@ def geocode_city(city: str) -> dict[str, Any]:
     )
     with urllib.request.urlopen(req, timeout=10) as resp:
         data = json.loads(resp.read().decode("utf-8"))
+    if not _allowed():
+        return _blocked()
     if not data:
         return {"ok": False, "error": f"City not found: {city}"}
     return {
@@ -101,7 +145,7 @@ def geocode_city(city: str) -> dict[str, Any]:
 
 def get_recent_city_weather(max_age_sec: int = 3600) -> dict[str, Any] | None:
     """Read existing weather only, with permission, city match and freshness. No network."""
-    if not is_permitted("location_monitoring_enabled"):
+    if not _allowed():
         return None
     city = str(get_alerts_config().get("city") or "").strip().casefold()
     with _weather_lock:
@@ -111,14 +155,20 @@ def get_recent_city_weather(max_age_sec: int = 3600) -> dict[str, Any] | None:
     return rec
 
 
-def fetch_city_weather(city: str | None = None) -> dict[str, Any]:
+def fetch_city_weather(city: str | None = None, *, admitted: Callable[[], bool] | None = None) -> dict[str, Any]:
     global _recent_weather
+    def permitted():
+        return _allowed() and (admitted is None or admitted())
+    if not permitted():
+        return _blocked()
     cfg = get_alerts_config()
     target = (city or cfg.get("city") or "Kolkata").strip()
     try:
         geo = geocode_city(target)
         if not geo.get("ok"):
             return geo
+        if not permitted():
+            return _blocked()
         url = (
             f"https://api.open-meteo.com/v1/forecast?latitude={geo['lat']}&longitude={geo['lon']}"
             "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m"
@@ -127,6 +177,8 @@ def fetch_city_weather(city: str | None = None) -> dict[str, Any]:
         req = urllib.request.Request(url, headers={"User-Agent": "AYAT-Nearby/1.0"})
         with urllib.request.urlopen(req, timeout=10) as resp:
             w = json.loads(resp.read().decode("utf-8"))
+        if not permitted():
+            return _blocked()
         cur = w.get("current") or {}
         daily = w.get("daily") or {}
         result = {
@@ -142,7 +194,7 @@ def fetch_city_weather(city: str | None = None) -> dict[str, Any]:
             "rain_prob_pct": (daily.get("precipitation_probability_max") or [None])[0],
             "source": "Open-Meteo + OpenStreetMap",
         }
-        if is_permitted("location_monitoring_enabled"):
+        if permitted() and _selected_region(target) == _selected_region():
             with _weather_lock:
                 _recent_weather = {**result, "_observed": time.monotonic()}
         return result
@@ -168,14 +220,14 @@ def check_nearby_status(city: str | None = None) -> dict[str, Any]:
 
 def detect_current_city_if_permitted() -> str | None:
     """Detect approximate city only when location_monitoring_enabled is permitted."""
-    if not is_permitted("location_monitoring_enabled"):
+    if not _allowed():
         return None
     try:
         req = urllib.request.Request("https://ipapi.co/json/", headers={"User-Agent": "AYAT-Nearby/1.0"})
         with urllib.request.urlopen(req, timeout=5) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         city = str(data.get("city") or "").strip()
-        return city or None
+        return (city or None) if _allowed() else None
     except Exception:
         return None
 
@@ -188,6 +240,7 @@ def fetch_nearby_news_and_alerts(
     city: str | None = None,
     limit: int = 5,
     sources: set[str] | list[str] | tuple[str, ...] | None = None,
+    *, cancelled: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Location-aware smart feed: weather warnings, breaking/urgent local news,
     and public YouTube/Facebook/Instagram updates. Deduplicates, filters clickbait,
@@ -195,11 +248,20 @@ def fetch_nearby_news_and_alerts(
     from core.discovery_engine import fetch_rss_feed, search_web_ddg
     from core.security_hub import wrap_untrusted
 
+    if not _allowed() or (cancelled and cancelled()):
+        return _blocked()
     cfg = get_alerts_config()
+    initial_region = _selected_region()
+    def admitted() -> bool:
+        return _allowed() and not (cancelled and cancelled()) and _selected_region() == initial_region
     active = {str(s).lower() for s in (sources if sources is not None else cfg.get("sources", DEFAULT_SOURCES))} & set(DEFAULT_SOURCES)
     saved_city = str(cfg.get("city") or "").strip()
     target = (city or saved_city or detect_current_city_if_permitted() or "Balasore").strip()
-    weather = fetch_city_weather(target) if "weather" in active else {"ok": False, "skipped": True}
+    if not admitted():
+        return _blocked()
+    weather = fetch_city_weather(target, admitted=admitted) if "weather" in active else {"ok": False, "skipped": True}
+    if not admitted():
+        return _blocked()
 
     headlines: list[dict[str, str]] = []
     if "news" in active:
@@ -214,10 +276,12 @@ def fetch_nearby_news_and_alerts(
                 break
             q_enc = urllib.parse.quote_plus(q_str)
             rss_url = f"https://news.google.com/rss/search?q={q_enc}&hl=en-IN&gl=IN&ceid=IN:en"
+            if not admitted():
+                return _blocked()
             news_res = fetch_rss_feed(rss_url, limit=limit + 4)
             for h in (news_res.get("entries") or []):
                 t = (h.get("title") or "").strip()
-                key = re.sub(r"[^\w]", "", t.lower())[:48]
+                key = str(h.get("link") or " ".join(t.casefold().split())).strip()
                 if not t or key in seen_titles or _CLICKBAIT_RE.search(t):
                     continue
                 seen_titles.add(key)
@@ -234,15 +298,24 @@ def fetch_nearby_news_and_alerts(
             cname = str(ch.get("name") or "YouTube").strip()
             if not cid:
                 continue
+            if not admitted():
+                return _blocked()
             try:
                 f = fetch_rss_feed(f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}", limit=2)
                 for e in (f.get("entries") or []):
-                    yt_items.append({"title": f"[{cname}] {e.get('title', '')}", "url": e.get("link", "")})
+                    yt_items.append({"title": f"[{cname}] {e.get('title', '')}", "url": e.get("link", ""), "published_at": e.get("pubDate"), "source": "YouTube RSS"})
             except Exception:
                 pass
         if len(yt_items) < 3:
-            yt_items.extend(search_web_ddg(f"site:youtube.com {target} breaking news", limit=3).get("results") or [])
+            if not admitted():
+                return _blocked()
+            yt_items.extend({**row, "source": "Public web search (YouTube)"} for row in
+                            (search_web_ddg(f"site:youtube.com {target} breaking news", limit=3).get("results") or []))
+    if not admitted():
+        return _blocked()
     ig_items = (search_web_ddg(f"site:instagram.com {target} alert OR news", limit=2).get("results") or []) if "instagram" in active else []
+    if not admitted():
+        return _blocked()
     fb_items = (search_web_ddg(f"site:facebook.com {target} traffic OR alert", limit=2).get("results") or []) if "facebook" in active else []
 
     # 3. RSSHub configured routes (connected directly into awareness pipeline)
@@ -252,13 +325,17 @@ def fetch_nearby_news_and_alerts(
         r_str = str(route or "").strip()
         if not r_str:
             continue
+        if not admitted():
+            return _blocked()
         r_res = fetch_rsshub_route(r_str, limit=3)
         if r_res.get("ok"):
             for e in (r_res.get("entries") or []):
                 t = str(e.get("title") or "").strip()
                 if t and not _CLICKBAIT_RE.search(t):
-                    rsshub_items.append({"title": t, "url": str(e.get("link") or ""), "route": r_str})
+                    rsshub_items.append({"title": t, "url": str(e.get("link") or ""), "route": r_str, "published_at": e.get("pubDate")})
 
+    if not admitted():
+        return _blocked()
     sections: list[str] = [f"📍 {target.upper()} · {time.strftime('%I:%M %p').lstrip('0')}"]
 
     if weather.get("ok"):
@@ -270,7 +347,7 @@ def fetch_nearby_news_and_alerts(
         )
 
     if headlines:
-        block = ["📰 LOCAL NEWS REPORTS (not verified emergency warnings):"]
+        block = ["📰 SELECTED-CITY SEARCH REPORTS (geography and emergency status not independently verified):"]
         for idx, h in enumerate(headlines, 1):
             tag = "[URGENT] " if h.get("urgent") else ""
             block.append(f"  {idx}. {tag}{h.get('title', '')}\n     {h.get('link', '')}")
@@ -296,9 +373,11 @@ def fetch_nearby_news_and_alerts(
     digest = "\n\n".join(sections)
     # Persist deduplicated items to SQLite awareness store
     to_store: list[dict[str, Any]] = []
+    aliases = {target.casefold()} if target.casefold() not in {"balasore", "baleshwar"} else {"balasore", "baleshwar"}
     for h in headlines:
         to_store.append({
-            "tier": "local" if ("balasore" in (h.get("title", "").lower()) or "baleshwar" in (h.get("title", "").lower())) else "state",
+            "tier": "local" if any(re.search(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", h.get("title", "").casefold()) for alias in aliases) else "region_unverified",
+            "published_at": h.get("pubDate"),
             "category": "news",
             "title": h.get("title", ""),
             "url": h.get("link", ""),
@@ -306,14 +385,18 @@ def fetch_nearby_news_and_alerts(
             "urgency": 2 if h.get("urgent") else 1,
         })
     for y in yt_items:
-        to_store.append({"tier": "social", "category": "youtube", "title": y.get("title", ""), "url": y.get("url", ""), "source": "YouTube RSS", "urgency": 1})
+        to_store.append({"tier": "social", "category": "youtube", "title": y.get("title", ""), "url": y.get("url", ""), "source": y.get("source", "Public YouTube"), "published_at": y.get("published_at"), "urgency": 1})
     for f in fb_items:
         to_store.append({"tier": "social", "category": "facebook", "title": f.get("title", ""), "url": f.get("url", ""), "source": "Facebook Public", "urgency": 1})
     for g in ig_items:
         to_store.append({"tier": "social", "category": "instagram", "title": g.get("title", ""), "url": g.get("url", ""), "source": "Instagram Public", "urgency": 1})
     for rh in rsshub_items:
-        to_store.append({"tier": "rsshub", "category": "rsshub", "title": rh.get("title", ""), "url": rh.get("url", ""), "source": f"RSSHub:{rh.get('route', '')}", "urgency": 1})
-    new_urgent = _store_awareness_items(to_store)
+        to_store.append({"tier": "rsshub", "category": "rsshub", "title": rh.get("title", ""), "url": rh.get("url", ""), "source": f"RSSHub:{rh.get('route', '')}", "published_at": rh.get("published_at"), "urgency": 1})
+    if not admitted():
+        return _blocked()
+    new_urgent = _store_awareness_items(to_store, city=target, country=str(cfg.get("country") or "India"), admitted=admitted)
+    if not admitted():
+        return _blocked()
 
     return {
         "ok": bool(weather.get("ok") or any(counts.values())),
@@ -352,9 +435,21 @@ def _db_conn():
             urgency INTEGER DEFAULT 1,
             read_flag INTEGER DEFAULT 0,
             notified_flag INTEGER DEFAULT 0,
-            fetched_at INTEGER
+            fetched_at INTEGER,
+            region_key TEXT,
+            published_at INTEGER
         )"""
     )
+    columns = {row[1] for row in con.execute("PRAGMA table_info(awareness_items)")}
+    for name, kind in (("region_key", "TEXT"), ("published_at", "INTEGER")):
+        if name not in columns:
+            try:
+                con.execute(f"ALTER TABLE awareness_items ADD COLUMN {name} {kind}")
+            except sqlite3.OperationalError:
+                if name not in {row[1] for row in con.execute("PRAGMA table_info(awareness_items)")}:
+                    con.close()
+                    raise
+    con.execute("CREATE INDEX IF NOT EXISTS awareness_region_fetched ON awareness_items(region_key, fetched_at)")
     con.execute(
         """CREATE TABLE IF NOT EXISTS source_health (
             url TEXT PRIMARY KEY,
@@ -405,17 +500,24 @@ def fetch_rsshub_route(route: str, limit: int = 5) -> dict[str, Any]:
     base = str(cfg.get("rsshub_url") or get_alerts_config().get("rsshub_url") or "").strip().rstrip("/")
     if not base:
         return {"ok": False, "state": "NOT CONFIGURED", "entries": []}
+    if not _allowed():
+        return _blocked()
     full_url = f"{base}/{route.lstrip('/')}"
     res = fetch_rss_feed(full_url, limit=limit)
+    if not _allowed():
+        return _blocked()
     _record_source_health(full_url, bool(res.get("ok")), str(res.get("error") or ""))
     return res
 
 
-def _store_awareness_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _store_awareness_items(items: list[dict[str, Any]], *, city: str | None = None,
+                           country: str | None = None, admitted: Callable[[], bool] | None = None) -> list[dict[str, Any]]:
     import hashlib
     newly_urgent: list[dict[str, Any]] = []
-    if not items:
+    if not items or (admitted and not admitted()):
         return newly_urgent
+    cfg = get_alerts_config()
+    region = _region_key(str(city or cfg.get("city") or ""), str(country or cfg.get("country") or "India"))
     con = None
     try:
         con = _db_conn()
@@ -424,62 +526,67 @@ def _store_awareness_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
             title = str(it.get("title") or "").strip()
             if not title:
                 continue
-            key = re.sub(r"[^\w]", "", title.lower())[:64]
-            hid = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
-            exists = con.execute("SELECT 1 FROM awareness_items WHERE hash_id=?", (hid,)).fetchone()
-            if exists:
-                continue
+            url = str(it.get("url") or "").strip()
+            source = str(it.get("source") or "")
+            category = str(it.get("category") or "news")
+            identity = url or " ".join(title.casefold().split())
+            key = json.dumps([region, category, source, identity], ensure_ascii=False)
+            hid = hashlib.sha256(key.encode("utf-8")).hexdigest()
+            prior = con.execute("SELECT urgency FROM awareness_items WHERE hash_id=?", (hid,)).fetchone()
             urg = int(it.get("urgency", 1))
+            published = _published_timestamp(it.get("published_at"))
             con.execute(
-                "INSERT INTO awareness_items(hash_id,tier,category,title,url,source,urgency,read_flag,notified_flag,fetched_at) "
-                "VALUES(?,?,?,?,?,?,?,0,0,?)",
-                (hid, it.get("tier", "local"), it.get("category", "news"), title, it.get("url", ""), it.get("source", ""), urg, now),
+                "INSERT INTO awareness_items(hash_id,tier,category,title,url,source,urgency,read_flag,notified_flag,fetched_at,region_key,published_at) "
+                "VALUES(?,?,?,?,?,?,?,0,0,?,?,?) ON CONFLICT(hash_id) DO UPDATE SET "
+                "title=excluded.title,url=excluded.url,tier=excluded.tier,urgency=excluded.urgency,"
+                "fetched_at=excluded.fetched_at,published_at=COALESCE(excluded.published_at,awareness_items.published_at),"
+                "read_flag=CASE WHEN excluded.urgency>awareness_items.urgency THEN 0 ELSE awareness_items.read_flag END",
+                (hid, it.get("tier", "region_unverified"), category, title, url, source, urg, now, region, published),
             )
-            if urg >= 2:
-                newly_urgent.append({"hash_id": hid, "title": title, "url": it.get("url", "")})
+            if urg >= 2 and (prior is None or urg > prior[0]):
+                newly_urgent.append({"hash_id": hid, "title": title, "url": url})
+        if admitted and not admitted():
+            con.rollback()
+            return []
         con.commit()
     except Exception:
-        pass
+        return []
     finally:
         if con is not None:
-            try:
-                con.close()
-            except Exception:
-                pass
+            con.close()
     return newly_urgent
 
 
-def list_awareness_items(unread_only: bool = False, limit: int = 25) -> list[dict[str, Any]]:
+def list_awareness_items(unread_only: bool = False, limit: int = 25, *, city: str | None = None,
+                         max_age_sec: int = CACHE_MAX_AGE_SEC) -> list[dict[str, Any]]:
     con = None
     try:
         con = _db_conn()
-        q = "SELECT hash_id,tier,category,title,url,source,urgency,read_flag,fetched_at FROM awareness_items "
+        now = int(time.time())
+        cutoff = now - max(0, int(max_age_sec))
+        q = ("SELECT hash_id,tier,category,title,url,source,urgency,read_flag,fetched_at,published_at FROM awareness_items "
+             "WHERE region_key=? AND fetched_at BETWEEN ? AND ? AND (published_at IS NULL OR published_at BETWEEN ? AND ?)")
         if unread_only:
-            q += "WHERE read_flag=0 "
-        q += "ORDER BY urgency DESC, fetched_at DESC LIMIT ?"
-        rows = con.execute(q, (limit,)).fetchall()
+            q += " AND read_flag=0"
+        q += " ORDER BY urgency DESC, fetched_at DESC LIMIT ?"
+        rows = con.execute(q, (_selected_region(city), cutoff, now, cutoff, now, max(1, min(100, int(limit))))).fetchall()
         return [
-            {
-                "hash_id": r[0], "tier": r[1], "category": r[2], "title": r[3],
-                "url": r[4], "source": r[5], "urgency": r[6], "read": bool(r[7]), "fetched_at": r[8],
-            }
+            {"hash_id": r[0], "tier": r[1], "category": r[2], "title": r[3], "url": r[4], "source": r[5],
+             "urgency": r[6], "read": bool(r[7]), "fetched_at": r[8], "published_at": r[9]}
             for r in rows
         ]
     except Exception:
         return []
     finally:
         if con is not None:
-            try:
-                con.close()
-            except Exception:
-                pass
+            con.close()
 
 
 def mark_all_awareness_read() -> dict[str, Any]:
     con = None
     try:
         con = _db_conn()
-        cur = con.execute("UPDATE awareness_items SET read_flag=1 WHERE read_flag=0")
+        cur = con.execute("UPDATE awareness_items SET read_flag=1 WHERE read_flag=0 AND region_key=?", (_selected_region(),))
         con.commit()
         cnt = cur.rowcount
         return {"ok": True, "marked_read": cnt}
@@ -506,6 +613,7 @@ class AwarenessMonitor:
         self._interval_sec = 900  # 15 minutes default
         self._thread = None
         self._sync_lock = threading.Lock()
+        self._generation = 0
 
     def status(self) -> dict[str, Any]:
         with self._lock:
@@ -530,8 +638,9 @@ class AwarenessMonitor:
                 return {"ok": True, "already_running": True}
             if self._thread is not None and self._thread.is_alive():
                 return {"ok": False, "error": "Previous monitor is stopping; retry shortly."}
-            if is_emergency_stopped():
-                return {"ok": False, "error": "Emergency stop active"}
+            if not _allowed():
+                return _blocked()
+            self._generation += 1
             self._stop_ev.clear()
             self._paused = False
             self._running = True
@@ -542,6 +651,7 @@ class AwarenessMonitor:
     def pause(self) -> dict[str, Any]:
         with self._lock:
             self._paused = True
+            self._generation += 1
             return {"ok": True, "paused": True}
 
     def resume(self) -> dict[str, Any]:
@@ -552,25 +662,33 @@ class AwarenessMonitor:
     def stop(self) -> dict[str, Any]:
         with self._lock:
             self._running = False
+            self._generation += 1
             self._stop_ev.set()
             return {"ok": True, "running": False}
 
     def sync_now(self, force: bool = False) -> dict[str, Any]:
-        if is_emergency_stopped():
-            return {"ok": False, "error": "Emergency stop active"}
+        if not _allowed():
+            return _blocked()
         if not force and self._paused:
             return {"ok": False, "error": "Awareness monitor is paused"}
         if not self._sync_lock.acquire(blocking=False):
             return {"ok": False, "error": "Awareness sync already running"}
         try:
-            return self._sync_once()
+            with self._lock:
+                generation = self._generation
+            return self._sync_once(generation)
         finally:
             self._sync_lock.release()
 
-    def _sync_once(self) -> dict[str, Any]:
-        res = fetch_nearby_news_and_alerts(limit=5)
+    def _sync_once(self, generation: int) -> dict[str, Any]:
+        def cancelled():
+            with self._lock:
+                return generation != self._generation
+        res = fetch_nearby_news_and_alerts(limit=5, cancelled=cancelled)
+        if cancelled() or not _allowed():
+            return _blocked()
         self._last_sync = time.time()
-        if res.get("new_urgent") and not in_quiet_hours() and not is_emergency_stopped() and not self._paused and not self._stop_ev.is_set():
+        if res.get("new_urgent") and not in_quiet_hours() and _allowed() and not cancelled() and not self._paused and not self._stop_ev.is_set():
             try:
                 from core.ntfy_notifier import is_ntfy_configured, send_ntfy
                 if is_ntfy_configured():

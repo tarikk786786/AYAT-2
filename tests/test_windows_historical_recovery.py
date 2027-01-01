@@ -60,7 +60,7 @@ class WindowsRecoveryTests(unittest.TestCase):
              patch.object(builder, "_pyinstaller_command", return_value=["fixture"]), \
              patch.object(builder, "BASE_SITES", []), \
              patch.object(builder.subprocess, "run", return_value=SimpleNamespace(returncode=0)):
-            self.assertEqual(builder.main(), 1)
+            self.assertEqual(builder.build_candidate(["fixture"], Path(tmp), "fixture-commit"), 1)
             self.assertFalse((Path(tmp)/"dist/AYAT").exists())
 
     def test_window_geometry_error_is_not_a_zero_rectangle(self):

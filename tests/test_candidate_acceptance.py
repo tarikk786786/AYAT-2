@@ -61,12 +61,89 @@ class CandidateInspectionTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertFalse(result["protected"]["core/tasks/effects.py"])
 
+    def test_rewritten_payload_and_manifest_cannot_replace_trusted_hashes(self):
+        import shutil
+        trusted = self.root / "trusted" / "config" / "brain_hashes.json"
+        trusted.parent.mkdir(parents=True)
+        manifest = self.root / "_internal" / "config" / "brain_hashes.json"
+        shutil.copy2(manifest, trusted)
+        changed = b"changed source"
+        (self.root / "_internal" / "main.py").write_bytes(changed)
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        data["hashes"]["main.py"] = hashlib.sha256(changed).hexdigest()
+        manifest.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "trusted source inventory"):
+            inspect_candidate(self.exe, trusted)
+
+    def test_smoke_never_changes_clean_candidate(self):
+        from tools.candidate_acceptance import smoke_candidate_copy
+        def fake_smoke(exe):
+            self.assertNotEqual(exe, self.exe)
+            self.assertEqual(exe.read_bytes(), self.exe.read_bytes())
+            (exe.parent / "credentials.json").write_text("fixture", encoding="utf-8")
+            return {"ok": True}
+        with patch("tools.candidate_acceptance.smoke_window", side_effect=fake_smoke):
+            self.assertTrue(smoke_candidate_copy(self.exe)["ok"])
+        self.assertFalse((self.root / "credentials.json").exists())
+        self.assertTrue(inspect_candidate(self.exe)["ok"])
+
     def test_pyinstaller_uses_invoking_python(self):
         with patch.dict("os.environ", {"AYAT_PYINSTALLER": ""}), patch("importlib.util.find_spec", return_value=True):
             import sys
             self.assertEqual(_pyinstaller_command(), [sys.executable, "-m", "PyInstaller"])
 
 
+
+class CommittedBuildSourceTests(unittest.TestCase):
+    def setUp(self):
+        import subprocess
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name) / "repo"
+        self.root.mkdir()
+        self.snapshot = Path(self.temp.name) / "snapshot"
+        self.snapshot.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        for name in ("main.py", "ui.py", "LICENSE", "config/brain_hashes.json",
+                     "config/ayat.ico", "core/prompt.txt", "plugins/approved.py"):
+            self.write(name, "committed public fixture")
+        self.write(".gitignore", "*.db\n.env\nplugins/local.py\nconfig/api_keys.json\n")
+        self.commit()
+
+    def write(self, name, value):
+        p = self.root / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(value, encoding="utf-8")
+
+    def commit(self):
+        import subprocess
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(["git", "-c", "user.email=fixture@example.test", "-c", "user.name=Fixture",
+                        "commit", "-qm", "fixture"], cwd=self.root, check=True)
+
+    def test_archive_excludes_ignored_and_untracked_runtime_data(self):
+        from build_windows_exe import snapshot_sources
+        for name in ("config/api_keys.json", "core/local.db", "plugins/local.py", "plugins/untracked.py", "core/.env"):
+            self.write(name, "private fixture")
+        commit = snapshot_sources(self.root, self.snapshot)
+        self.assertEqual(len(commit), 40)
+        self.assertEqual((self.snapshot / "plugins/approved.py").read_text(), "committed public fixture")
+        self.assertEqual(sorted(p.relative_to(self.snapshot).as_posix() for p in self.snapshot.rglob("*") if p.is_file()),
+                         ["LICENSE", "config/ayat.ico", "config/brain_hashes.json", "core/prompt.txt", "main.py", "plugins/approved.py", "ui.py"])
+
+    def test_dirty_tracked_source_fails_closed(self):
+        from build_windows_exe import snapshot_sources
+        self.write("main.py", "local unsaved source")
+        with self.assertRaisesRegex(ValueError, "Commit tracked"):
+            snapshot_sources(self.root, self.snapshot)
+
+    def test_committed_private_runtime_file_fails_closed(self):
+        from build_windows_exe import snapshot_sources
+        self.write("core/credentials.json", "fixture private")
+        self.commit()
+        with self.assertRaisesRegex(ValueError, "private committed asset"):
+            snapshot_sources(self.root, self.snapshot)
+
+
 if __name__ == "__main__":
     unittest.main()
-

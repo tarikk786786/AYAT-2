@@ -137,7 +137,9 @@ class _SysMetrics:
             from core.nearby_alerts import AWARENESS_MONITOR
             policy = get_resource_policy(get_personality_config()["resource_mode"],
                 snapshot={"system_cpu_pct": cpu, "system_ram_used_pct": mem,
-                          "system_ram_total_gb": vm.total / (1024 ** 3)})["policy"]
+                          "system_ram_total_gb": vm.total / (1024 ** 3),
+                          "system_ram_avail_gb": vm.available / (1024 ** 3),
+                          "system_cpu_logical": psutil.cpu_count() or 0})["policy"]
             fps = policy["animation_fps"]
             AWARENESS_MONITOR.set_interval(policy["awareness_interval_sec"])
         except Exception:

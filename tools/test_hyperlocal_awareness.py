@@ -43,18 +43,26 @@ def test_sqlite_dedup_and_rsshub_fallback() -> None:
 def test_awareness_monitor_lifecycle() -> None:
     from core.nearby_alerts import AWARENESS_MONITOR
 
-    assert AWARENESS_MONITOR.start(interval_sec=300)["ok"] is True
-    assert AWARENESS_MONITOR.pause()["paused"] is True
-    assert AWARENESS_MONITOR.resume()["paused"] is False
-    st = AWARENESS_MONITOR.status()
-    assert st["running"] is True
-    assert AWARENESS_MONITOR.stop()["running"] is False
+    # Synthetic permission and worker boundary: no live source egress.
+    with patch("core.nearby_alerts._allowed", return_value=True), patch.object(AWARENESS_MONITOR, "_loop", side_effect=AWARENESS_MONITOR._stop_ev.wait):
+        try:
+            assert AWARENESS_MONITOR.start(interval_sec=300)["ok"] is True
+            assert AWARENESS_MONITOR.pause()["paused"] is True
+            assert AWARENESS_MONITOR.resume()["paused"] is False
+            st = AWARENESS_MONITOR.status()
+            assert st["running"] is True
+        finally:
+            assert AWARENESS_MONITOR.stop()["running"] is False
+            if AWARENESS_MONITOR._thread is not None:
+                AWARENESS_MONITOR._thread.join(timeout=2)
+
     print("PASS  AWARENESS_MONITOR start/pause/resume/stop lifecycle")
 
 
 def test_live_balasore_and_youtube_rss() -> None:
     from core.nearby_alerts import fetch_nearby_news_and_alerts
 
+    # Explicit live test requires location-monitoring consent already enabled.
     res = fetch_nearby_news_and_alerts(city="Balasore", limit=4)
     assert res["ok"] is True and res["city"] == "Balasore"
     assert len(res["headlines"]) >= 1

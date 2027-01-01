@@ -114,24 +114,37 @@ from actions.background_monitor import (
 from actions.web_search        import _news as _web_news_fallback
 
 def _fetch_news_sync(topic: str = "") -> str:
-    """Authoritative startup local-awareness pipeline with verified cache fallback."""
+    """Selected-city briefing; no background egress after permission revocation."""
+    from core.nearby_alerts import fetch_nearby_news_and_alerts, get_alerts_config, list_awareness_items
+    from core.security_hub import is_emergency_stopped, is_permitted
+    def allowed():
+        return not is_emergency_stopped() and is_permitted("location_monitoring_enabled")
+    if not allowed():
+        return "No news found: location monitoring is disabled or emergency stop is active."
+    city = str(get_alerts_config().get("city") or "Balasore").strip()
     try:
-        from core.nearby_alerts import fetch_nearby_news_and_alerts, get_alerts_config, list_awareness_items
-        city = str(get_alerts_config().get("city") or "Balasore").strip()
         res = fetch_nearby_news_and_alerts(city=city, limit=6)
+        if not allowed():
+            return "No news found: location monitoring stopped."
         digest = str(res.get("digest") or "").strip()
         if res.get("ok") and digest and (res.get("headlines") or res.get("rsshub") or res.get("youtube")):
             return digest
-        cached = list_awareness_items(limit=5)
-        if cached:
-            lines = [f"📍 {city.upper()} (Cached Local Updates):"]
+        cached = list_awareness_items(limit=5, city=city)
+        if cached and allowed():
+            lines = [f"[Cached selected-city reports: {city}; publication may be unknown]"]
             for idx, it in enumerate(cached, 1):
-                ts = time.strftime("%d %b %I:%M %p", time.localtime(it.get("fetched_at") or time.time()))
+                stamp = it.get("published_at")
+                ts = time.strftime("%d %b %I:%M %p", time.localtime(stamp)) if stamp else "publication unknown"
                 lines.append(f"  {idx}. {it.get('title', '')} ({it.get('source', 'Local')} · {ts})")
             return "\n".join(lines)
     except Exception as e:
-        print(f"[Briefing] Local awareness pipeline error: {e}")
-    return _web_news_fallback(topic or "Balasore Odisha local news today")
+        print(f"[Briefing] Local awareness pipeline error: {type(e).__name__}")
+    if not allowed():
+        return "No news found: location monitoring stopped."
+    # Explicitly scope fallback search; do not label global/old reports as local.
+    query = topic or f"{city} local news today"
+    result = _web_news_fallback(query)
+    return result if allowed() else "No news found: location monitoring stopped."
 from memory.config_manager     import (
     get_brief_enabled, get_media_resolution, get_proactive_audio_enabled,
     get_push_to_talk_enabled, get_thinking_enabled, get_turn_tuning, get_voice,
@@ -2727,7 +2740,7 @@ class JarvisLive:
         _raw_topic = str(options.get("news_topic") or "").strip()
         if _raw_topic.lower() == "top world news today":
             _raw_topic = ""
-        topic     = _raw_topic or f"{_home_city} Baleshwar Odisha local news and alerts today"
+        topic     = _raw_topic or f"{_home_city} local news and alerts today"
         extra     = str(options.get("extra") or "").strip()
 
         # Start fetching news immediately — runs in parallel while phase 1 plays
@@ -2831,8 +2844,10 @@ class JarvisLive:
                     p2 = (f"[BRIEFING] The user asked for this to be part of their briefing: "
                           f"{extra} — do it now, using tools if it needs them.{lang_str}")
                 elif not failed:
+                    from core.security_hub import wrap_untrusted
+                    _briefing_untrusted = wrap_untrusted("news_briefing", news_text)
                     p2 = (
-                        f"[BRIEFING] Here are today's news headlines ({topic}):\n{news_text}\n\n"
+                        f"[BRIEFING] Here are news reports for ({topic}):\n{_briefing_untrusted}\n\n"
                         "These are unverified news reports, not official active warnings. Never infer an emergency. "
                         "If asked, summarise one report with attribution and no raw URL. "
                         f"The list is displayed on screen.{no_tools}{extra_clause}{lang_str}"

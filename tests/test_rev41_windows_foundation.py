@@ -25,7 +25,7 @@ from tools import candidate_acceptance as candidate
 def build_tree(tmp_path, monkeypatch):
     root = tmp_path / "clean-source"
     root.mkdir()
-    for rel in ("main.py", "config/ayat.ico", "config/ayat_icon.png", "config/brain_hashes.json",
+    for rel in ("main.py", "LICENSE", "config/ayat.ico", "config/ayat_icon.png", "config/brain_hashes.json",
                 "config/api_keys.json", "core/face_model.obj", "core/prompt.txt",
                 "dashboard/static/index.html", "gui/demo.py"):
         p = root / rel
@@ -65,7 +65,7 @@ def test_build_candidate_isolation(build_tree, monkeypatch, capsys, existing):
         return NS(returncode=0)
 
     monkeypatch.setattr(builder.subprocess, "run", run)
-    assert builder.main() == 0
+    assert builder.build_candidate(["fake-pyinstaller"], root, "fixture-commit") == 0
     result = json.loads(capsys.readouterr().out.split("BUILD_RESULT_JSON=")[1])
     exe = Path(result["path"])
     assert exe.read_bytes() == b"MZcandidate"
@@ -86,7 +86,7 @@ def test_build_candidate_isolation(build_tree, monkeypatch, capsys, existing):
 def test_builder_missing_output_is_handled(build_tree, monkeypatch, capsys, rc, expected):
     monkeypatch.setattr(builder, "BASE_SITES", [])
     monkeypatch.setattr(builder.subprocess, "run", lambda *a, **kw: NS(returncode=rc))
-    assert builder.main() == expected
+    assert builder.build_candidate(["fake-pyinstaller"], build_tree, "fixture-commit") == expected
     assert "BUILD_OK" not in capsys.readouterr().out
     assert not (build_tree / "dist/AYAT").exists()
 

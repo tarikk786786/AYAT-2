@@ -123,6 +123,8 @@ def test_prompt_description_and_transcript(runtime_module):
 def test_news_local_then_cache_then_fallback(runtime_module, monkeypatch):
     from core import nearby_alerts as n
     monkeypatch.setattr(n,"get_alerts_config",lambda:{"city":"Balasore"})
+    monkeypatch.setattr("core.security_hub.is_emergency_stopped",lambda:False)
+    monkeypatch.setattr("core.security_hub.is_permitted",lambda key:True)
     fetch = Mock(return_value={"ok":True,"digest":"Local report","headlines":[1]})
     cache = Mock(return_value=[{"title":"Cached report","source":"Fixture","fetched_at":100}])
     fallback = Mock(return_value="Fallback")
@@ -138,7 +140,7 @@ def test_news_local_then_cache_then_fallback(runtime_module, monkeypatch):
     fallback.assert_called_once_with("weather")
     fetch.side_effect=RuntimeError("offline")
     assert runtime_module._fetch_news_sync() == "Fallback"
-    fallback.assert_called_with("Balasore Odisha local news today")
+    fallback.assert_called_with("Balasore local news today")
 
 
 @pytest.mark.parametrize("config,attested,usable", [

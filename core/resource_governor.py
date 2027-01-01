@@ -2,12 +2,13 @@
 core/resource_governor.py — Lightweight resource governor for AYAT.
 
 Separates total/available SYSTEM RAM & CPU from AYAT process-tree RAM & CPU.
-Targets Intel Core i5 3rd gen / 8 GB RAM / 1 GB GPU Windows PCs.
+Scales from low-end Windows PCs to higher-end PCs under measured pressure.
 Never terminates unrelated user applications.
 """
 from __future__ import annotations
 
 import os
+import math
 import threading
 import time
 from typing import Any
@@ -58,6 +59,7 @@ def get_resource_snapshot() -> dict[str, Any]:
         "system_ram_avail_gb": round(float(vm.available) / (1024 ** 3), 2),
         "system_ram_used_pct": round(float(vm.percent), 1),
         "system_cpu_pct": round(float(cpu), 1),
+        "system_cpu_logical": psutil.cpu_count() or 0,
         "ayat_ram_mb": app_ram_mb,
         "ayat_cpu_pct": app_cpu_pct,
         "ayat_process_count": proc_cnt,
@@ -69,15 +71,30 @@ def get_resource_snapshot() -> dict[str, Any]:
     }
 
 
+def _metric(snapshot: dict[str, Any], *keys: str, default: float = 0.0) -> float:
+    for key in keys:
+        if key in snapshot:
+            try:
+                value = float(snapshot[key])
+                if math.isfinite(value) and value >= 0:
+                    return value
+            except (TypeError, ValueError):
+                pass
+            return default
+    return default
+
+
 def determine_resource_mode(snapshot: dict[str, Any] | None = None) -> str:
-    snap = snapshot or get_resource_snapshot()
-    ram = float(snap.get("system_ram_used_pct", snap.get("ram_used_pct", 0.0)))
-    cpu = float(snap.get("system_cpu_pct", snap.get("cpu_pct", 0.0)))
-    if ram >= 92.0:
+    snap = snapshot if snapshot is not None else get_resource_snapshot()
+    ram = _metric(snap, "system_ram_used_pct", "ram_used_pct", default=85.0)
+    cpu = _metric(snap, "system_cpu_pct", "cpu_pct", default=60.0)
+    available = _metric(snap, "system_ram_avail_gb", "ram_avail_gb", default=100.0)
+    total = _metric(snap, "system_ram_total_gb")
+    if ram >= 92.0 or available < 0.5:
         return "ultra_low_power"
-    if ram >= 85.0 or cpu >= 80.0 or (0 < float(snap.get("system_ram_total_gb", 0)) <= 8.5):
+    if ram >= 85.0 or cpu >= 80.0 or available < 1.0 or (0 < total <= 8.5):
         return "lightweight"
-    if ram >= 75.0 or cpu >= 60.0:
+    if ram >= 75.0 or cpu >= 60.0 or available < 2.0:
         return "balanced"
     return "performance"
 
@@ -85,15 +102,23 @@ def determine_resource_mode(snapshot: dict[str, Any] | None = None) -> str:
 def get_resource_policy(mode: str | None = None, *, snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
     snap = snapshot if snapshot is not None else get_resource_snapshot()
     raw_mode = (mode or "auto").strip().lower()
-    if raw_mode == "auto" or raw_mode not in MODES:
-        m = determine_resource_mode(snap)
-    else:
-        aliases = {"normal": "performance", "low_power": "lightweight", "critical_memory": "ultra_low_power"}
-        m = aliases.get(raw_mode, raw_mode)
+    aliases = {"normal": "performance", "low_power": "lightweight", "critical_memory": "ultra_low_power"}
+    requested = aliases.get(raw_mode, raw_mode)
+    measured = determine_resource_mode(snap)
+    levels = ("ultra_low_power", "lightweight", "balanced", "performance")
+    # A user's preference is a ceiling, not permission to exhaust the host.
+    m = measured if requested not in levels else levels[min(levels.index(requested), levels.index(measured))]
     policies = {
         "performance": {"animation_fps": 30, "awareness_interval_sec": 900, "camera_enabled": True, "max_workers": 6},
         "balanced": {"animation_fps": 20, "awareness_interval_sec": 1200, "camera_enabled": True, "max_workers": 4},
         "lightweight": {"animation_fps": 12, "awareness_interval_sec": 1800, "camera_enabled": False, "max_workers": 2},
-        "ultra_low_power": {"animation_fps": 8, "awareness_interval_sec": 3600, "camera_enabled": False, "max_workers": 2},
+        "ultra_low_power": {"animation_fps": 8, "awareness_interval_sec": 3600, "camera_enabled": False, "max_workers": 1},
     }
-    return {"mode": m, "snapshot": snap, "policy": policies[m]}
+    policy = policies[m]
+    if (m == "performance" and _metric(snap, "system_ram_total_gb") >= 24
+            and _metric(snap, "system_cpu_logical") >= 8
+            and _metric(snap, "system_cpu_pct", "cpu_pct", default=100) < 35
+            and _metric(snap, "system_ram_used_pct", "ram_used_pct", default=100) < 60):
+        policy["animation_fps"] = 45  # optional visual headroom, not an FPS benchmark
+    return {"mode": m, "requested_mode": requested, "measured_mode": measured,
+            "pressure_limited": requested in levels and m != requested, "snapshot": snap, "policy": policy}

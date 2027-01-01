@@ -69,3 +69,18 @@ def test_resource_governor_separates_system_and_ayat_usage():
         pol = get_resource_policy(mode)
         assert pol["mode"] in ("ultra_low_power", "lightweight", "balanced", "performance")
         assert "animation_fps" in pol["policy"]
+
+
+def test_hardware_scaling_priority_and_pressure_ceiling():
+    from core.resource_governor import get_resource_policy
+    high = {"system_ram_total_gb": 32, "system_ram_used_pct": 40, "system_ram_avail_gb": 19,
+            "system_cpu_pct": 15, "system_cpu_logical": 16}
+    assert get_resource_policy("auto", snapshot=high)["policy"]["animation_fps"] == 45
+    low = {**high, "system_ram_total_gb": 8, "system_ram_avail_gb": 4}
+    assert get_resource_policy("auto", snapshot=low)["mode"] == "lightweight"
+    critical = {**high, "system_ram_avail_gb": .2}
+    result = get_resource_policy("performance", snapshot=critical)
+    assert result["mode"] == "ultra_low_power" and result["pressure_limited"]
+    assert result["policy"]["max_workers"] == 1
+    assert get_resource_policy("lightweight", snapshot=high)["mode"] == "lightweight"
+    assert get_resource_policy("auto", snapshot={"system_ram_used_pct": float("nan")})["mode"] == "lightweight"

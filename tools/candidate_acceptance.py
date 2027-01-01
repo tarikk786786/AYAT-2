@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import hashlib
 import json
 from pathlib import Path
 import subprocess
+import shutil
+import tempfile
 import sys
 import time
 
@@ -18,7 +21,7 @@ PRIVATE_NAMES = {"api_keys.json", "long_term.json", "owner_voiceprint.json",
                  ".env", "credentials.json", "token.json"}
 
 
-def inspect_candidate(exe: Path) -> dict:
+def inspect_candidate(exe: Path, expected_manifest: Path | None = None) -> dict:
     """Check exact bundled source integrity, launcher and complete installed size."""
     exe = exe.resolve()
     folder = exe.parent
@@ -32,11 +35,16 @@ def inspect_candidate(exe: Path) -> dict:
     if not manifest.is_file():
         raise ValueError("Missing bundled integrity manifest")
     hashes = load_manifest(payload, manifest)["hashes"]
+    if expected_manifest is not None:
+        expected = load_manifest(expected_manifest.parent.parent, expected_manifest)["hashes"]
+        if hashes != expected:
+            raise ValueError("Bundled brain manifest differs from trusted source inventory")
     integrity = {rel: row["ok"] for rel, row in verify_sources(payload, hashes).items()}
     files = [p for p in folder.rglob("*") if p.is_file()]
     private = [str(p.relative_to(folder)) for p in files if p.name.casefold() in PRIVATE_NAMES]
     return {"ok": all(integrity.values()) and not private, "launcher_bytes": exe.stat().st_size,
             "installed_bytes": sum(p.stat().st_size for p in files), "protected": integrity,
+            "launcher_sha256": hashlib.sha256(exe.read_bytes()).hexdigest(),
             "known_private_files": private, "candidate": str(exe),
             "scope": "known private filenames and protected bundled sources; not a complete secret scanner"}
 
@@ -96,6 +104,14 @@ def smoke_window(exe: Path, timeout: float = 40) -> dict:
                 process.wait(timeout=5)
 
 
+
+def smoke_candidate_copy(exe: Path) -> dict:
+    """Never leave first-run state in the clean candidate that will be distributed."""
+    with tempfile.TemporaryDirectory(prefix="ayat-smoke-") as tmp:
+        copy = Path(tmp) / "AYAT"
+        shutil.copytree(exe.parent, copy)
+        return smoke_window(copy / exe.name)
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     choices = parser.add_mutually_exclusive_group(required=True)
@@ -106,6 +122,7 @@ def main() -> int:
     args = parser.parse_args()
     if sys.platform != "win32":
         parser.error("Use this tool on Windows")
+    build_evidence = None
     if args.build:
         # Require a clean checkout so the build never packages live runtime state.
         status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"],
@@ -127,12 +144,19 @@ def main() -> int:
                      if line.startswith("BUILD_RESULT_JSON=")), None)
         if not line:
             raise RuntimeError("Build did not return a candidate path")
-        exe = Path(json.loads(line.split("=", 1)[1])["path"])
+        build_evidence = json.loads(line.split("=", 1)[1])
+        exe = Path(build_evidence["path"])
     else:
         exe = args.candidate.resolve()
-    result = inspect_candidate(exe)
+    result = inspect_candidate(exe, ROOT / "config/brain_hashes.json")
+    if build_evidence is not None:
+        result["source_commit"] = build_evidence["source_commit"]
+        if result["launcher_sha256"] != build_evidence["launcher_sha256"]:
+            raise ValueError("Candidate launcher changed after build")
     if result["ok"] and args.smoke:
-        result["smoke"] = smoke_window(exe)
+        # First-run setup can create private state. Smoke-test a temporary copy
+        # only; never mutate the downloadable clean candidate.
+        result["smoke"] = smoke_candidate_copy(exe)
         result["ok"] = result["ok"] and result["smoke"]["ok"]
     else:
         result["smoke"] = {"status": "not run"}
