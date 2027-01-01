@@ -2,20 +2,20 @@
 core/settings_service.py — Authoritative, validated, atomic settings service for AYAT.
 
 Eliminates conflicting configuration copies and silently discarded keys.
-All writes are thread-safe and atomic (temp file + os.replace).
+All writes use authenticated protection and a cooperative cross-process transaction.
 """
 from __future__ import annotations
 
 import json
 import math
 import re
-import os
-import tempfile
 import threading
 from pathlib import Path
 from typing import Any, Callable
 
 from core.paths import data_dir
+from core import protected_profile
+from memory.memory_manager import _atomic_bytes, _transaction
 
 BASE_DIR = data_dir()
 CONFIG_DIR = BASE_DIR / "config"
@@ -84,20 +84,8 @@ def on_settings_change(cb: Callable[[dict[str, Any]], None]) -> None:
 
 
 def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_name, str(path))
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except Exception:
-            pass
-        raise
+    """Shared plain-JSON writer; encryption is specific to the profile store."""
+    _atomic_bytes(path, json.dumps(data, indent=2, ensure_ascii=False).encode("utf-8"))
 
 
 def _parse_bool_strict(key: str, value: Any) -> bool:
@@ -146,31 +134,40 @@ def _validate_value(key: str, value: Any) -> Any:
     return val
 
 
-def load_settings(path: Path | None = None) -> dict[str, Any]:
-    target = path or SETTINGS_FILE
-    with _lock:
-        cfg = default_settings()
-        if target.exists():
+def _runtime_settings(raw):
+    cfg = default_settings()
+    for k, v in raw.items():
+        if k in SETTINGS_SCHEMA:
             try:
-                raw = json.loads(target.read_text(encoding="utf-8"))
-                if isinstance(raw, dict):
-                    for k, v in raw.items():
-                        if k in SETTINGS_SCHEMA:
-                            try:
-                                cfg[k] = _validate_value(k, v)
-                            except ValueError:
-                                pass
-            except Exception:
+                cfg[k] = _validate_value(k, v)
+            except ValueError:
                 pass
+    return cfg
+
+
+def load_settings(path: Path | None = None) -> dict[str, Any]:
+    target = Path(path or SETTINGS_FILE)
+    try:
+        with _transaction(target):
+            return _runtime_settings(protected_profile.read_locked(target))
+    except Exception:
+        # Keep display/runtime alive, but do not silently enable sensors,
+        # proactive tasks, or unenforced verification when the profile is lost.
+        cfg = default_settings()
+        cfg.update(continuous_mode=False, camera_enabled=False,
+                   proactive_checkins=False, daily_briefing_enabled=False,
+                   life_intelligence_enabled=False, owner_verification_enabled=True)
+        cfg["_storage_error"] = "Personal profile unavailable; original preserved."
         return cfg
 
 
 def update_settings(updates: dict[str, Any], *, path: Path | None = None, strict: bool = False) -> dict[str, Any]:
     """Validate and atomically persist settings; never silently drop registered keys."""
-    target = path or SETTINGS_FILE
+    target = Path(path or SETTINGS_FILE)
     errors: list[str] = []
-    with _lock:
-        cfg = load_settings(target)
+    with _transaction(target):
+        raw = protected_profile.read_locked(target)
+        cfg = _runtime_settings(raw)
         for k, v in updates.items():
             try:
                 cfg[k] = _validate_value(k, v)
@@ -178,8 +175,11 @@ def update_settings(updates: dict[str, Any], *, path: Path | None = None, strict
                 errors.append(str(exc))
         if strict and errors:
             raise ValueError("; ".join(errors))
-        _atomic_write_json(target, cfg)
+        # Preserve unrecognized fields on disk for forward compatibility.
+        raw.update(cfg)
+        _atomic_bytes(target, protected_profile.encode(raw))
         snapshot = dict(cfg)
+    with _lock:
         listeners = list(_listeners)
     for cb in listeners:
         try:

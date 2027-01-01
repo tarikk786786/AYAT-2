@@ -54,3 +54,8 @@ py -3.12 -m unittest discover -s tests -p test_tts_cancellation_regressions.py -
 ```
 
 These tests do not start AYAT or verify Windows packaging. The full test suite and Windows executable remain pending. Canonical development branch is main; do not publish a production release until the relevant acceptance gates have evidence.
+
+## Historical recovery evidence (2027-01-01)
+- [x] 82 recovered regression tests for screen privacy, memory and profile protection, authenticated and portable recovery, registry contract and ordinary/credential restore conflict handling.
+- [x] 68 existing/current regression tests passed after recovery, 150 total in this targeted Linux run.
+- [ ] Complete historical reconciliation (Windows platform, streaming voice, durable tasks and integrity inventory, remote sessions/transport, call media and routing policy), full CI and System Doctor with dependencies, Windows and real-device gates. See `docs/AYAT_HISTORICAL_RECOVERY_AUDIT.md`.

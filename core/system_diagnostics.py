@@ -130,8 +130,9 @@ def prune_storage(keep_backups: int = 5) -> dict[str, Any]:
     errors = []
     bdir = BASE_DIR / "backups"
     if bdir.exists():
-        zips = sorted(bdir.glob("ayat-backup-*.zip"), reverse=True)
-        for old in zips[max(1, keep_backups):]:
+        from core.backup_manager import managed_backup_paths
+        backups = managed_backup_paths(bdir)
+        for old in backups[max(1, keep_backups):]:
             try:
                 old.unlink()
                 removed += 1

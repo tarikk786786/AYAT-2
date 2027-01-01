@@ -164,9 +164,9 @@ def _user_profile() -> dict:
     """Read identity fields from long-term memory."""
     try:
         if _MEMORY_PATH.exists():
-            data     = json.loads(_MEMORY_PATH.read_text(encoding="utf-8"))
-            identity = data.get("identity", {})
-            return {k: v.get("value", "") for k, v in identity.items()}
+            from memory.memory_manager import read_memory_file
+            identity = read_memory_file(_MEMORY_PATH).get("identity", {})
+            return {k: v.get("value", "") if isinstance(v, dict) else str(v) for k, v in identity.items()}
     except Exception:
         pass
     return {}

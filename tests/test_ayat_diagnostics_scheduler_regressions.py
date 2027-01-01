@@ -72,7 +72,8 @@ class DiagnosticsTests(unittest.TestCase):
         directory = Mock()
         directory.exists.return_value = True
         directory.glob.return_value = [Backup("ayat-backup-2025.zip", True), Backup("ayat-backup-2026.zip")]
-        with patch.object(self.d, "BASE_DIR", MagicMock(__truediv__=Mock(return_value=directory))):
+        with patch.object(self.d, "BASE_DIR", MagicMock(__truediv__=Mock(return_value=directory))), \
+             patch("core.backup_manager.managed_backup_paths", return_value=sorted(directory.glob.return_value, reverse=True)):
             result = self.d.prune_storage(1)
         self.assertFalse(result["ok"])
         self.assertEqual(len(result["errors"]), 1)
