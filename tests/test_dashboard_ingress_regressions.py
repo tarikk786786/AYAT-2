@@ -23,6 +23,7 @@ class DashboardIngressTests(unittest.TestCase):
         security = ModuleType("core.security_hub")
         self.stopped = False
         security.tool_execution_blocked = lambda: self.stopped
+        security.is_permitted = lambda _permission: True
         def stop(_reason):
             self.stopped = True
         security.trigger_emergency_stop = stop
@@ -80,13 +81,10 @@ class DashboardIngressTests(unittest.TestCase):
         auth = self.login()
         token = auth["Authorization"].split()[1]
         self.stopped = True
-        with self.client.websocket_connect("/ws?token=" + token) as ws:
-            ws.send_json({"type":"command", "text":"no"})
-            while True:
-                msg = ws.receive_json()
-                if msg.get("type") == "error":
-                    break
-            self.assertIn("Emergency stop", msg["text"])
+        from starlette.websockets import WebSocketDisconnect
+        with self.assertRaises(WebSocketDisconnect):
+            with self.client.websocket_connect("/ws?token=" + token):
+                pass
         self.assertTrue(self.server._command_queue.empty())
 
     def test_invalid_body_rejected(self):

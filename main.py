@@ -2074,6 +2074,10 @@ class JarvisLive:
                 continue
             if time.monotonic() - msg.get("captured_at", time.monotonic()) > 0.75:
                 continue
+            if "_dashboard_session" in msg or "_sip_media" in msg:
+                dashboard = getattr(self, "_dashboard", None)
+                if dashboard is None or not dashboard.remote_audio_allowed(msg):
+                    continue
             # Gemini 3.x Live rejects the old realtime_input.media_chunks field
             # (what `media=...` maps to) and closes the socket with a 1007. Send
             # mic / phone PCM through the new `audio` field instead. Queue items
@@ -2960,12 +2964,19 @@ class JarvisLive:
                 # No audio for 1 s → phone mic inactive, give PC mic back
                 self._phone_active = False
                 continue
-            self._phone_active = True   # phone is streaming — silence PC mic
             try:
                 from core.security_hub import is_permitted
-                mic_ok = is_permitted("mic_enabled")
+                mic_ok = is_permitted("mic_enabled") and not self.ui.muted and not inputlock.held()
+                if "_dashboard_session" in chunk or "_sip_media" in chunk:
+                    mic_ok = mic_ok and self._dashboard.remote_audio_allowed(chunk)
+                if time.monotonic() - chunk.get("captured_at", time.monotonic()) > 0.75:
+                    mic_ok = False
             except Exception:
                 mic_ok = False
+            if not mic_ok:
+                self._phone_active = False
+                continue
+            self._phone_active = True   # accepted phone stream — silence PC mic
             with self._speaking_lock:
                 speaking = self._is_speaking
             if speaking and not self.ui.muted and mic_ok:
@@ -2978,7 +2989,7 @@ class JarvisLive:
                 except Exception:
                     pass
             if not speaking and not self.ui.muted and mic_ok:
-                chunk = {**chunk, "captured_at": time.monotonic()}
+                chunk = {**chunk, "captured_at": chunk.get("captured_at", time.monotonic())}
                 try:
                     self.out_queue.put_nowait(chunk)
                 except asyncio.QueueFull:
@@ -3001,7 +3012,7 @@ class JarvisLive:
                     self._dashboard._command_queue.get(), timeout=0.5
                 )
                 from core.security_hub import tool_execution_blocked
-                if not text or tool_execution_blocked():
+                if not text or tool_execution_blocked() or not self._dashboard.remote_command_allowed(text):
                     continue
                 # Locked (core/inputlock, Face Lock): a command from the web
                 # dashboard would walk round the lock - refused, not queued.
@@ -3016,17 +3027,21 @@ class JarvisLive:
                 if tool_execution_blocked() or inputlock.held():
                     continue
                 if self.session:
+                    if inputlock.held() or not self._dashboard.remote_command_allowed(text):
+                        continue
                     # A remote command is deliberate control and the phone user
                     # has no desktop WAKE button — so it wakes JARVIS if asleep.
                     if self._wake_enabled and not self._awake:
                         self.wake(reason="remote command")
+                    if not self._dashboard.remote_command_allowed(text):
+                        continue
                     await self.session.send_client_content(
-                        turns={"role": "user", "parts": [{"text": text}]},
+                        turns={"role": "user", "parts": [{"text": str(text)}]},
                         turn_complete=True,
                     )
-                    self.ui.write_log(f"[Web]: {text}")
+                    self.ui.write_log("[Web]: Remote command submitted.")
                 else:
-                    print(f"[Dashboard] Dropped command (no session): {text}")
+                    print("[Dashboard] Dropped remote command (no session)")
             except asyncio.TimeoutError:
                 pass
             except Exception as e:

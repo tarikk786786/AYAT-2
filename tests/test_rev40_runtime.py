@@ -607,7 +607,7 @@ async def test_remote_dashboard_rechecks_stop_before_dispatch(live, monkeypatch,
         checks += 1
         return stop_check is not None and checks >= stop_check
 
-    live._dashboard = NS(_command_queue=NS(get=get))
+    live._dashboard = NS(_command_queue=NS(get=get), remote_command_allowed=lambda _command: True)
     live.session = NS(send_client_content=AsyncMock())
     monkeypatch.setattr(security_hub, "tool_execution_blocked", blocked)
     task = asyncio.create_task(live._process_dashboard_commands())

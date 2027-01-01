@@ -961,8 +961,20 @@
       };
     }
 
+    let _callAudioStarting = false;
     async function _startCallAudio() {
-      if (_callWs) return;
+      if (_callWs || _callAudioStarting) return;
+      _callAudioStarting = true;
+      try { await _connectCallAudio(); }
+      finally { _callAudioStarting = false; }
+    }
+    async function _connectCallAudio() {
+      const res = await _authFetch('/api/call/audio-token', { method: 'POST' });
+      const grant = await res.json();
+      if (!res.ok || !grant.ok || !grant.call_token) { toast('Call audio access denied'); return; }
+      const mediaCallId = grant.call_id;
+      if (_lastCallId !== mediaCallId || !['ACTIVE','MUTED','CONNECTING','RECONNECTING','ON_HOLD'].includes(_callState)) return;
+      _callToken = grant.call_token;
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         toast('Mic requires HTTPS / secure context');
         return;
@@ -970,8 +982,12 @@
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
       });
+      if (_lastCallId !== mediaCallId || !['ACTIVE','MUTED','CONNECTING','RECONNECTING','ON_HOLD'].includes(_callState)) {
+        stream.getTracks().forEach(t => t.stop()); return;
+      }
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      await ctx.resume();
+      try { await ctx.resume(); }
+      catch (e) { stream.getTracks().forEach(t => t.stop()); await ctx.close(); throw e; }
       const outGain = ctx.createGain();
       outGain.gain.value = _callSpeaker ? 1.0 : 0.35;
       outGain.connect(ctx.destination);
@@ -1060,12 +1076,16 @@
       ws.onmessage = (ev) => {
         if (ev.data instanceof ArrayBuffer) _playOutboundPcm24k(ev.data);
       };
-      ws.onclose = () => {
-        const shouldRetry = ['ACTIVE', 'MUTED', 'RECONNECTING'].includes(_callState);
+      ws.onclose = (ev) => {
+        if (_callWs !== ws) return;
+        const shouldRetry = ![4001,4003,1008].includes(ev.code) && _lastCallId === mediaCallId
+          && ['ACTIVE', 'MUTED', 'RECONNECTING', 'ON_HOLD'].includes(_callState);
         _teardownCallAudio();
-        if (shouldRetry) setTimeout(() => _startCallAudio().catch(() => {}), 1200);
+        if (shouldRetry) setTimeout(() => {
+          if (_lastCallId === mediaCallId && ['ACTIVE','MUTED','RECONNECTING','ON_HOLD'].includes(_callState)) _startCallAudio().catch(() => {});
+        }, 1200);
       };
-      ws.onerror = () => _teardownCallAudio();
+      ws.onerror = () => { /* onclose owns cleanup and reconnect policy */ };
 
       _callWs = ws; _callCtx = ctx; _callMic = stream;
     }
@@ -1096,6 +1116,7 @@
       _stopRingtone();
       const r = await _authFetch('/api/call/accept', { method: 'POST' });
       const d = await r.json();
+      if (!d.ok) { toast(d.error || 'Call acceptance denied'); return; }
       _callMinimized = false;
       _renderCallUI(d.snapshot);
       await _startCallAudio();
