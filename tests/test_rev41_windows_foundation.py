@@ -198,13 +198,13 @@ def test_storage_sizes_skips_dev_and_prunes_only_managed_backups(diagnostic_tree
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(b"x" * 1024 * 1024)
     assert diag.storage_report() == {"app_mb":4.0,"models_mb":1.0,"backups_mb":0.0,"memory_mb":1.0,"config_mb":1.0}
-    assert diag.prune_storage() == {"ok":True,"removed_backups":0}
+    assert diag.prune_storage() == {"ok":True,"removed_backups":0,"errors":[]}
     bdir = root / "backups"
     bdir.mkdir()
-    for name in ("ayat-backup-01.zip","ayat-backup-02.zip","ayat-backup-03.zip","manual.zip"):
+    for name in ("ayat-backup-01.zip","ayat-backup-02.ayatbak","ayat-backup-03.ayatbak","ayat-backup-04.ayatportable","manual.zip"):
         (bdir / name).touch()
     assert diag.prune_storage(0)["removed_backups"] == 2
-    assert sorted(p.name for p in bdir.iterdir()) == ["ayat-backup-03.zip","manual.zip"]
+    assert sorted(p.name for p in bdir.iterdir()) == ["ayat-backup-03.ayatbak","ayat-backup-04.ayatportable","manual.zip"]
 
 
 def test_diagnostics_respects_locked_files(diagnostic_tree, monkeypatch):
@@ -228,7 +228,9 @@ def test_diagnostics_respects_locked_files(diagnostic_tree, monkeypatch):
             raise PermissionError("locked")
         return unlink(p, *a, **kw)
     monkeypatch.setattr(Path, "unlink", selective_unlink)
-    assert diag.prune_storage(1)["removed_backups"] == 1
+    result = diag.prune_storage(1)
+    assert result["removed_backups"] == 1 and not result["ok"]
+    assert result["errors"][0]["file"] == "ayat-backup-0.zip"
     assert (bdir/"ayat-backup-0.zip").exists()
 
 
@@ -236,7 +238,8 @@ def test_audio_diagnostics_error_and_channel_counts(monkeypatch):
     sd = NS(query_devices=lambda:[{"name":"headset","max_input_channels":1,"max_output_channels":2},
                                   {"name":"speaker","max_output_channels":2},{"name":"disabled"}])
     monkeypatch.setitem(sys.modules, "sounddevice", sd)
-    assert diag.audio_devices_summary() == {"ok":True,"input_count":1,"output_count":2,"inputs":["headset"],"outputs":["headset","speaker"]}
+    assert diag.audio_devices_summary() == {"ok":True,"input_count":1,"output_count":2,"inputs":["headset"],"outputs":["headset","speaker"],
+                                             "verification":"enumeration_only","audio_flow_tested":False}
     sd.query_devices = Mock(side_effect=RuntimeError("driver unavailable"))
     assert diag.audio_devices_summary() == {"ok":False,"error":"driver unavailable","inputs":[],"outputs":[]}
 
@@ -264,7 +267,7 @@ def test_sqlite_empty_integrity_response(monkeypatch, diagnostic_tree):
     folder.mkdir()
     (folder/"fixture.db").touch()
     connection = Mock()
-    connection.execute.return_value.fetchone.return_value = None
+    connection.execute.return_value.fetchall.return_value = []
     monkeypatch.setattr(sqlite3,"connect",lambda *a, **kw: connection)
     assert diag._check_sqlite_dbs() == {"fixture.db":"unknown"}
     connection.close.assert_called_once()
@@ -283,7 +286,9 @@ def test_ports_real_loopback(monkeypatch):
 @pytest.mark.parametrize("warning", [False,True])
 def test_doctor_status_and_ari_error(monkeypatch, warning):
     monkeypatch.setattr(diag,"full_diagnostics",lambda:{"resources":{"system_ram_used_pct":90 if warning else 40,
-                                                                  "disk_free_gb":2 if warning else 50}})
+                                                                  "disk_free_gb":2 if warning else 50},
+        "brain_integrity":{"ok":True},"audio":{"ok":True},
+        "dependencies": {k:True for k in ("PyQt6","psutil","numpy","sounddevice","httpx")}})
     monkeypatch.setattr(diag,"_check_sqlite_dbs",lambda:{"ok.db":"ok","bad.db":"corrupt"} if warning else {"ok.db":"ok"})
     monkeypatch.setattr(diag,"_check_ports",lambda:{8000:False})
     monkeypatch.setattr(diag,"_dir_size_mb",lambda _:110 if warning else 1)
