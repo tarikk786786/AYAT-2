@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import io
 import struct
+import math
+from numbers import Integral, Real
 import wave
 from typing import Iterator
 
@@ -37,6 +39,17 @@ MIC_RATE = 16_000
 SPEAKER_RATE = 24_000
 SAMPLE_WIDTH = 2          # 16-bit signed little-endian
 CHANNELS = 1
+
+
+def _valid_rate(rate) -> bool:
+    # Reject malformed metadata before divisions or allocations. Integral float
+    # rates from device APIs remain supported.
+    return (isinstance(rate, Real) and not isinstance(rate, bool)
+            and 1000 <= rate <= 192000 and float(rate).is_integer())
+
+
+def _aligned_pcm(pcm: bytes) -> bytes:
+    return pcm[:-1] if len(pcm) % SAMPLE_WIDTH else pcm
 
 
 def to_float32(pcm: bytes):
@@ -60,12 +73,18 @@ def to_pcm16(samples) -> bytes:
     replaces."""
     import numpy as np
     arr = np.asarray(samples, dtype=np.float32)
+    # A malformed sample must not become a loud impulse or invalid cast.
+    if not np.isfinite(arr).all():
+        arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
     return (np.clip(arr, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
 
 
 def resample(pcm: bytes, src_rate: int, dst_rate: int) -> bytes:
     """16-bit PCM from one rate to another. Returns the input when they match,
     so the common case costs a comparison."""
+    if not _valid_rate(src_rate) or not _valid_rate(dst_rate):
+        return b""
+    pcm = _aligned_pcm(pcm)
     if src_rate == dst_rate or not pcm:
         return pcm
     import numpy as np
@@ -85,7 +104,10 @@ def resample(pcm: bytes, src_rate: int, dst_rate: int) -> bytes:
 def to_mono(pcm: bytes, channels: int) -> bytes:
     """Average interleaved channels down to one. Some system voices answer in
     stereo even when asked for mono, and playing that as mono halves the pitch."""
-    if channels <= 1 or not pcm:
+    if not isinstance(channels, Integral) or isinstance(channels, bool) or not 1 <= channels <= 32:
+        return b""
+    pcm = _aligned_pcm(pcm)
+    if channels == 1 or not pcm:
         return pcm
     import numpy as np
     arr = to_float32(pcm)
@@ -101,7 +123,7 @@ def wav_to_pcm(data: bytes, want_rate: int = SPEAKER_RATE) -> bytes:
     with the standard library, so there is nothing to install and nothing that
     behaves differently per platform.
     """
-    if not data or not (data[:4] == b"RIFF" and data[8:12] == b"WAVE"):
+    if not _valid_rate(want_rate) or not data or not (data[:4] == b"RIFF" and data[8:12] == b"WAVE"):
         return b""
     try:
         with wave.open(io.BytesIO(data), "rb") as w:
@@ -135,7 +157,8 @@ def _requantise(frames: bytes, width: int) -> bytes:
         val = np.where(val & 0x800000, val - 0x1000000, val)
         arr = val.astype(np.float32) / 8388608.0
     elif width == 4:
-        arr = np.frombuffer(frames, dtype="<i4").astype(np.float32) / 2147483648.0
+        usable = len(frames) - len(frames) % 4
+        arr = np.frombuffer(frames[:usable], dtype="<i4").astype(np.float32) / 2147483648.0
     else:
         return frames
     return to_pcm16(arr)
@@ -167,6 +190,10 @@ def chunk(pcm: bytes, ms: int = 50, rate: int = SPEAKER_RATE) -> Iterator[bytes]
     the worst-case delay between the user talking over the assistant and the
     assistant going quiet.
     """
+    if (not _valid_rate(rate) or not isinstance(ms, Real) or isinstance(ms, bool)
+            or not 0 < ms <= 1000 or not math.isfinite(ms)):
+        return
+    pcm = _aligned_pcm(pcm)
     step = max(2, int(rate * (ms / 1000.0)) * SAMPLE_WIDTH)
     step -= step % SAMPLE_WIDTH
     for i in range(0, len(pcm), step):

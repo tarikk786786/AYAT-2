@@ -51,10 +51,20 @@ def test_echo_guard_and_barge_in_stop_latency():
     print(f"ECHO_PER_BLOCK_MS={per_block_ms:.3f} BARGE_IN_STOP_MS={stop_ms:.3f}")
 
 
-def test_multibrain_shared_http_client_reused():
+def test_multibrain_shared_http_client_reused(monkeypatch):
+    import os
     from core import multi_brain as mb
 
+    # This is a pool lifecycle fixture, not a proxy integration test. Avoid
+    # inheriting host proxy credentials or optional SOCKS dependencies.
+    for key in list(os.environ):
+        if key.lower() in {"http_proxy", "https_proxy", "all_proxy"}:
+            monkeypatch.delenv(key)
+    monkeypatch.setattr(mb, "_shared_http_client", None)
     c1 = mb._get_shared_http_client()
-    c2 = mb._get_shared_http_client()
-    assert c1 is c2
-    assert not c1.is_closed
+    try:
+        c2 = mb._get_shared_http_client()
+        assert c1 is c2
+        assert not c1.is_closed
+    finally:
+        c1.close()

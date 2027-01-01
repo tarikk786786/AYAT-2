@@ -128,12 +128,14 @@ class PluginRegistry:
         if not get_plugin_enabled(name):
             return f"The '{name}' plugin is currently disabled."
         try:
-            return _call_run(rec.run, parameters, player, session_memory) or "Done."
-        except Exception as e:
-            self._logger(f"Plugin '{name}' crashed during run(): {e}")
-            self._notify(f"Plugin '{name}' failed — see the console for details.")
-            traceback.print_exc()
-            return f"Sir, the '{name}' plugin failed: {e}"
+            result = _call_run(rec.run, parameters, player, session_memory)
+            if not isinstance(result, str) or not result.strip():
+                return outcome.unverified(name, "Plugin returned no valid result.")
+            return result
+        except Exception as exc:
+            self._logger(f"Plugin '{name}' crashed during run() ({type(exc).__name__})")
+            self._notify(f"Plugin '{name}' failed — see the console for the error category.")
+            return outcome.unverified(name, f"Plugin raised {type(exc).__name__}; effect not confirmed.")
 
     # -- called by ui.py's settings tab to render per-plugin config forms --
     def settings_schemas(self) -> list[dict]:
