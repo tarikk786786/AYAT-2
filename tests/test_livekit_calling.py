@@ -31,11 +31,12 @@ def test_livekit_pairing_crypto_auth_revocation_and_token(tmp_path):
         bad = lk.issue_livekit_token(dev_id, room_name="ayat-room-1", device_secret="wrong-secret")
         assert bad["ok"] is False
 
-        tok = lk.issue_livekit_token(dev_id, room_name="ayat-room-1", device_secret=dev_secret, ttl_sec=180)
+        tok = lk.issue_livekit_token(dev_id, room_name=paired["room"], device_secret=dev_secret, ttl_sec=180)
         assert tok["ok"] is True and tok["audio_only"] is True
         payload = json.loads(base64.urlsafe_b64decode(tok["token"].split(".")[1] + "=="))
         assert payload["sub"] == dev_id
-        assert payload["video"]["room"] == "ayat-room-1"
+        assert payload["video"]["room"] == paired["room"]
+        assert payload["video"]["canPublishData"] is False
 
         # Revocation immediately blocks new tokens
         assert lk.revoke_mobile_device(dev_id)["ok"] is True

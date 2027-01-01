@@ -210,3 +210,23 @@ Newly reconciled paths (supersede the outstanding list above for these paths):
 - `tests/test_rev61_speech_bounds.py`
 - `tools/candidate_acceptance.py`
 - `tools/test_ayat_upgrade.py`
+
+## Recovery batch 3
+Restored the Windows safety foundation and Rev59 LiveKit room isolation, with current dashboard authorization retained and rechecked after body reads. Ten LiveKit tests, three direct legacy LiveKit function calls and six portable Windows behavior fixtures passed (19 additional cases; 218 total distinct case executions across the three recovery groups). Seven existing dashboard and five candidate checks passed again. Restored Windows Rev41 pytest suites remain unexecuted locally; hosted Windows CI is separate. Server-issued LiveKit tokens may remain valid to expiry after revocation. No real device or executable acceptance.
+
+Newly reconciled paths (supersede the outstanding list for these paths):
+- `actions/window_control.py`
+- `build_windows_exe.py`
+- `core/audio_devices.py`
+- `core/installed_apps.py`
+- `core/livekit_calling.py`
+- `core/runtime_pins.py`
+- `dashboard/server.py`
+- `tests/test_livekit_calling.py`
+- `tests/test_rev37_devices.py`
+- `tests/test_rev41_platform_security.py`
+- `tests/test_rev41_windows_audio.py`
+- `tests/test_rev41_windows_control.py`
+- `tests/test_rev41_windows_foundation.py`
+- `tests/test_rev59_livekit_room_security.py`
+- `tests/test_windows_historical_recovery.py`

@@ -1512,6 +1512,8 @@ class DashboardServer:
             body, err = await _read_bounded_json(req)
             if err is not None:
                 return err
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
             from core.livekit_calling import pair_mobile_device
             return JSONResponse(pair_mobile_device(str(body.get("device_name") or "Mobile"), str(body.get("platform") or "android")))
 
@@ -1522,6 +1524,8 @@ class DashboardServer:
             body, err = await _read_bounded_json(req)
             if err is not None:
                 return err
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
             from core.livekit_calling import issue_livekit_token
             res = issue_livekit_token(
                 str(body.get("device_id") or ""),
@@ -1530,6 +1534,28 @@ class DashboardServer:
             )
             return JSONResponse(res, status_code=200 if res.get("ok") else 403)
 
+        @app.post("/api/call/livekit/revoke")
+        async def call_livekit_revoke_ep(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            body, err = await _read_bounded_json(req)
+            if err is not None:
+                return err
+            # Authentication can be revoked while reading an incoming body.
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core.livekit_calling import revoke_mobile_device
+            result = revoke_mobile_device(str(body.get("device_id") or ""))
+            return JSONResponse(result, status_code=200 if result.get("ok") else 409)
+
+        @app.post("/api/call/livekit/revoke-all")
+        async def call_livekit_revoke_all_ep(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core.livekit_calling import revoke_all_mobile_devices
+            result = revoke_all_mobile_devices()
+            return JSONResponse(result, status_code=200 if result.get("ok") else 409)
+
         @app.post("/api/call/livekit/command")
         async def call_livekit_command_ep(req: Request):
             if not _auth(req):
@@ -1537,6 +1563,8 @@ class DashboardServer:
             body, err = await _read_bounded_json(req)
             if err is not None:
                 return err
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
             from core.livekit_calling import verify_remote_command
             res = verify_remote_command(
                 str(body.get("device_id") or ""),

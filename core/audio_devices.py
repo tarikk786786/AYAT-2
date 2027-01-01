@@ -126,6 +126,7 @@ def _transport_works(idx: int, kind: str, api_key) -> bool:
         return _probe_results[api_key]
 
     ok = False
+    st = None
     try:
         import sounddevice as sd
         rate = _RATES.get(kind, 16000)
@@ -144,7 +145,6 @@ def _transport_works(idx: int, kind: str, api_key) -> bool:
             t0 = time.monotonic()
             st.write(bytes(int(rate * secs) * 2))   # silence — inaudible
             elapsed = time.monotonic() - t0
-            st.stop(); st.close()
             ok = elapsed > secs * 0.5
             if not ok:
                 print(f"[Audio] output: host API reports success but moves no "
@@ -161,7 +161,6 @@ def _transport_works(idx: int, kind: str, api_key) -> bool:
                                 blocksize=1024, device=idx, callback=_cb)
             st.start()
             time.sleep(secs)
-            st.stop(); st.close()
             ok = frames[0] > rate * secs * 0.3
             if not ok:
                 print(f"[Audio] input: host API delivered {frames[0]} frames in "
@@ -169,6 +168,8 @@ def _transport_works(idx: int, kind: str, api_key) -> bool:
     except Exception as e:
         print(f"[Audio] {kind} transport probe failed: {e}")
         ok = False
+    finally:
+        _close_probe(st)
 
     _probe_results[api_key] = ok
     return ok
@@ -210,6 +211,17 @@ def configure(input_rate: int, output_rate: int) -> None:
         _cache = None
 
 
+def _close_probe(stream) -> None:
+    if stream is None:
+        return
+    # A failed PortAudio stop must not prevent closing a device handle.
+    for operation in (stream.stop, stream.close):
+        try:
+            operation()
+        except Exception as exc:
+            print(f"[Audio] probe cleanup: {exc}")
+
+
 def _usable(idx: int, kind: str) -> bool:
     """Can this device actually be opened at the rate we need?
 
@@ -234,11 +246,7 @@ def _usable(idx: int, kind: str) -> bool:
     except Exception:
         return False
     finally:
-        if st is not None:
-            try:
-                st.stop(); st.close()
-            except Exception:
-                pass
+        _close_probe(st)
 
 # Aliases for "the default device" and internal routing endpoints. Matched
 # case-insensitively as substrings against the device name.
@@ -585,7 +593,7 @@ def _endpoint_for(name: str):
         # enumeration — and the slider then moved a device the user had not
         # chosen. Exact wins, always; the prefix pass exists only because MME
         # truncates long names to 31 characters.
-        exact, partial = None, None
+        exact, partials = [], []
         for dev in AudioUtilities.GetAllDevices():
             # ONLY ACTIVE ENDPOINTS, AND THIS IS NOT A TIDINESS FILTER.
             #
@@ -617,12 +625,14 @@ def _endpoint_for(name: str):
             if not friendly:
                 continue
             if friendly == wanted:
-                exact = endpoint
-                break
-            if partial is None and (friendly.startswith(wanted[:24])
-                                    or wanted.startswith(friendly[:24])):
-                partial = endpoint
-        return exact or partial
+                exact.append(endpoint)
+            elif min(len(friendly), len(wanted)) >= 24 and (friendly.startswith(wanted[:24])
+                                                          or wanted.startswith(friendly[:24])):
+                partials.append(endpoint)
+        # Several active endpoints can have the same or similarly truncated
+        # name. Refuse an ambiguous match rather than moving the wrong slider.
+        matches = exact or partials
+        return matches[0] if len(matches) == 1 else None
     except Exception as e:
         print(f"[Audio] per-device volume unavailable: {e}")
     return None
@@ -646,9 +656,8 @@ def _fold(text: str) -> str:
 def get_output_volume(name: str = "") -> Optional[int]:
     """Volume 0-100 of ONE output, or of the system default when unnamed.
 
-    None where the platform will not report it — macOS and Linux have no
-    per-device volume through this plumbing, so a name there falls back to the
-    master level rather than silently answering about the wrong device.
+    None if a named Windows endpoint is unavailable. macOS/Linux retain the
+    existing master-device fallback for this plumbing.
     """
     endpoint = _endpoint_for(name)
     if endpoint is not None:
@@ -657,6 +666,8 @@ def get_output_volume(name: str = "") -> Optional[int]:
                 endpoint.GetMasterVolumeLevelScalar() * 100)))
         except Exception as e:
             print(f"[Audio] could not read '{name}' volume: {e}")
+    if name and _platform_is() == "Windows":
+        return None
     try:
         from actions.computer_settings import volume_get
         return volume_get()
@@ -668,18 +679,20 @@ def get_output_volume(name: str = "") -> Optional[int]:
 def set_output_volume(percent: int, name: str = "") -> bool:
     """Set ONE output's volume 0-100. -> did it take.
 
-    Falls back to the system master only when the named device cannot be
-    reached, and says so, because silently moving a different device's volume
-    is the bug this function exists to fix.
+    A named Windows endpoint must be reached and read back. Never change the
+    system master volume when the selected Windows output has disappeared.
     """
     percent = max(0, min(100, int(percent)))
     endpoint = _endpoint_for(name)
     if endpoint is not None:
         try:
             endpoint.SetMasterVolumeLevelScalar(percent / 100.0, None)
-            return True
+            return abs(endpoint.GetMasterVolumeLevelScalar() * 100 - percent) <= 3
         except Exception as e:
             print(f"[Audio] could not set '{name}' volume: {e}")
+    if name and _platform_is() == "Windows":
+        print(f"[Audio] selected output '{name}' unavailable; system volume unchanged.")
+        return False
     if name:
         print(f"[Audio] '{name}' has no separate volume control here — "
               f"setting the system level instead.")
@@ -687,7 +700,7 @@ def set_output_volume(percent: int, name: str = "") -> bool:
         from actions.computer_settings import volume_set, volume_get
         volume_set(percent)
         now = volume_get()
-        return now is None or abs(now - percent) <= 3
+        return now is not None and abs(now - percent) <= 3
     except Exception as e:
         print(f"[Audio] could not set the output volume: {e}")
         return False
