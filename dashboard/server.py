@@ -19,6 +19,7 @@ import string
 import threading
 import time
 from pathlib import Path
+from socket import socket as _port_probe_socket
 
 _DEPS_OK = False
 try:
@@ -1867,11 +1868,12 @@ class DashboardServer:
         # act on.
         #
         # Asking first costs a millisecond and turns that into a sentence.
-        import socket as _socket
+        # Keep this one socket constructor module-local so tests can replace
+        # the port probe without replacing socket.socket for asyncio itself.
         # No SO_REUSEADDR. On Windows that option lets a second socket bind a
         # port another socket already holds — which is exactly the condition
         # being tested for, so setting it made the probe always succeed.
-        _probe = _socket.socket()
+        _probe = _port_probe_socket()
         try:
             _probe.bind((bind_host, SECURE_PORT if use_ssl else PORT))
         except OSError as exc:
