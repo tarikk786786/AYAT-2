@@ -1729,39 +1729,24 @@ class RemoteKeyOverlay(QWidget):
 
         self._update_qr(auto_login_url)
 
-        lay.addWidget(_lbl("Scan with phone camera to connect instantly", 8, color=C.TEXT_DIM))
+        lay.addWidget(_lbl("Scan to pair on your trusted private network", 8, color=C.TEXT_DIM))
 
-        # THE ONE FAILURE THAT LOOKS LIKE THE SERVER BEING OFF.
-        #
-        # Windows writes a BLOCK rule for an executable when its "Allow access?"
-        # prompt is dismissed, and a block overrides every allow rule there is —
-        # including the port rule this app carefully creates. The phone then
-        # reports "refused to connect" while the server is running perfectly.
-        #
-        # It is invisible from the HUD, which is where the person scanning the
-        # QR code is looking, and it is per-EXECUTABLE: the shortcut runs
-        # pythonw.exe while an editor runs python.exe, so it can block one launch
-        # method and not the other on the same machine. That difference is
-        # unguessable without being told, so it is said here.
-        # Whatever is stopping this from working, say it HERE — beside the QR
-        # code, where the person about to scan it is looking. A dashboard that
-        # cannot be reached and does not explain why is the single most
-        # frustrating failure this app has.
+        # Use the read-only background network diagnosis. Opening the panel
+        # never changes OS policy, escalates privileges or blocks the Qt thread.
         if bind_error:
             lay.addWidget(_lbl("⚠  " + bind_error, 8, color="#f4b942"))
 
         try:
             from dashboard.server import blocking_firewall_rules
-            _blocked = blocking_firewall_rules()
+            _blocked = blocking_firewall_rules(cached_only=True)
         except Exception:
             _blocked = []
         if _blocked:
             warn = _lbl(
-                "⚠  Windows is blocking incoming connections to this copy of "
-                "Python, so your phone cannot reach this page. Restart AYAT "
-                "and accept the Windows prompt, or remove the rules named "
-                + ", ".join(sorted({n for n, _ in _blocked}))
-                + " under Windows Defender Firewall → Inbound Rules.",
+                "⚠  Windows has an inbound block for this application, so phone "
+                "access may fail. AYAT does not alter "
+                "firewall rules. Ask the owner/administrator to review the "
+                "policy and use trusted HTTPS on a private network.",
                 8, color="#f4b942")
             lay.addWidget(warn)
 

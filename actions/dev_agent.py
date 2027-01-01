@@ -331,25 +331,35 @@ def _install_dependencies(dependencies: list[str], project_dir: Path) -> str:
         return f"Install error (non-fatal): {e}"
 
 def _open_vscode(project_dir: Path) -> bool:
-    vscode_candidates = [
-        "code",
-        rf"C:\Users\{Path.home().name}\AppData\Local\Programs\Microsoft VS Code\bin\code.cmd",
-        r"C:\Program Files\Microsoft VS Code\bin\code.cmd",
-    ]
-    for cmd in vscode_candidates:
-        try:
-            subprocess.Popen(
-                [cmd, str(project_dir)],
-                shell=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL
-            )
-            time.sleep(1.5)
-            print(f"[DevAgent] 💻 VSCode opened: {project_dir}")
-            return True
-        except Exception:
+    """Request an editor launch without a command shell or .cmd wrapper."""
+    from core.security_hub import tool_execution_blocked
+    import os
+    if tool_execution_blocked() or not project_dir.is_dir():
+        return False
+    if sys.platform == "win32":
+        candidates = [shutil.which("Code.exe")]
+        for root in (os.environ.get("LOCALAPPDATA"), os.environ.get("ProgramFiles"),
+                     os.environ.get("ProgramFiles(x86)")):
+            if root:
+                candidates.extend([str(Path(root) / "Programs" / "Microsoft VS Code" / "Code.exe"),
+                                   str(Path(root) / "Microsoft VS Code" / "Code.exe")])
+    else:
+        candidates = [shutil.which("code")]
+    for executable in dict.fromkeys(candidates):
+        if not executable or not Path(executable).is_file():
             continue
+        if sys.platform == "win32" and Path(executable).suffix.lower() != ".exe":
+            continue
+        try:
+            process = subprocess.Popen([executable, str(project_dir)], shell=False)
+            if process.poll() not in (None, 0):
+                continue
+            print("[DevAgent] VS Code launch requested; window readiness not verified.")
+            return True
+        except OSError as exc:
+            print(f"[DevAgent] VS Code launch unavailable ({type(exc).__name__}).")
     return False
+
 
 def _run_project(run_command: str, project_dir: Path, timeout: int = 30) -> str:
     print(f"[DevAgent] 🚀 Running: {run_command}")

@@ -50,11 +50,16 @@ class TestRev32NativeWorkbench(unittest.TestCase):
         self.assertTrue(baseline_file.is_file(), "Baseline frontend hash manifest missing")
         baseline = json.loads(baseline_file.read_text(encoding="utf-8"))
         # Keep the historical Rev32 baseline intact. Rev39 intentionally repairs
-        # only local-file drop validation and stale camera preview handling.
+        # local-file drop validation and stale camera preview handling.
+        # The later remote pairing repair changes only cached read-only firewall
+        # diagnostics and the owner's network-policy notice in the overlay.
         # Everything else remains pinned to the original review baseline.
         self.assertEqual(baseline["gui/widgets.py"],
                          "962c8bcde8994f1162c0bc81ef2b49b339bf75d0a9d69de6a2a325ea55499a18")
         baseline["gui/widgets.py"] = "4e7f80cb31377448fe616ffc45b2ef92839038edd9a7b582308d6ed1c8b2dff4"
+        self.assertEqual(baseline["gui/overlays.py"],
+                         "54ee333b3ac5e24cd35f54000ad39463169448e54823d8477ce479cc0f4e2100")
+        baseline["gui/overlays.py"] = "d8fed3a77c131d70ed19458fde2087f1ed04a6e344ad113cc3f180b52062bc75"
         # gui/ayat_hub.py has exactly one additive LIVE WORKBENCH button binding.
         for rel, expected in baseline.items():
             if rel == "gui/ayat_hub.py":

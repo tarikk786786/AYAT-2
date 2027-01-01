@@ -1,6 +1,6 @@
 # AYAT — section-by-section acceptance, 2027-01-01
 
-Canonical AYAT-2 main only. Tested source change on prior main d28c1f7. The full fixture run passed 1,229 tests and 312 subtests (six skipped). All 18 sections independently passed navigation, layout, scroll, revisit and injected failure/retry checks; responsive viewport fixtures use 820×580 and 1280×720. New adversarial Suite, analytics and PCM tests extend relevant backend/boundary groups. This is deterministic fixture evidence, NOT production readiness.
+Canonical AYAT-2 main only. Tested source change on prior main cc27922. The full fixture run passed 1,243 tests and 312 subtests (six skipped). All 18 native sections independently passed navigation, layout, scroll, revisit and injected failure/retry checks; responsive viewport fixtures use 820×580 and 1280×720. Added read-only remote network diagnostics, real Qt overlay and safe dev-agent launch tests. This is deterministic fixture evidence, NOT production readiness.
 
 Each count is actual JUnit evidence from the named selector groups in `tools/section_acceptance.py`; groups and rows can overlap, so do not sum them. Per-section unit/backend and integration/negative/security suites are grouped; not every individual test kind has been exhaustively exercised in every section. PASS means all selected fixtures passed; PARTIAL means at least one selected specialized fixture was skipped. Live acceptance remains unverified.
 
@@ -17,11 +17,11 @@ Each count is actual JUnit evidence from the named selector groups in `tools/sec
 | Companion | Movies & Entertainment | 2 | 5 | 12 + 1 skipped | PARTIAL | Authorized broadcaster playback, TMDB account and actual TV |
 | Connections | Social Media | 2 | 1 | 10 | PASS | Authorized social account, approved publish receipts and schedule delivery |
 | Connections | Connected Accounts | 2 | 14 | 15 | PASS | Real WhatsApp, mail, calendar and other account authentication/effects |
-| Connections | Calling & Mobile Access | 2 | 31 | 27 | PASS | Actual phone, TLS pairing, authenticated LiveKit media and hardware |
+| Connections | Calling & Mobile Access | 2 | 31 | 41 | PASS | Actual phone, TLS pairing, authenticated LiveKit media and hardware |
 | Connections | Nearby Info & Alerts | 2 | 86 | 25 | PASS | Live local source freshness, weather, notification and consent |
 | Connections | Tools & MCP | 2 | 9 | 67 | PASS | Real approved external MCP servers and effect receipt |
 | System | Auto Improvements | 2 | 25 | 17 | PASS | Approved signed update, rollback and unattended endurance |
-| Security | Security & Permissions | 2 | 55 | 70 | PASS | Independent security/dependency review and installed platform boundaries |
+| Security | Security & Permissions | 2 | 55 | 84 | PASS | Independent security/dependency review and installed platform boundaries |
 | System | System Diagnostics | 2 | 27 | 58 + 1 skipped | PARTIAL | Actual EXE, baseline/high-end target hardware and long-duration benchmark |
 | Security | Backup & Recovery | 2 | 25 | 27 + 1 skipped | PARTIAL | Actual Windows install restore, OS key/recovery and disaster drill |
 

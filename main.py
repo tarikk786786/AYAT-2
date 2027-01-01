@@ -1395,15 +1395,14 @@ class JarvisLive:
                 "Run: pip install fastapi \"uvicorn[standard]\" cryptography"
             )
             return None
-        # The firewall is fixed HERE, not at startup: this is the moment the
-        # user asked for the phone dashboard, so a Windows admin prompt now has
-        # an obvious reason. Once per run, and a no-op when nothing is blocked.
+        # Refresh read-only diagnostics in the background. Opening Remote
+        # Control does not authorize firewall changes or privilege escalation.
         try:
             from dashboard.server import PORT, SECURE_PORT, fix_network_access
             threading.Thread(target=fix_network_access, args=(PORT, SECURE_PORT),
                              daemon=True, name="dashboard-firewall").start()
         except Exception as e:
-            print(f"[Dashboard] Firewall check skipped: {e}")
+            print(f"[Dashboard] Firewall check unavailable ({type(e).__name__}).")
         key    = self._dashboard.new_key()
         url    = self._dashboard.get_url()
         manual = self._dashboard.get_manual_url()
