@@ -84,3 +84,35 @@ def test_hardware_scaling_priority_and_pressure_ceiling():
     assert result["policy"]["max_workers"] == 1
     assert get_resource_policy("lightweight", snapshot=high)["mode"] == "lightweight"
     assert get_resource_policy("auto", snapshot={"system_ram_used_pct": float("nan")})["mode"] == "lightweight"
+
+
+@pytest.mark.parametrize("invalid", [None, True, False, "invalid", float("nan"), float("inf"), -1])
+def test_invalid_available_memory_is_fail_safe(invalid):
+    from core.resource_governor import get_resource_policy
+    snap = {"system_ram_total_gb": 32, "system_ram_used_pct": 20, "system_cpu_pct": 10,
+            "system_ram_avail_gb": invalid}
+    assert get_resource_policy("performance", snapshot=snap)["mode"] == "ultra_low_power"
+
+
+def test_hardware_pressure_monotonic_seeded_properties():
+    import random
+    from core.resource_governor import get_resource_policy
+    rng = random.Random(2027)
+    modes = ("ultra_low_power", "lightweight", "balanced", "performance")
+    for _ in range(500):
+        total = rng.choice([4, 8, 16, 24, 32, 64, 128])
+        ram, cpu, avail = rng.uniform(0, 100), rng.uniform(0, 100), rng.uniform(0, total)
+        snap = {"system_ram_total_gb": total, "system_ram_used_pct": ram,
+                "system_cpu_pct": cpu, "system_ram_avail_gb": avail,
+                "system_cpu_logical": rng.choice([2, 4, 8, 16, 32])}
+        stressed = {**snap, "system_ram_used_pct": rng.uniform(ram, 100),
+                    "system_cpu_pct": rng.uniform(cpu, 100),
+                    "system_ram_avail_gb": rng.uniform(0, avail)}
+        for request in ("auto", *modes):
+            before = get_resource_policy(request, snapshot=snap)
+            after = get_resource_policy(request, snapshot=stressed)
+            assert modes.index(after["mode"]) <= modes.index(before["mode"])
+            assert after["policy"]["max_workers"] <= before["policy"]["max_workers"]
+            assert after["policy"]["animation_fps"] <= before["policy"]["animation_fps"]
+            if request != "auto":
+                assert modes.index(before["mode"]) <= modes.index(request)

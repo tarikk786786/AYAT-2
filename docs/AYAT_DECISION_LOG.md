@@ -79,3 +79,6 @@ Keep pairing-key length authoritative at the server and test real delivered HTML
 
 ### 2027-01-01 — per-section test traceability
 Use actual JUnit evidence for the 18 existing Hub sections, preserve every workspace and map shared backend/boundary suites without summing duplicate counts. Correct observed calendar routine listing, knowledge import/search/export/discovery outcomes, draft atomicity/approval-state, and movie/social emergency gates without new controllers or external dependencies. Keep legacy cross-language/physical tests as explicit skips when unavailable, not green substitutions.
+
+### 2027-01-01 — strict section recovery and independent protocol checks
+Treat every native section's first-build failure and retry as a separate acceptance requirement. Never embed arbitrary exception bodies in generic UI failure notices or Hub logs; retain the exception class and context for triage. Explicitly invalid available-RAM telemetry must reduce resource use, while legacy snapshots without that field retain their existing interpretation. Use a deterministic seeded pressure matrix and independent Node standard-library cryptography for current recovery and read-only device protocol verification; this is not a reconstruction or replacement of the unavailable archived Rev30 JavaScript. No new dependency, test skip, runtime component, branch or offline model.

@@ -199,9 +199,9 @@ class AyatControlCenter(QWidget):
             else:
                 target.setPlainText(self._format_human(value))
         except RuntimeError:
-            log.debug("AYAT Hub result widget was closed", exc_info=True)
-        except Exception:
-            log.exception("AYAT Hub completion handler failed")
+            log.debug("AYAT Hub result widget was closed")
+        except Exception as exc:
+            log.warning("AYAT Hub completion handler failed (%s)", type(exc).__name__)
             target.setPlainText("The operation finished, but its result could not be displayed.")
 
     def _format_memory_human(self, mem: dict) -> str:
@@ -287,8 +287,8 @@ class AyatControlCenter(QWidget):
             try:
                 value, error = fn(), ""
             except Exception as exc:
-                value, error = None, f"Error: {type(exc).__name__}: {exc}"
-                log.exception("AYAT Hub operation failed")
+                value, error = None, f"Operation failed ({type(exc).__name__}). Please retry."
+                log.warning("AYAT Hub operation failed (%s)", type(exc).__name__)
             try:
                 self._async_sig.emit(job_id, value, error)
             except RuntimeError:
@@ -314,9 +314,9 @@ class AyatControlCenter(QWidget):
         except Exception as exc:
             self._failed_tabs.add(idx)
             self._tab_loaders.pop(idx, None)
-            log.exception("AYAT Hub section %s failed to load", idx)
+            log.warning("AYAT Hub section %s failed to load (%s)", idx, type(exc).__name__)
             page, layout = self._page(SECTIONS[idx])
-            err = QLabel(f"This section could not be loaded: {type(exc).__name__}: {exc}")
+            err = QLabel(f"This section could not be loaded ({type(exc).__name__}). Please retry.")
             err.setWordWrap(True)
             layout.addWidget(err)
             layout.addWidget(self._btn("RETRY SECTION", lambda: self._retry_tab(idx)))
@@ -343,9 +343,9 @@ class AyatControlCenter(QWidget):
             self._tab_loaded.add(idx)
             try:
                 self._tab_loaders[idx]()
-            except Exception:
+            except Exception as exc:
                 self._tab_loaded.discard(idx)
-                log.exception("AYAT Hub section refresh failed")
+                log.warning("AYAT Hub section refresh failed (%s)", type(exc).__name__)
 
     def _close(self):
         self.closed.emit()
@@ -399,8 +399,8 @@ class AyatControlCenter(QWidget):
             try:
                 cb()
             except Exception as exc:
-                log.exception("AYAT Hub control %s failed", txt)
-                QMessageBox.warning(self, "AYAT Hub", f"{txt} failed: {type(exc).__name__}: {exc}")
+                log.warning("AYAT Hub control %s failed (%s)", txt, type(exc).__name__)
+                QMessageBox.warning(self, "AYAT Hub", f"{txt} failed ({type(exc).__name__}). Please retry.")
         b.clicked.connect(invoke)
         return b
 

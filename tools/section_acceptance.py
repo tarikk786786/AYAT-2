@@ -25,13 +25,13 @@ SECTIONS = [
     ("Companion", "Movies & Entertainment", ["test_live_tv", "test_section_backend_journeys::test_movies"], ["test_rev30_device_and_ingress", "test_rev42_screenview_privacy"], "Authorized broadcaster playback, TMDB account and actual TV"),
     ("Connections", "Social Media", ["test_section_backend_journeys::test_social_concurrent"], ["test_section_backend_journeys::test_social_corruption", "test_section_backend_journeys::test_social_public", "test_section_ui_journeys::test_social_draft_denial", "test_virtual_user_journeys"], "Authorized social account, approved publish receipts and schedule delivery"),
     ("Connections", "Connected Accounts", ["test_connection_management", "test_virtual_user_journeys"], ["test_rev54_credential_recovery", "test_rev50_registry_contract"], "Real WhatsApp, mail, calendar and other account authentication/effects"),
-    ("Connections", "Calling & Mobile Access", ["test_livekit_calling", "test_rev57_call_isolation", "test_rev59_livekit_room_security", "test_rev60_asterisk_isolation"], ["test_dashboard_browser_contract", "test_rev55_remote_sessions", "test_rev56_transport_security", "test_dashboard_ingress_regressions"], "Actual phone, TLS pairing, authenticated LiveKit media and hardware"),
+    ("Connections", "Calling & Mobile Access", ["test_livekit_calling", "test_rev57_call_isolation", "test_rev59_livekit_room_security", "test_rev60_asterisk_isolation"], ["test_dashboard_browser_contract", "test_rev55_remote_sessions", "test_rev56_transport_security", "test_dashboard_ingress_regressions", "test_cross_runtime_reference::test_device"], "Actual phone, TLS pairing, authenticated LiveKit media and hardware"),
     ("Connections", "Nearby Info & Alerts", ["test_awareness_research_reconciliation", "test_rev40_runtime"], ["test_life_intelligence", "test_doctor_evidence"], "Live local source freshness, weather, notification and consent"),
     ("Connections", "Tools & MCP", ["test_rev50_registry_contract", "test_remote_mcp_acceptance", "test_rev33_event_bus_and_registry"], ["test_virtual_user_journeys", "test_rev51_task_effect_recovery"], "Real approved external MCP servers and effect receipt"),
     ("System", "Auto Improvements", ["test_ayat_diagnostics_scheduler_regressions", "test_prod_readiness_regressions", "test_adaptive_intelligence"], ["test_release_safety_regressions", "test_rev52_brain_manifest"], "Approved signed update, rollback and unattended endurance"),
     ("Security", "Security & Permissions", ["test_rev41_platform_security", "test_rev52_brain_manifest", "test_rev36_dashboard_security"], ["test_rev42_screenview_privacy", "test_rev56_transport_security", "test_qa_failure_injection"], "Independent security/dependency review and installed platform boundaries"),
     ("System", "System Diagnostics", ["test_doctor_evidence", "test_settings_and_resources", "test_runtime_smoothness"], ["test_rev41_windows_foundation", "test_candidate_acceptance", "test_windows_historical_recovery"], "Actual EXE, baseline/high-end target hardware and long-duration benchmark"),
-    ("Security", "Backup & Recovery", ["test_rev47_encrypted_backups", "test_rev48_portable_recovery", "test_rev53_ordinary_recovery"], ["test_rev54_credential_recovery", "test_rev30_recovery_crypto", "test_rev46_memory_protection"], "Actual Windows install restore, OS key/recovery and disaster drill"),
+    ("Security", "Backup & Recovery", ["test_rev47_encrypted_backups", "test_rev48_portable_recovery", "test_rev53_ordinary_recovery"], ["test_rev54_credential_recovery", "test_rev30_recovery_crypto", "test_rev46_memory_protection", "test_cross_runtime_reference::test_recovery"], "Actual Windows install restore, OS key/recovery and disaster drill"),
 ]
 
 
@@ -67,7 +67,8 @@ def report(junit: Path) -> dict:
     cases = load_cases(junit)
     rows = []
     for index, (workspace, name, backend, boundary, live) in enumerate(SECTIONS, 1):
-        ui = [f"test_section_ui_journeys::test_section_navigation_layout_and_revisit[section-{index:02d}]"]
+        ui = [f"test_section_ui_journeys::{name}[section-{index:02d}]" for name in
+              ("test_section_navigation_layout_and_revisit", "test_section_failure_and_retry")]
         groups = {"native_navigation_layout_scroll": summarize(cases, ui),
                   "backend_fixtures": summarize(cases, backend),
                   "integration_failure_security_fixtures": summarize(cases, boundary)}

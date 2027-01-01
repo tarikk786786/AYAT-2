@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PyQt6")
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QLineEdit, QPushButton, QScrollArea, QTextEdit
+from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QScrollArea, QTextEdit
 
 from gui.ayat_hub import AyatControlCenter, SECTIONS
 from gui.workspaces import WORKSPACES
@@ -117,6 +117,72 @@ def test_social_draft_denial_keeps_unsaved_input(monkeypatch):
         next(b for b in page.findChildren(QPushButton) if b.text() == "SAVE DRAFT").click()
         assert body.text() == "Unsaved fixture"
         assert "Blocked fixture" in page.findChild(QTextEdit).toPlainText()
+    finally:
+        widget.close()
+        widget.deleteLater()
+        app.processEvents()
+
+@pytest.mark.parametrize("index", range(18), ids=[f"section-{i+1:02d}" for i in range(18)])
+def test_section_failure_and_retry(hub, index, caplog):
+    app, widget = hub
+    original = widget._tab_builders[index]
+    attempts = []
+
+    def build():
+        attempts.append(index)
+        if len(attempts) == 1:
+            raise RuntimeError("fixture-secret-not-for-ui")
+        return original()
+
+    widget._tab_builders[index] = build
+    widget.select_workspace(None)
+    widget._nav.setCurrentRow(index)
+    if index not in widget._failed_tabs:
+        widget._retry_tab(index)
+    app.processEvents()
+    failed = widget._stack.widget(index)
+    assert index in widget._failed_tabs
+    assert widget._stack.currentIndex() == index
+    message = " ".join(label.text() for label in failed.findChildren(QLabel))
+    assert "could not be loaded" in message
+    assert "fixture-secret-not-for-ui" not in message + caplog.text
+    button = next(b for b in failed.findChildren(QPushButton) if b.text() == "RETRY SECTION")
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    recovered = widget._stack.widget(index)
+    assert recovered is not failed and index not in widget._failed_tabs
+    assert attempts == [index, index]
+    assert widget._stack.count() == 18
+    assert recovered.findChildren(QPushButton)
+    widget._nav.setCurrentRow((index + 1) % 18)
+    widget._nav.setCurrentRow(index)
+    assert widget._stack.widget(index) is recovered
+
+
+def test_real_worker_error_redaction_and_retry(caplog):
+    import time
+    app = QApplication.instance() or QApplication([])
+    widget = AyatControlCenter()
+    out = QTextEdit(widget)
+
+    def wait_for_worker():
+        deadline = time.monotonic() + 4
+        while widget._jobs and time.monotonic() < deadline:
+            app.processEvents()
+            QTest.qWait(10)
+        assert not widget._jobs and not widget._inflight
+
+    def fail():
+        raise RuntimeError("fixture-secret-worker")
+
+    try:
+        widget._run_async(out, fail)
+        wait_for_worker()
+        assert "Please retry" in out.toPlainText()
+        assert "fixture-secret-worker" not in out.toPlainText() + caplog.text
+        widget._run_async(out, lambda: "Recovered fixture")
+        wait_for_worker()
+        assert "Recovered fixture" in out.toPlainText()
     finally:
         widget.close()
         widget.deleteLater()

@@ -75,6 +75,8 @@ def _metric(snapshot: dict[str, Any], *keys: str, default: float = 0.0) -> float
     for key in keys:
         if key in snapshot:
             try:
+                if isinstance(snapshot[key], bool):
+                    return default
                 value = float(snapshot[key])
                 if math.isfinite(value) and value >= 0:
                     return value
@@ -88,7 +90,10 @@ def determine_resource_mode(snapshot: dict[str, Any] | None = None) -> str:
     snap = snapshot if snapshot is not None else get_resource_snapshot()
     ram = _metric(snap, "system_ram_used_pct", "ram_used_pct", default=85.0)
     cpu = _metric(snap, "system_cpu_pct", "cpu_pct", default=60.0)
-    available = _metric(snap, "system_ram_avail_gb", "ram_avail_gb", default=100.0)
+    available_keys = ("system_ram_avail_gb", "ram_avail_gb")
+    # Preserve legacy snapshots without this field; explicitly invalid telemetry
+    # is not evidence of spare RAM and must trigger the safest mode.
+    available = _metric(snap, *available_keys, default=0.0 if any(k in snap for k in available_keys) else 100.0)
     total = _metric(snap, "system_ram_total_gb")
     if ram >= 92.0 or available < 0.5:
         return "ultra_low_power"
