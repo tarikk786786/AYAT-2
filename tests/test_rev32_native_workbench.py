@@ -72,7 +72,7 @@ class TestRev32NativeWorkbench(unittest.TestCase):
             "gui/look.py": "580826c7c61fd162a8e59eb6056751ca677ca2f1a337e99242986b7c241b575f",
             # Explore entry point and pre-QApplication WebEngine context sharing.
             "ui.py": "9ea61e68072d63dc288964850af379b63a672d47a4a3f9e1b104e093a2d3357b",
-            "gui/workbench.py": "4cefb468d8f8e81c66151ba1f05f39653e9db8e8c46c55435963d49ead339e29",
+            "gui/workbench.py": "e1f300fbc437cf6e4a57e08c078d3f2ec959fb6003085f8a239cce64795184f4",
             "gui/workspaces.py": "f5270e6e7b94aa1f3219a4550eeb14c08ea2bd23765eb19359b96b4d230bcdc0",
             "gui/metrics.py": "3f8f60ba0f6edd8ad5a6b3f85a9d1ad541b5ff9a2bb9caca48e579a27ffdf551",
         })

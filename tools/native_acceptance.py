@@ -187,6 +187,30 @@ def run(out: Path) -> dict:
                 result["issues"].append("System and tasks rail not reachable")
             win._rail_tabs.setCurrentIndex(0)
             pump()
+            # Hosted Windows display is capped at 1028px. Exercise the wide
+            # workbench in a real native standalone pane instead of claiming
+            # a full-size main window was rendered.
+            from gui.workbench import NativePreviewPane
+            with patch("core.native_radar.permitted", return_value=False), \
+                 patch.object(NativePreviewPane, "permitted", return_value=False):
+                dual = NativePreviewPane(personal_home=True)
+                dual.resize(960, 540)
+                dual.show()
+                pump()
+                try:
+                    dual._dual_button.click()
+                    pump()
+                    if (dual._pages.currentIndex() != 4 or dual._dual is None
+                            or not dual._target.isVisible() or not dual._radar_panel.isVisible()):
+                        result["issues"].append("Wide dual workbench unavailable")
+                    capture(dual, "workbench-native-dual")
+                    dual.resize(620, 540)
+                    pump()
+                    if dual._dual is not None or dual._pages.currentIndex() != 0:
+                        result["issues"].append("Wide dual workbench failed compact fallback")
+                finally:
+                    dual.close()
+                    dual.deleteLater()
             for name, ids in WORKSPACES:
                 win._open_workspace(name)
                 pump()

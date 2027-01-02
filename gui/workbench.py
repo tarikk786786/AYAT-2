@@ -4,11 +4,11 @@ from __future__ import annotations
 import math
 import threading
 
-from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QBrush, QPainter, QPen, QPixmap, QRadialGradient, QFont, QLinearGradient, QImage
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QLineEdit, QPushButton, QSizePolicy,
-    QStackedWidget, QScrollArea, QFrame,
+    QStackedWidget, QScrollArea, QFrame, QSplitter, QComboBox,
 )
 
 from gui.theme import C, qcol
@@ -21,7 +21,7 @@ from core.dashboard_view import finite_number, overview_columns, permission_summ
 def companion_globe_geometry(width, height):
     strip = width >= 370 and height <= width * .58
     cx, cy = (max(66., min(height*.66, width*.28)), height*.50) if strip else (width/2, height*.45)
-    radius = max(1., min(width*.28, height*(.40 if strip else .32)))
+    radius = max(1., min(width*.28, height*(.43 if strip else .32)))
     return strip, cx, cy, radius
 
 
@@ -119,10 +119,11 @@ def paint_sphere(p: QPainter, width: int, height: int, phase: float,
                    p.fontMetrics().elidedText(state.title(), Qt.TextElideMode.ElideRight, int(room)))
         p.setFont(px_font(11))
         p.setPen(QPen(qcol(C.TEXT_DIM)))
-        p.drawText(QRectF(left, 62, room, 15), Qt.AlignmentFlag.AlignVCenter, "Audio level history")
+        p.drawText(QRectF(left, 62, room, 15), Qt.AlignmentFlag.AlignVCenter, f"Audio level history · {max(0., min(1., amplitude))*100:.0f}%")
         # Display the actual sampled envelope, not a generated waveform.
         bar_w = min(room, 280.)
         samples = tuple(history)[-32:] or (amplitude,)
+        samples = (0.,)*(32-len(samples)) + samples
         step = bar_w / 32
         baseline = 89 if height < 140 else min(height-51, 113)
         peak_h = max(8, baseline-78)
@@ -166,8 +167,10 @@ def paint_sphere(p: QPainter, width: int, height: int, phase: float,
 
 
 class NativePreviewPane(QWidget):
-    """One explicit, permission-gated loopback snapshot; no remote browsing or polling."""
+    """Permission-gated local viewport preview; no remote browsing or implicit monitoring."""
     _result = pyqtSignal(int, bytes, str)
+    _tabs_result = pyqtSignal(int, object, str)
+    DUAL_MIN_WIDTH = 820
     section_requested = pyqtSignal(int)
     voice_requested = pyqtSignal()
     routine_requested = pyqtSignal(str)
@@ -189,6 +192,9 @@ class NativePreviewPane(QWidget):
         self._frame = QPixmap()
         self._personal_home = personal_home
         self._radar_panel = None
+        self._radar_page = None
+        self._dual = None
+        self._dual_slots = []
         root = QVBoxLayout(self)
         root.setContentsMargins(9, 7, 9, 7)
         root.setSpacing(5)
@@ -217,6 +223,13 @@ class NativePreviewPane(QWidget):
         self._radar_button.clicked.connect(self._toggle_radar if personal_home else self.open_radar)
         if personal_home:
             header.addWidget(self._radar_button)
+            self._dual_button = QPushButton("Dual view")
+            self._dual_button.setAccessibleName("Show browser and weather radar side by side")
+            self._dual_button.setMinimumHeight(30)
+            self._dual_button.setStyleSheet(btn_css("dim", align="center"))
+            self._dual_button.clicked.connect(self._toggle_dual)
+            self._dual_button.hide()
+            header.addWidget(self._dual_button)
         tools = QPushButton("Explore")
         tools.setStyleSheet(btn_css("dim", align="center"))
         tools.clicked.connect(self.open_extensions)
@@ -226,13 +239,13 @@ class NativePreviewPane(QWidget):
         root.addWidget(self._pages, 1)
         if personal_home:
             self._pages.addWidget(self._make_home())
-        browser = QWidget()
+        browser = self._browser_page = QWidget()
         browser.setStyleSheet("background:transparent;")
         browser_layout = QVBoxLayout(browser)
         browser_layout.setContentsMargins(0, 0, 0, 0)
         browser_layout.setSpacing(7)
         self._pages.addWidget(browser)
-        self._image = QLabel("No browser frame captured\nEnter a local browser tab ID, then Capture.")
+        self._image = QLabel("No browser frame captured\nFind a local browser tab or enter its ID, then Capture.")
         self._image.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._image.setWordWrap(True)
         self._image.setMinimumSize(1, 55)
@@ -243,6 +256,15 @@ class NativePreviewPane(QWidget):
         self._target.setPlaceholderText("Browser tab target ID")
         self._target.setAccessibleName("Browser tab target ID")
         browser_layout.addWidget(self._target)
+        self._tabs = QComboBox()
+        self._tabs.setAccessibleName("Discovered local browser tabs")
+        self._tabs.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self._tabs.setMinimumContentsLength(10)
+        self._tabs.setMinimumHeight(28)
+        self._tabs.setPlaceholderText("Select a local tab")
+        self._tabs.activated.connect(self._choose_tab)
+        self._tabs.hide()
+        browser_layout.addWidget(self._tabs)
         row = QHBoxLayout()
         self._port = QLineEdit("9222")
         self._port.setAccessibleName("Local debugging port")
@@ -250,13 +272,26 @@ class NativePreviewPane(QWidget):
         self._capture = QPushButton("Capture")
         self._capture.setStyleSheet(btn_css("primary", align="center"))
         self._capture.setMinimumHeight(28)
-        self._capture.clicked.connect(self.capture)
+        self._capture.clicked.connect(lambda _checked=False: self.capture())
         clear = QPushButton("Clear")
         clear.setStyleSheet(btn_css("dim", align="center"))
         clear.setMinimumHeight(28)
-        clear.clicked.connect(self.clear)
+        clear.clicked.connect(lambda _checked=False: self.clear())
         row.addWidget(self._port)
+        self._discover = QPushButton("Find tabs")
+        self._discover.setAccessibleName("Find available tabs on the selected local debugging port")
+        self._discover.setStyleSheet(btn_css("dim", align="center"))
+        self._discover.setMinimumHeight(28)
+        self._discover.clicked.connect(self.discover_tabs)
+        row.addWidget(self._discover)
         row.addWidget(self._capture, 1)
+        self._live_button = QPushButton("Live")
+        self._live_button.setAccessibleName("Start or stop periodic local browser snapshots")
+        self._live_button.setToolTip("Explicit opt-in. Updates at most once every two seconds while visible.")
+        self._live_button.setStyleSheet(btn_css("dim", align="center"))
+        self._live_button.setMinimumHeight(28)
+        self._live_button.clicked.connect(self._toggle_live)
+        row.addWidget(self._live_button)
         row.addWidget(clear)
         browser_layout.addLayout(row)
         self._status = QLabel("Read-only • local browser only")
@@ -268,18 +303,32 @@ class NativePreviewPane(QWidget):
         else:
             root.addWidget(self._radar_button)
         self._result.connect(self._finish)
+        self._tabs_result.connect(self._finish_tabs)
+        self._live_timer = QTimer(self)
+        self._live_timer.setInterval(2000)
+        self._live_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._live_timer.timeout.connect(self._live_tick)
+        self._port.textChanged.connect(self._port_changed)
+        self._target.textChanged.connect(self._target_changed)
+        self.refresh_privacy()
 
     def _select_page(self, index):
-        if index != 3 and self._radar_panel is not None:
+        if index not in (1, 4) and self._live_timer.isActive():
+            self.clear()
+        if self._dual is not None and index != 4:
+            self._leave_dual()
+        if index not in (3, 4) and self._radar_panel is not None:
             self._radar_panel.deactivate_embedded()
         self._pages.setCurrentIndex(index)
-        self._title.setText(("Overview", "Browser", "Services", "Radar")[index])
+        self._title.setText(("Overview", "Browser", "Services", "Radar", "Dual workbench")[index])
         self._view_button.setText("Home" if index == 1 else "Browser")
         self._services_button.setText("Home" if index == 2 else "Services")
         self._radar_button.setText("Home" if index == 3 else "Radar")
-        if index == 3 and self.isVisible():
+        self._dual_button.setText("Home" if index == 4 else "Dual view")
+        if index in (3, 4) and self.isVisible():
             self._radar_panel.activate_embedded()
         self.refresh_privacy()
+        self._scale_frame()
 
     def _toggle_view(self):
         self._select_page(0 if self._pages.currentIndex() == 1 else 1)
@@ -287,10 +336,7 @@ class NativePreviewPane(QWidget):
     def _toggle_services(self):
         self._select_page(0 if self._pages.currentIndex() == 2 else 2)
 
-    def _toggle_radar(self):
-        if self._pages.currentIndex() == 3:
-            self._select_page(0)
-            return
+    def _ensure_radar(self):
         if self._radar_panel is None:
             from gui.native_radar import NativeRadarDialog
             scroll, box = self._scroll_page()
@@ -301,8 +347,54 @@ class NativePreviewPane(QWidget):
             full.setMinimumHeight(30)
             full.clicked.connect(self.open_radar)
             box.addWidget(full)
+            self._radar_page = scroll
             self._pages.addWidget(scroll)
+
+    def _toggle_radar(self):
+        if self._pages.currentIndex() == 3:
+            self._select_page(0)
+            return
+        self._ensure_radar()
         self._select_page(3)
+
+    def _toggle_dual(self):
+        if self._dual is not None:
+            self._select_page(0)
+            return
+        if self.width() < self.DUAL_MIN_WIDTH:
+            return
+        self._ensure_radar()
+        splitter = QSplitter(Qt.Orientation.Horizontal, self._pages)
+        splitter.setChildrenCollapsible(False)
+        splitter.setOpaqueResize(False)
+        splitter.setHandleWidth(7)
+        splitter.splitterMoved.connect(lambda *_: self._scale_frame())
+        # Keep the existing page indices stable; move the same real widgets,
+        # not duplicate browser connections or radar workers.
+        for index, page in ((1, self._browser_page), (3, self._radar_page)):
+            slot = QWidget(self._pages)
+            self._pages.insertWidget(index, slot)
+            self._pages.removeWidget(page)
+            splitter.addWidget(page)
+            self._dual_slots.append((index, page, slot))
+        self._dual = splitter
+        self._pages.addWidget(splitter)
+        splitter.setSizes([self.width()//2, self.width()//2])
+        self._select_page(4)
+        self._browser_page.show()
+        self._radar_page.show()
+
+    def _leave_dual(self):
+        self._radar_panel.deactivate_embedded()
+        splitter = self._dual
+        self._pages.removeWidget(splitter)
+        for index, page, slot in self._dual_slots:
+            self._pages.removeWidget(slot)
+            self._pages.insertWidget(index, page)
+            slot.deleteLater()
+        self._dual_slots.clear()
+        self._dual = None
+        splitter.deleteLater()
 
     @staticmethod
     def _scroll_page():
@@ -573,7 +665,7 @@ class NativePreviewPane(QWidget):
         dialog = NativeRadarDialog(self)
         dialog.exec()
         dialog.deleteLater()
-        if self._radar_panel is not None and self._pages.currentIndex() == 3 and self.isVisible():
+        if self._radar_panel is not None and self._pages.currentIndex() in (3, 4) and self.isVisible():
             self._radar_panel.activate_embedded()
 
     def open_extensions(self):
@@ -593,39 +685,162 @@ class NativePreviewPane(QWidget):
 
     def refresh_privacy(self):
         allowed = self.permitted()
-        if not allowed and (not self._frame.isNull() or self._busy):
-            self.clear()
+        if not allowed:
+            if not self._frame.isNull() or self._busy or self._tabs.count() or self._live_timer.isActive():
+                self.clear()
             self._status.setText("Screen capture disabled")
-        self._capture.setEnabled(allowed and not self._busy)
+        elif self._status.text() == "Screen capture disabled":
+            self._status.setText("Read-only • local browser only")
+        live = self._live_timer.isActive()
+        self._capture.setEnabled(allowed and not self._busy and not live)
+        self._discover.setEnabled(allowed and not self._busy and not live)
+        self._live_button.setEnabled(allowed and (live or (not self._busy and self._browser_visible())))
 
-    def clear(self):
+    def _browser_visible(self):
+        return self.isVisible() and (not self._personal_home or self._pages.currentIndex() in (1, 4))
+
+    def _stop_live(self):
+        if self._live_timer.isActive():
+            self._live_timer.stop()
+            self._generation += 1
+            self._live_button.setText("Live")
+
+    def _toggle_live(self):
+        if self._live_timer.isActive():
+            self.clear(preserve_targets=True)
+            self._stop_live()
+            self._status.setText("Live preview stopped")
+            self.refresh_privacy()
+            return
+        if self._busy or not self._browser_visible() or not self.permitted():
+            self.refresh_privacy()
+            return
+        from core.cdp_preview import browser_config
+        try:
+            browser_config(int(self._port.text()), self._target.text().strip())
+        except (ValueError, TypeError):
+            self._status.setText("Select a valid local browser tab first")
+            return
+        self._live_timer.start()
+        self._live_button.setText("Stop live")
+        self._live_tick()
+
+    def _live_tick(self):
+        if not self._browser_visible() or not self.permitted():
+            self.clear()
+            self.refresh_privacy()
+        elif not self._busy:
+            self.capture(live=True)
+
+    def _target_changed(self, _text):
+        self._stop_live()
+        self.clear(preserve_targets=True)
+        self.refresh_privacy()
+
+    def _clear_tabs(self):
+        self._tabs.clear()
+        self._tabs.hide()
+
+    def _port_changed(self, _text):
+        # Changing endpoints invalidates both the discovered target list
+        # and any in-flight preview from the old port.
+        self.clear()
+        self._target.clear()
+        self.refresh_privacy()
+
+    def clear(self, *, preserve_targets=False):
+        if not preserve_targets:
+            self._stop_live()
         self._generation += 1
         self._frame = QPixmap()
         self._image.clear()
-        self._image.setText("No browser frame captured\nEnter a local browser tab ID, then Capture.")
+        self._image.setText("No browser frame captured\nFind a local browser tab or enter its ID, then Capture.")
         self._status.setText("Read-only • local browser only")
+        if not preserve_targets:
+            if self._tabs.count():
+                blocked = self._target.blockSignals(True)
+                self._target.clear()
+                self._target.blockSignals(blocked)
+            self._clear_tabs()
 
-    def capture(self):
-        if self._busy or not self.permitted():
+    def _choose_tab(self, index):
+        target = self._tabs.itemData(index)
+        if isinstance(target, str) and self.permitted():
+            self._target.setText(target)
+
+    def discover_tabs(self):
+        if self._busy or not self.permitted() or self._live_timer.isActive():
+            self.refresh_privacy()
+            return
+        from core.cdp_preview import browser_config
+        try:
+            cfg = browser_config(int(self._port.text()), "discovery")
+        except (ValueError, TypeError):
+            self._status.setText("Enter a valid local port")
+            return
+        self.clear()
+        self._busy = True
+        self.refresh_privacy()
+        gen = self._generation
+        self._status.setText("Finding local browser tabs…")
+
+        def work():
+            tabs, status = (), "No local page tabs found"
+            try:
+                from core.cdp_preview import list_browser_tabs_sync
+                if gen == self._generation and self.permitted():
+                    result = list_browser_tabs_sync(cfg.port, timeout_s=cfg.timeout_s)
+                    if self.permitted():
+                        tabs = result
+                        status = "Select a tab, then Capture" if tabs else status
+            except Exception as exc:
+                status = f"Local tab discovery unavailable ({type(exc).__name__})"
+            try:
+                self._tabs_result.emit(gen, tabs, status)
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=work, daemon=True, name="ayat-preview-tabs").start()
+
+    def _finish_tabs(self, generation, tabs, status):
+        self._busy = False
+        if generation == self._generation and self.permitted():
+            self._clear_tabs()
+            for target, title in tabs:
+                self._tabs.addItem(title, target)
+            self._tabs.setCurrentIndex(-1)
+            self._tabs.setVisible(bool(tabs))
+            self._status.setText(status)
+        self.refresh_privacy()
+
+    def capture(self, *, live=False):
+        if self._busy or not self.permitted() or (self._live_timer.isActive() and not live):
             self.refresh_privacy()
             return
         from core.cdp_preview import browser_config
         try:
             cfg = browser_config(int(self._port.text()), self._target.text().strip())
         except (ValueError, TypeError):
+            self._stop_live()
             self._status.setText("Enter a valid local port and tab target ID")
+            self.refresh_privacy()
             return
         self._busy = True
         self._capture.setEnabled(False)
-        self.clear()
+        self._discover.setEnabled(False)
+        if live:
+            self._generation += 1
+        else:
+            self.clear(preserve_targets=True)
         gen = self._generation
-        self._status.setText("Capturing local browser…")
+        self._status.setText("Refreshing local browser…" if live else "Capturing local browser…")
+        self.refresh_privacy()
 
         def work():
             data, status = b"", "Capture unavailable"
             try:
                 from core.cdp_preview import capture_browser_sync
-                if self.permitted():
+                if gen == self._generation and self.permitted():
                     result = capture_browser_sync(cfg)
                     if self.permitted():
                         data, status = result["bytes"], "Snapshot captured"
@@ -643,8 +858,10 @@ class NativePreviewPane(QWidget):
         if generation == self._generation and self.permitted():
             if data and self._frame.loadFromData(data, "JPEG"):
                 self._scale_frame()
-                self._status.setText(status)
+                self._status.setText("Live snapshot captured" if self._live_timer.isActive() else status)
             else:
+                self._stop_live()
+                self.clear(preserve_targets=True)
                 self._status.setText(status if not data else "Invalid preview frame")
         self.refresh_privacy()
 
@@ -655,17 +872,26 @@ class NativePreviewPane(QWidget):
                 Qt.TransformationMode.SmoothTransformation))
 
     def hideEvent(self, event):
+        if hasattr(self, "_live_timer") and self._live_timer.isActive():
+            self.clear()
         if getattr(self, "_radar_panel", None) is not None:
             self._radar_panel.deactivate_embedded()
         super().hideEvent(event)
 
     def showEvent(self, event):
         super().showEvent(event)
-        if getattr(self, "_radar_panel", None) is not None and self._pages.currentIndex() == 3:
+        if hasattr(self, "_live_timer"):
+            self.refresh_privacy()
+        if getattr(self, "_radar_panel", None) is not None and self._pages.currentIndex() in (3, 4):
             self._radar_panel.activate_embedded()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if hasattr(self, "_day_cards"):
             self._reflow_day(overview_columns(self.width()))
+        if hasattr(self, "_dual_button"):
+            wide = self.width() >= self.DUAL_MIN_WIDTH
+            self._dual_button.setVisible(wide)
+            if not wide and self._dual is not None:
+                self._select_page(0)
         self._scale_frame()

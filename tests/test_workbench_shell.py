@@ -140,3 +140,94 @@ def test_preview_capture_uses_one_worker_and_delivers_on_qt_thread(app):
     finally:
         release.set()
         pane.close()
+
+
+def test_dual_view_reuses_radar_and_browser_and_collapses_on_resize(app):
+    pane = NativePreviewPane(personal_home=True)
+    pane.resize(960, 540)
+    pane.show()
+    app.processEvents()
+    try:
+        with patch("core.native_radar.permitted", return_value=False):
+            assert pane._dual_button.isVisible()
+            pane._dual_button.click()
+            app.processEvents()
+            assert pane._pages.currentIndex() == 4
+            panel = pane._radar_panel
+            assert pane._dual.widget(0) is pane._browser_page
+            assert pane._dual.widget(1) is pane._radar_page
+            assert pane._target.isVisible() and panel.isVisible()
+            assert panel.guard.isActive() and not panel.load.isEnabled()
+            pane._view_button.click()
+            app.processEvents()
+            assert pane._dual is None and pane._pages.currentIndex() == 1
+            assert pane._pages.widget(1) is pane._browser_page
+            assert pane._pages.widget(3) is pane._radar_page
+            assert not panel.guard.isActive()
+            pane._dual_button.click()
+            assert pane._radar_panel is panel
+            pane.resize(620, 540)
+            app.processEvents()
+            assert pane._dual is None and pane._pages.currentIndex() == 0
+            assert not pane._dual_button.isVisible() and not panel.guard.isActive()
+    finally:
+        pane.close()
+
+
+def test_discover_and_live_preview_are_explicit_and_revocable(app):
+    import threading
+    import time
+    pane = NativePreviewPane(personal_home=True)
+    pane.resize(700, 540)
+    pane.show()
+    allowed = [True]
+    entered, release = threading.Event(), threading.Event()
+    frame = io.BytesIO()
+    Image.new("RGB", (160, 90), (90, 120, 150)).save(frame, format="JPEG")
+    def fixture(cfg):
+        assert cfg.target == "approved-tab"
+        entered.set()
+        assert release.wait(2)
+        return {"bytes": frame.getvalue(), "width": 160, "height": 90}
+
+    def pump():
+        deadline = time.monotonic() + 2
+        while pane._busy and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(.01)
+        assert not pane._busy
+
+    try:
+        with patch.object(pane, "permitted", side_effect=lambda: allowed[0]), \
+             patch("core.cdp_preview.list_browser_tabs_sync", return_value=(("approved-tab", "Test tab"),)) as discover, \
+             patch("core.cdp_preview.capture_browser_sync", side_effect=fixture) as capture:
+            pane._view_button.click()
+            discover.assert_not_called()
+            capture.assert_not_called()
+            pane._discover.click()
+            pump()
+            discover.assert_called_once()
+            assert pane._tabs.count() == 1 and pane._tabs.currentIndex() == -1
+            pane._tabs.activated.emit(0)
+            assert pane._target.text() == "approved-tab"
+            pane._live_button.click()
+            assert pane._live_timer.isActive() and entered.wait(1)
+            pane._live_tick()
+            assert capture.call_count == 1
+            allowed[0] = False
+            pane.refresh_privacy()
+            assert not pane._live_timer.isActive() and pane._tabs.count() == 0
+            release.set()
+            pump()
+            assert pane._frame.isNull() and not pane._live_button.isEnabled()
+            allowed[0] = True
+            pane.refresh_privacy()
+            pane._target.setText("approved-tab")
+            pane._live_button.click()
+            pump()
+            assert pane._live_timer.isActive() and not pane._frame.isNull()
+            pane._view_button.click()
+            assert not pane._live_timer.isActive() and pane._frame.isNull()
+    finally:
+        release.set()
+        pane.close()

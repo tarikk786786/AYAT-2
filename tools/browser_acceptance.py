@@ -21,6 +21,7 @@ def run(browser_executable: str | None) -> dict:
     from playwright.sync_api import sync_playwright
     import uvicorn
     from dashboard import server
+    from core.cdp_preview import browser_config, capture_browser_sync, list_browser_tabs_sync
 
     result = {"scope": "local real Chromium UI/JS and loopback HTTP; no LAN TLS or live accounts",
               "checks": []}
@@ -39,9 +40,16 @@ def run(browser_executable: str | None) -> dict:
             time.sleep(0.02)
         if not uv.started:
             raise RuntimeError("Loopback test server did not start")
+        # Playwright supplies a disposable data directory. Bind DevTools only
+        # to the local test host, never the owner's browser profile.
+        with socket.socket() as reservation:
+            reservation.bind(("127.0.0.1", 0))
+            cdp_port = reservation.getsockname()[1]
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True, executable_path=browser_executable,
-                                                 args=["--disable-background-networking"])
+                                                 args=["--disable-background-networking",
+                                                       "--remote-debugging-address=127.0.0.1",
+                                                       f"--remote-debugging-port={cdp_port}"])
             try:
                 ctx = browser.new_context(viewport={"width": 390, "height": 844}, service_workers="block")
                 ctx.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin + "/")
@@ -74,6 +82,15 @@ def run(browser_executable: str | None) -> dict:
                 page.wait_for_url(origin + "/")
                 assert page.evaluate("Boolean(sessionStorage.getItem('jarvis_token'))")
                 result["checks"].append("paired device reconnect")
+                # Navigate away from pairing before testing the exact native
+                # preview transport on the synthetic, public fixture page.
+                page.goto("about:blank")
+                page.set_content("<title>AYAT CDP fixture</title><h1>Public local preview test</h1>")
+                tabs = list_browser_tabs_sync(cdp_port)
+                target = next(tid for tid, title in tabs if title == "AYAT CDP fixture")
+                frame = capture_browser_sync(browser_config(cdp_port, target))
+                assert frame["bytes"] and frame["width"] > 0 and frame["height"] > 0
+                result["checks"].append("explicit loopback tab discovery and actual JPEG viewport")
                 ctx.close()
             finally:
                 browser.close()

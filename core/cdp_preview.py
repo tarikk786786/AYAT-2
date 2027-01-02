@@ -1,7 +1,7 @@
 """Read-only Chrome DevTools Protocol (CDP) viewport screenshot validator/client.
 
 Ported from AYAT-Rev30-Windows-x64 `virtual/local-browser.mjs`.
-Strictly loopback (`127.0.0.1`), explicit tab target ID, JPEG viewport clip capped
+Strictly loopback (`127.0.0.1`), explicit local page discovery/selection, JPEG viewport clip capped
 at 960x540 (512 KiB max). Never clicks, navigates, evaluates JS, or reads cookies.
 """
 from __future__ import annotations
@@ -11,6 +11,9 @@ import json
 import math
 import re
 import struct
+import time
+import unicodedata
+import inspect
 from dataclasses import dataclass
 from typing import Any
 
@@ -31,11 +34,56 @@ class BrowserPreviewConfig:
 def browser_config(port: int, target: str, *, timeout_s: float = 3.0) -> BrowserPreviewConfig:
     if type(port) is not int or not (1024 <= port <= 65535):
         raise ValueError("Numeric loopback CDP port (1024-65535) required.")
-    if not isinstance(target, str) or not _TARGET_RE.match(target):
+    if not isinstance(target, str) or not _TARGET_RE.fullmatch(target):
         raise ValueError("Explicit alphanumeric tab target ID required.")
     if not isinstance(timeout_s, (int, float)) or not (0.05 <= float(timeout_s) <= 5.0):
         raise ValueError("Timeout must be between 0.05 and 5.0 seconds.")
     return BrowserPreviewConfig(port=port, target=target, timeout_s=float(timeout_s))
+
+
+def browser_tabs(payload):
+    """Return only validated page IDs and bounded plain-text labels.
+    
+    Ignore URLs, debugger routes, favicons, non-page targets and duplicate IDs.
+    """
+    if not isinstance(payload, list):
+        raise ValueError("Invalid local tab listing.")
+    tabs, seen = [], set()
+    for item in payload[:256]:
+        if not isinstance(item, dict) or item.get("type") != "page":
+            continue
+        target = item.get("id")
+        if not isinstance(target, str) or not _TARGET_RE.fullmatch(target) or target in seen:
+            continue
+        title = item.get("title")
+        title = title[:160] if isinstance(title, str) else ""
+        title = " ".join("".join(c for c in title if not unicodedata.category(c).startswith("C")).split())[:80]
+        seen.add(target)
+        tabs.append((target, title or "Untitled tab"))
+        if len(tabs) >= 32:
+            break
+    return tuple(tabs)
+
+
+def list_browser_tabs_sync(port: int, *, timeout_s=3.0, client_factory=None):
+    """Explicit read-only local DevTools discovery. No proxy, redirects or URLs."""
+    import httpx
+    cfg = browser_config(port, "discovery", timeout_s=timeout_s)
+    factory = client_factory or httpx.Client
+    deadline = time.monotonic() + cfg.timeout_s
+    with factory(timeout=cfg.timeout_s, trust_env=False, follow_redirects=False) as client:
+        with client.stream("GET", f"http://127.0.0.1:{cfg.port}/json/list",
+                           headers={"Accept": "application/json", "Accept-Encoding": "identity"}) as response:
+            if response.status_code != 200:
+                raise ValueError("Local browser listing unavailable.")
+            if response.headers.get("content-encoding", "identity").lower() != "identity":
+                raise ValueError("Compressed browser listing is not accepted.")
+            body = bytearray()
+            for chunk in response.iter_raw():
+                if time.monotonic() > deadline or len(body) + len(chunk) > 128 * 1024:
+                    raise ValueError("Local browser listing exceeded its limit.")
+                body.extend(chunk)
+    return browser_tabs(json.loads(body))
 
 
 def screenshot_clip(metrics: dict[str, Any]) -> dict[str, Any]:
@@ -117,8 +165,12 @@ def capture_browser_sync(config: BrowserPreviewConfig) -> dict[str, Any]:
     url = f"ws://127.0.0.1:{config.port}/devtools/page/{config.target}"
 
     def _recv_stage(ws, stage: int) -> dict[str, Any]:
-        while True:
-            msg = ws.recv(timeout=config.timeout_s)
+        deadline = time.monotonic() + config.timeout_s
+        for _ in range(64):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Browser response deadline exceeded.")
+            msg = ws.recv(timeout=remaining)
             if not isinstance(msg, str) or len(msg) > _MAX_MESSAGE_CHARS:
                 raise ValueError("Invalid browser response.")
             parsed = json.loads(msg)
@@ -129,8 +181,11 @@ def capture_browser_sync(config: BrowserPreviewConfig) -> dict[str, Any]:
             if parsed.get("id") != stage or parsed.get("error") or not isinstance(parsed.get("result"), dict):
                 raise ValueError("Browser response mismatch.")
             return parsed["result"]
+        raise ValueError("Browser response event limit exceeded.")
 
-    with connect(url, open_timeout=config.timeout_s, close_timeout=1.0, max_size=_MAX_MESSAGE_CHARS) as ws:
+    # websockets >=15 exposes proxy selection; older versions don't use it.
+    kwargs = {"proxy": None} if "proxy" in inspect.signature(connect).parameters else {}
+    with connect(url, open_timeout=config.timeout_s, close_timeout=1.0, max_size=_MAX_MESSAGE_CHARS, **kwargs) as ws:
         ws.send(json.dumps({"id": 1, "method": "Page.getLayoutMetrics"}))
         clip = screenshot_clip(_recv_stage(ws, 1))
         ws.send(json.dumps({
