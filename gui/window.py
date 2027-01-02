@@ -137,8 +137,9 @@ class MainWindow(QMainWindow):
 
         # Apply the saved UI colour BEFORE panels/stylesheets are built
         _ui_color = (_cfg.get("ui_color") or "").strip()
-        if _ui_color and _ui_color.lower() not in (DEFAULT_UI_COLOR, "#2de2c6", "#c5aa83"):
-            apply_ui_accent(_ui_color)
+        if not _ui_color or _ui_color.lower() in ("#2de2c6", "#c5aa83"):
+            _ui_color = DEFAULT_UI_COLOR
+        apply_ui_accent(_ui_color)
 
         self.setWindowTitle(f"{_display} — {APP_VERSION}")
         self.setMinimumSize(_MIN_W, _MIN_H)
@@ -1469,6 +1470,8 @@ class MainWindow(QMainWindow):
             self._hud_cam_stack.setMaximumHeight(16777215)
         elif self._hud_cam_stack.currentIndex() == 0 and self.hud.hud_style == "deck":
             height = companion_strip_height(self.height())
+            if self.height() >= 850 and self.width() >= 1200:
+                height = min(420, round(self.height() * .34))
             self.hud.setMinimumHeight(height)
             self._hud_cam_stack.setMinimumHeight(height)
             self._hud_cam_stack.setMaximumHeight(height)

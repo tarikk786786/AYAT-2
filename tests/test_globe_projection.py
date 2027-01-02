@@ -31,6 +31,21 @@ class EarthProjectionTests(unittest.TestCase):
         self.assertEqual(view_angles(0, 370, 100), (9, 78))
         self.assertEqual(view_angles(0, float("nan"), 0), (81, 18))
 
+    def test_command_center_surface_styles(self):
+        natural, silver, cyan = (globe_frame(128, 84, 18, style)
+                                 for style in ("natural", "silver", "cyan"))
+        self.assertNotEqual(natural, silver)
+        self.assertNotEqual(silver, cyan)
+        for data in (silver, cyan):
+            px = np.frombuffer(data, dtype=np.uint8).reshape(128, 128, 4)
+            self.assertEqual(tuple(px[0, 0]), (0, 0, 0, 0))
+            self.assertEqual(px[64, 64, 3], 255)
+            self.assertGreater(np.std(px[25:100, 25:100, :3]), 5)
+        px = np.frombuffer(cyan, dtype=np.uint8).reshape(128, 128, 4)
+        self.assertGreater(px[30:90,30:90,2].mean(), px[30:90,30:90,0].mean())
+        with self.assertRaises(ValueError):
+            globe_frame(128, 84, 18, "unknown")
+
     def test_input_validation(self):
         with self.assertRaises(ValueError):
             render_globe(texture(), 1024, 10, 20)

@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (
 )
 
 from gui.theme import C, qcol
+from core.command_theme import globe_style
 from gui.style import px_font, with_alpha, btn_css, scroll_css
 
 
@@ -34,7 +35,20 @@ def paint_sphere(p: QPainter, width: int, height: int, phase: float,
     surface.setColorAt(1, qcol(C.BG))
     p.setPen(QPen(qcol(C.BORDER), 1))
     p.setBrush(surface)
-    p.drawRoundedRect(QRectF(.5, .5, max(0, width-1), max(0, height-1)), 14, 14)
+    instrument_style = globe_style(C.PRI)
+    tech = instrument_style != "natural"
+    card = QRectF(.5, .5, max(0, width-1), max(0, height-1))
+    if tech:
+        p.drawRect(card)
+        # Original instrument framing. These corner brackets are decorative
+        # reference guides, never alerts or measured values.
+        p.setPen(QPen(qcol(C.PRI), 1.4))
+        for x, dx in ((1., 1.), (width-1., -1.)):
+            for y, dy in ((1., 1.), (height-1., -1.)):
+                p.drawLine(QPointF(x, y), QPointF(x+dx*14, y))
+                p.drawLine(QPointF(x, y), QPointF(x, y+dy*10))
+    else:
+        p.drawRoundedRect(card, 14, 14)
     # Landscape companion strip: animate a compact core and give real state
     # and telemetry the larger share of the space. TV keeps the full orb.
     strip, cx, cy, radius = companion_globe_geometry(width, height)
@@ -66,6 +80,18 @@ def paint_sphere(p: QPainter, width: int, height: int, phase: float,
     orbit = radius * (1.13 + .06 * max(0., min(1., amplitude)))
     p.setPen(QPen(with_alpha(col, .35 + .45*amplitude), 1.2))
     p.drawEllipse(QPointF(cx, cy), orbit, orbit)
+    if tech:
+        # A static angular scale locates the rotating map, not the owner.
+        ring = radius*1.09
+        for i in range(72):
+            angle = math.radians(i*5)
+            inner = ring - (6 if i % 6 == 0 else 3)
+            p.setPen(QPen(with_alpha(C.PRI if i % 6 == 0 else C.BORDER_B, .85), 1))
+            p.drawLine(QPointF(cx+inner*math.cos(angle), cy+inner*math.sin(angle)),
+                       QPointF(cx+ring*math.cos(angle), cy+ring*math.sin(angle)))
+        p.setPen(QPen(with_alpha(C.PRI, .75), 2.2))
+        p.drawArc(QRectF(cx-orbit, cy-orbit, orbit*2, orbit*2), 22*16, 37*16)
+        p.drawArc(QRectF(cx-orbit, cy-orbit, orbit*2, orbit*2), 202*16, 26*16)
     p.save()
     p.translate(cx, cy)
     p.rotate(-28)
@@ -91,7 +117,7 @@ def paint_sphere(p: QPainter, width: int, height: int, phase: float,
         from core.globe_projection import globe_frame, view_angles
         size = 128 if count <= 96 else 192 if count <= 240 else 256
         lon, lat = view_angles(phase, longitude, latitude)
-        pixels = globe_frame(size, lon, lat)
+        pixels = globe_frame(size, lon, lat, instrument_style)
         image = QImage(pixels, size, size, size*4, QImage.Format.Format_RGBA8888) if pixels is not None else QImage()
         if not image.isNull():
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
@@ -183,7 +209,7 @@ class NativePreviewPane(QWidget):
         self.setMinimumWidth(180)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setStyleSheet(
-            f"QWidget#ayatNativePreview {{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {C.PANEL2},stop:1 {C.PANEL});border:1px solid {C.BORDER_B};border-radius:14px;}}"
+            f"QWidget#ayatNativePreview {{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {C.PANEL2},stop:1 {C.PANEL});border:1px solid {C.BORDER_B};border-radius:3px;}}"
             f"QLabel {{color:{C.TEXT};background:transparent;}}"
             f"QLineEdit {{background:{C.BG};color:{C.WHITE};border:1px solid {C.BORDER};border-radius:5px;padding:5px;}}"
         )

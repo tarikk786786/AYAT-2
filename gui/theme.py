@@ -96,16 +96,18 @@ _RIGHT_W = 340
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
 
+from core.command_theme import OBSIDIAN, PRESETS, SAND_PALETTE
+
 class C:
-    BG        = "#141719"
-    PANEL     = "#202527"
-    PANEL2    = "#292f31"
-    BORDER    = "#3c4648"
-    BORDER_B  = "#637174"
-    BORDER_A  = "#485457"
-    PRI       = "#d6c3a5"
-    PRI_DIM   = "#b8a789"
-    PRI_GHO   = "#403a30"
+    BG        = PRESETS[OBSIDIAN]["BG"]
+    PANEL     = PRESETS[OBSIDIAN]["PANEL"]
+    PANEL2    = PRESETS[OBSIDIAN]["PANEL2"]
+    BORDER    = PRESETS[OBSIDIAN]["BORDER"]
+    BORDER_B  = PRESETS[OBSIDIAN]["BORDER_B"]
+    BORDER_A  = PRESETS[OBSIDIAN]["BORDER_A"]
+    PRI       = OBSIDIAN
+    PRI_DIM   = PRESETS[OBSIDIAN]["PRI_DIM"]
+    PRI_GHO   = PRESETS[OBSIDIAN]["PRI_GHO"]
     ACC       = "#e2c69c"
     ACC2      = "#e8c38d"
     AMB       = "#e8b66e"
@@ -113,12 +115,12 @@ class C:
     GREEN_D   = "#65947e"
     RED       = "#e58b83"
     MUTED_C   = "#e58b83"
-    TEXT      = "#e2e8e7"
-    TEXT_DIM  = "#b4c0c0"
-    TEXT_MED  = "#d0d8d7"
-    WHITE     = "#f5f2ec"
-    DARK      = "#171d1e"
-    BAR_BG    = "#202527"
+    TEXT      = PRESETS[OBSIDIAN]["TEXT"]
+    TEXT_DIM  = PRESETS[OBSIDIAN]["TEXT_DIM"]
+    TEXT_MED  = PRESETS[OBSIDIAN]["TEXT_MED"]
+    WHITE     = PRESETS[OBSIDIAN]["WHITE"]
+    DARK      = PRESETS[OBSIDIAN]["DARK"]
+    BAR_BG    = PRESETS[OBSIDIAN]["BAR_BG"]
 
 
 # Keys tied to the accent colour — status colours (ACC, GREEN, RED…) stay fixed
@@ -127,15 +129,15 @@ _HUE_LINKED = (
     "PRI", "PRI_DIM", "PRI_GHO", "TEXT", "TEXT_DIM", "TEXT_MED",
     "WHITE", "DARK", "BAR_BG",
 )
-_PALETTE_DEFAULTS: dict[str, str] = {k: getattr(C, k) for k in _HUE_LINKED}
+_PALETTE_DEFAULTS: dict[str, str] = dict(SAND_PALETTE)
 
-DEFAULT_UI_COLOR = _PALETTE_DEFAULTS["PRI"]
+DEFAULT_UI_COLOR = OBSIDIAN
 
 
 def apply_ui_accent(accent_hex: str) -> bool:
     """
-    Re-derives the whole teal-family palette from the chosen accent colour
-    (hue shift — brightness/saturation ratios are preserved, design stays intact).
+    Apply an explicit command-center preset or derive the custom accent palette.
+    Presets use deliberately chosen near-black surfaces and high-contrast text.
     Painted elements (HUD, waveform, metrics) pick up the new colour on the next
     frame; stylesheet-based panels pick it up when they are rebuilt.
     """
@@ -148,6 +150,11 @@ def apply_ui_accent(accent_hex: str) -> bool:
         int(accent_hex[1:], 16)
     except ValueError:
         return False
+
+    if accent_hex in PRESETS:
+        for key, value in PRESETS[accent_hex].items():
+            setattr(C, key, value)
+        return True
 
     def _hsv(h: str) -> tuple[float, float, float]:
         r = int(h[1:3], 16) / 255
@@ -190,14 +197,13 @@ def retheme_all_widgets(old: dict[str, str], new: dict[str, str]) -> None:
     app = QApplication.instance()
     if app is None:
         return
+    import re
+    pattern = re.compile("|".join(re.escape(k) for k in mapping), re.IGNORECASE)
     for w in app.allWidgets():
         try:
             ss = w.styleSheet()
             if ss:
-                s2 = ss
-                for o, n in mapping.items():
-                    if o in s2:
-                        s2 = s2.replace(o, n)
+                s2 = pattern.sub(lambda m: mapping[m.group(0).lower()], ss)
                 if s2 != ss:
                     w.setStyleSheet(s2)
             w.update()

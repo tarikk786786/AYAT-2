@@ -300,8 +300,10 @@ class Dock(QWidget):
 
 
 # ── the Appearance panel ─────────────────────────────────────────────────────
-ACCENTS = (("Sand", "#c5aa83"), ("Silver", "#b8c0c8"), ("Sage", "#8bbca2"),
-           ("Slate", "#889baa"), ("Copper", "#c9977b"), ("Ivory", "#e2d8c6"))
+from core.command_theme import OBSIDIAN, ATLAS, SAND
+
+ACCENTS = (("Obsidian Red", OBSIDIAN), ("Atlas Cyan", ATLAS), ("Sand", SAND),
+           ("Silver", "#b8c0c8"), ("Sage", "#8bbca2"), ("Copper", "#c9977b"))
 
 
 class _Seg(QWidget):
@@ -345,6 +347,7 @@ class _Swatch(QPushButton):
         self.hex, self.name = hex_, name
         self.setFixedSize(30, 30)
         self.setToolTip(name.title())
+        self.setAccessibleName(name)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setStyleSheet("QPushButton { background: transparent; border: none; }")

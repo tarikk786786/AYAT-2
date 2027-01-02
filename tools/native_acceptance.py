@@ -145,6 +145,21 @@ def run(out: Path) -> dict:
                 result["issues"].append("Native Earth texture was not rendered")
             result["native_earth_frames"] = globe_frame.cache_info().currsize
             capture(win, "dashboard-example-data")
+            # Render both actual native presets. Preview is deliberately
+            # non-persistent in this fixture; restore the original afterward.
+            from core.command_theme import OBSIDIAN, ATLAS, PRESETS
+            from gui.theme import C, current_palette
+            previous = C.PRI
+            result["command_themes"] = []
+            for accent, name in ((OBSIDIAN, "obsidian-red"), (ATLAS, "atlas-cyan")):
+                win._preview_ui_color(accent)
+                pump()
+                if current_palette() != PRESETS[accent]:
+                    result["issues"].append(f"{name}: native palette mismatch")
+                capture(win, "theme-" + name)
+                result["command_themes"].append(name)
+            win._preview_ui_color(previous)
+            pump()
             win._preview_pane._view_button.click()
             pump()
             capture(win, "dashboard-earth-browser")

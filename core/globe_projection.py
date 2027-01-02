@@ -54,7 +54,7 @@ def _geometry(size):
     return x, y, z, alpha, light
 
 
-def render_globe(pixels, size, lon, lat):
+def render_globe(pixels, size, lon, lat, style="natural"):
     """Inverse-map each visible pixel onto equirectangular RGB source."""
     if pixels.shape != (512, 1024, 3):
         raise ValueError("Unexpected Earth texture shape")
@@ -66,13 +66,34 @@ def render_globe(pixels, size, lon, lat):
     u = (np.floor((.5 + lon/360 + theta/(2*math.pi))*1024).astype(np.int32) % 1024)
     v = np.clip(np.floor((.5 - phi/math.pi)*512).astype(np.int32), 0, 511)
     out = np.zeros((size, size, 4), dtype=np.uint8)
-    out[:, :, :3] = (pixels[v, u] * light[:, :, None]).astype(np.uint8)
+    rgb = pixels[v, u].astype(np.float32) * light[:, :, None]
+    if style in ("silver", "cyan"):
+        # True image luminance + visible image edges; the graticule is derived
+        # from the projected geographic coordinates, not invented telemetry.
+        lum = rgb @ np.array([.2126, .7152, .0722], dtype=np.float32)
+        edge = np.zeros_like(lum)
+        edge[:, 1:] += np.abs(np.diff(lum, axis=1))
+        edge[1:, :] += np.abs(np.diff(lum, axis=0))
+        lon_deg = np.rad2deg(theta) + lon
+        lat_deg = np.rad2deg(phi)
+        grid_lon = np.abs((lon_deg + 15) % 30 - 15)
+        grid_lat = np.abs((lat_deg + 7.5) % 15 - 7.5)
+        grid = np.maximum(np.clip(1 - grid_lon / 1.4, 0, 1),
+                          np.clip(1 - grid_lat / 1.1, 0, 1))
+        detail = np.clip(lum * .46 + edge * .85 + grid * 44, 0, 255)
+        tint = np.array([.90, .94, 1.] if style == "silver" else [.14, .88, 1.],
+                        dtype=np.float32)
+        rgb = detail[:, :, None] * tint
+        rgb += np.array([3, 4, 6] if style == "silver" else [1, 8, 14])
+    elif style != "natural":
+        raise ValueError("Unsupported globe rendering style")
+    out[:, :, :3] = np.clip(rgb, 0, 255).astype(np.uint8)
     out[:, :, 3] = np.rint(alpha * 255).astype(np.uint8)
     out[alpha == 0, :3] = 0
     return out.tobytes()
 
 
 @lru_cache(maxsize=6)
-def globe_frame(size, longitude, latitude):
+def globe_frame(size, longitude, latitude, style="natural"):
     pixels = texture()
-    return None if pixels is None else render_globe(pixels, size, longitude, latitude)
+    return None if pixels is None else render_globe(pixels, size, longitude, latitude, style)
