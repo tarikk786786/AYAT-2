@@ -137,6 +137,19 @@ def run(out: Path) -> dict:
                 time.time())
             pump()
             capture(win, "dashboard-example-data")
+            with patch("core.native_radar.permitted", return_value=False):
+                win._preview_pane._radar_button.click()
+                pump()
+                inline = win._preview_pane._radar_panel
+                if (win._preview_pane._pages.currentIndex() != 3 or inline.isWindow()
+                        or not inline.isVisible() or not inline.guard.isActive()
+                        or inline.load.isEnabled()):
+                    result["issues"].append("Embedded radar is not reachable or incorrectly enabled")
+                capture(win, "dashboard-inline-radar")
+                win._preview_pane._radar_button.click()
+                pump()
+                if inline.guard.isActive() or win._preview_pane._pages.currentIndex() != 0:
+                    result["issues"].append("Embedded radar did not deactivate when leaving radar")
             win._preview_pane._services_button.click()
             pump()
             capture(win, "service-directory")

@@ -42,3 +42,14 @@ class DashboardViewTests(unittest.TestCase):
         for n in range(30, 70):
             sphere_points(n, 0, 0)
         self.assertLessEqual(_sphere_base.cache_info().currsize, 16)
+
+
+class AdaptiveLayoutTests(unittest.TestCase):
+    def test_companion_and_overview_fit(self):
+        from core.dashboard_view import companion_strip_height, overview_columns
+        self.assertEqual([overview_columns(w) for w in (180, 449, 450, 820)], [1, 1, 2, 2])
+        self.assertEqual(companion_strip_height(580), 122)
+        self.assertEqual(companion_strip_height(720), 180)
+        self.assertEqual(companion_strip_height(1080), 270)
+        self.assertEqual(companion_strip_height(2160), 280)
+        self.assertEqual(companion_strip_height(100), 116)

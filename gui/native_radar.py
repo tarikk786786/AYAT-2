@@ -93,11 +93,16 @@ class RadarMap(QWidget):
 class NativeRadarDialog(QDialog):
     result = pyqtSignal(int, object, str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, embedded=False):
         super().__init__(parent)
+        self._embedded = embedded
+        self._embedded_active = False
         self.setWindowTitle("AYAT · Weather radar")
-        self.setMinimumSize(660, 430)
-        self.resize(960, 660)
+        if embedded:
+            self.setWindowFlags(Qt.WindowType.Widget)
+        else:
+            self.setMinimumSize(660, 430)
+            self.resize(960, 660)
         self.setFont(px_font(13))
         self.setStyleSheet(f"""
         QDialog, QScrollArea, QWidget#radarInfo {{background:{C.BG};color:{C.TEXT};}}
@@ -113,10 +118,14 @@ class NativeRadarDialog(QDialog):
         self._busy = False
         self._snapshot = None
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 12, 16, 12)
-        headline = QLabel("Weather intelligence")
-        headline.setFont(px_font(22))
-        root.addWidget(headline)
+        root.setContentsMargins(*( (6, 4, 6, 4) if embedded else (16, 12, 16, 12)))
+        if embedded:
+            root.setSpacing(5)
+            self.setMinimumHeight(305)
+        else:
+            headline = QLabel("Weather intelligence")
+            headline.setFont(px_font(22))
+            root.addWidget(headline)
         desc = QLabel("Selected map area only · not device GPS. Load sends area to NASA GIBS, RainViewer and Open-Meteo.")
         desc.setWordWrap(True)
         root.addWidget(desc)
@@ -131,22 +140,29 @@ class NativeRadarDialog(QDialog):
         self.zoom.setValue(6)
         self.zoom.setMaximumWidth(84)
         for name, widget in (("Lat", self.lat), ("Lon", self.lon), ("Zoom", self.zoom)):
+            if embedded:
+                widget.setMinimumWidth(48)
             row.addWidget(QLabel(name))
             row.addWidget(widget, 1)
         self.load = QPushButton("Load latest")
         self.load.setStyleSheet(btn_css("primary", align="center"))
         self.load.setMinimumHeight(32)
         self.load.clicked.connect(lambda: self.request())
-        row.addWidget(self.load)
+        actions = QHBoxLayout() if embedded else row
+        actions.addWidget(self.load)
         self.clear = QPushButton("Stop / clear")
         self.clear.setStyleSheet(btn_css("dim", align="center"))
         self.clear.setMinimumHeight(32)
         self.clear.clicked.connect(self.cancel)
-        row.addWidget(self.clear)
+        actions.addWidget(self.clear)
         root.addLayout(row)
+        if embedded:
+            root.addLayout(actions)
         body = QHBoxLayout()
         left = QVBoxLayout()
         self.map = RadarMap()
+        if embedded:
+            self.map.setMinimumSize(110, 140)
         left.addWidget(self.map, 1)
         layer = QHBoxLayout()
         self.echo = QCheckBox("Rain radar")
@@ -168,7 +184,7 @@ class NativeRadarDialog(QDialog):
         panel = QWidget()
         panel.setObjectName("radarInfo")
         info = QVBoxLayout(panel)
-        info.setContentsMargins(12, 4, 8, 4)
+        info.setContentsMargins(4 if embedded else 12, 4, 4 if embedded else 8, 4)
         self.status = QLabel("Not loaded · Balasore starting coordinates")
         self.status.setWordWrap(True)
         self.status.setFont(px_font(15))
@@ -209,16 +225,32 @@ class NativeRadarDialog(QDialog):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setMinimumWidth(230)
+        scroll.setMinimumWidth(150 if embedded else 230)
         scroll.setWidget(panel)
         body.addWidget(scroll, 2)
         root.addLayout(body, 1)
         self.result.connect(self.finish)
         self.guard = QTimer(self)
         self.guard.timeout.connect(self.refresh_permission)
-        self.guard.start(750)
+        if not embedded:
+            self.guard.start(750)
         self.finished.connect(self.shutdown)
         self.refresh_permission()
+
+    def _active(self):
+        return not self._embedded or self._embedded_active
+
+    def activate_embedded(self):
+        if self._embedded and not self._embedded_active:
+            self._embedded_active = True
+            self.guard.start(750)
+            self.refresh_permission()
+
+    def deactivate_embedded(self):
+        if self._embedded and self._embedded_active:
+            self._embedded_active = False
+            self.guard.stop()
+            self.cancel()
 
     def layers(self, *_):
         self.map.show_echo = self.echo.isChecked()
@@ -226,6 +258,9 @@ class NativeRadarDialog(QDialog):
         self.map.update()
 
     def refresh_permission(self):
+        if not self._active():
+            self.load.setEnabled(False)
+            return
         allowed = radar.permitted()
         self.load.setEnabled(allowed and not self._busy)
         if not allowed:
@@ -248,7 +283,7 @@ class NativeRadarDialog(QDialog):
         for label, _unit in self.weather_fields.values():
             label.setText("—")
         self.status.setText("Cleared · no observations")
-        self.load.setEnabled(radar.permitted() and not self._busy)
+        self.load.setEnabled(self._active() and radar.permitted() and not self._busy)
 
     def shutdown(self, *_):
         self.guard.stop()
@@ -259,7 +294,7 @@ class NativeRadarDialog(QDialog):
             self.request(self.history.currentData())
 
     def request(self, stamp=None):
-        if self._busy or not radar.permitted():
+        if self._busy or not self._active() or not radar.permitted():
             self.refresh_permission()
             return
         try:
@@ -301,7 +336,7 @@ class NativeRadarDialog(QDialog):
 
     def finish(self, generation, snap, status):
         self._busy = False
-        if generation != self._generation or not radar.permitted():
+        if generation != self._generation or not self._active() or not radar.permitted():
             self.refresh_permission()
             return
         if snap is None:

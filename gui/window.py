@@ -59,6 +59,7 @@ from gui.theme import (
 from gui.metrics import (
     _metrics,
 )
+from core.dashboard_view import companion_strip_height
 from gui.workbench import NativePreviewPane
 from gui.hud import (
     HudCanvas,
@@ -1467,7 +1468,7 @@ class MainWindow(QMainWindow):
             self._hud_cam_stack.setMinimumHeight(0)
             self._hud_cam_stack.setMaximumHeight(16777215)
         elif self._hud_cam_stack.currentIndex() == 0 and self.hud.hud_style == "deck":
-            height = max(105, min(226, round(self.height() * (.23 if self.height() >= 820 else .20))))
+            height = companion_strip_height(self.height())
             self.hud.setMinimumHeight(height)
             self._hud_cam_stack.setMinimumHeight(height)
             self._hud_cam_stack.setMaximumHeight(height)
@@ -1838,7 +1839,7 @@ class MainWindow(QMainWindow):
         self._rail_tabs.setStyleSheet(f"""
             QTabWidget::pane {{ border: 0; }}
             QTabBar::tab {{ background: {C.BG}; color: {C.TEXT_DIM}; padding: 8px 12px; }}
-            QTabBar::tab:selected {{ background: {C.PANEL}; color: {C.WHITE}; }}
+            QTabBar::tab:selected {{ background: {C.PANEL}; color: {C.WHITE}; border-bottom: 2px solid {C.PRI}; }}
         """)
         self._rail_tabs.addTab(comm, "Conversation")
         monitor = QScrollArea()
@@ -1853,13 +1854,11 @@ class MainWindow(QMainWindow):
         self._cmd_panel = cmd
         self._drop_zone = FileDropZone()
         self._drop_zone.file_selected.connect(self._on_file_selected)
-        cmd.body.addWidget(self._drop_zone)
 
         self._file_hint = QLabel("No file loaded")
         self._file_hint.setFont(px_font(10))
         self._file_hint.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         self._file_hint.setWordWrap(True)
-        cmd.body.addWidget(self._file_hint)
 
         cmd.body.addWidget(self._build_input_row())
 
@@ -1875,6 +1874,8 @@ class MainWindow(QMainWindow):
         self._interrupt_btn.clicked.connect(self._do_interrupt)
         row.addWidget(self._interrupt_btn, 1)
         cmd.body.addLayout(row)
+        cmd.body.addWidget(self._drop_zone)
+        cmd.body.addWidget(self._file_hint)
         lay.addWidget(cmd)
         return w
 

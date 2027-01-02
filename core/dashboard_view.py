@@ -72,3 +72,13 @@ def sphere_points(count, phase, amplitude):
         pulse = 1 + .12 * amp * math.sin(i * .31 + phase * 3)
         points.append((x*pulse, y*pulse, z))
     return sorted(points, key=lambda point: point[2])
+
+
+def overview_columns(width: int) -> int:
+    """Two compact cards only when both can have usable space."""
+    return 2 if width >= 450 else 1
+
+
+def companion_strip_height(height: int) -> int:
+    """Scale the core on typical desktops without starving the working area."""
+    return max(116, min(280, round(height * (.25 if height >= 700 else .21))))

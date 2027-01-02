@@ -197,3 +197,67 @@ def test_late_result_does_not_reappear(app, monkeypatch):
     finally:
         release.set()
         dialog.close()
+
+
+def test_embedded_radar_lifecycle_and_late_result(app, monkeypatch):
+    from PyQt6.QtTest import QTest
+    from gui.workbench import NativePreviewPane
+    allow = [True]
+    monkeypatch.setattr(radar, "permitted", lambda: allow[0])
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+    now = int(time.time())
+
+    def fetch(area, cancel, stamp):
+        calls.append(cancel)
+        if len(calls) == 2:
+            entered.set()
+            release.wait(2)
+        return radar.RadarSnapshot(area, (), None, tile("JPEG"), tile(), b"",
+                                   {"temperature_2m": 23}, (), now)
+
+    monkeypatch.setattr(radar, "fetch_snapshot", fetch)
+    pane = NativePreviewPane(personal_home=True)
+    pane.resize(620, 500)
+    pane.show()
+    app.processEvents()
+    try:
+        assert pane._radar_panel is None
+        assert pane._day_columns == 2
+        pane._radar_button.click()
+        QTest.qWait(20)
+        panel = pane._radar_panel
+        assert pane._pages.currentIndex() == 3
+        assert not panel.isWindow() and panel.isVisible()
+        assert panel.guard.isActive() and panel.load.isEnabled()
+        assert not calls  # opening is not consent to publish coordinates
+        panel.load.click()
+        for _ in range(100):
+            QTest.qWait(10)
+            if not panel._busy:
+                break
+        assert len(calls) == 1 and not panel.map.base.isNull()
+        assert panel.weather_fields["temperature_2m"][0].text() == "23 °C"
+        allow[0] = False
+        panel.refresh_permission()
+        assert panel.map.base.isNull() and not panel.load.isEnabled()
+        allow[0] = True
+        panel.refresh_permission()
+        panel.load.click()
+        assert entered.wait(1)
+        pane._radar_button.click()
+        assert pane._pages.currentIndex() == 0
+        assert not panel.guard.isActive() and calls[-1].is_set()
+        release.set()
+        for _ in range(100):
+            QTest.qWait(10)
+            if not panel._busy:
+                break
+        assert panel._snapshot is None and panel.map.base.isNull()
+        pane._radar_button.click()
+        assert panel.guard.isActive()
+        pane.hide()
+        assert not panel.guard.isActive() and not panel.load.isEnabled()
+    finally:
+        release.set()
+        pane.close()
