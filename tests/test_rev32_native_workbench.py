@@ -63,8 +63,8 @@ class TestRev32NativeWorkbench(unittest.TestCase):
         # Owner explicitly requested the startup-workbench redesign. Keep the
         # historical manifest unchanged and pin each reviewed replacement.
         baseline.update({
-            "gui/window.py": "b826fa6c548bd59c686c6eb04d8b0190a25a4073e3d80cc11b3c614e731dcced",
-            "gui/hud.py": "e21955558b46416acd05e23237ffab2beab23b959f9d892df8f6800d474ed2bd",
+            "gui/window.py": "6a064685414cdb3471841b00f5bbb836724892d281426a06a659df9fe4bceaa0",
+            "gui/hud.py": "d6848e921705c4345307036d7aca2cf4e777f8b251e52c3495d0b7c97f5bdd4b",
             "gui/theme.py": "fb7a525cc36da6ce2ae1b145fd438665a188e63615c91b4cf3ba6ac9534c1ecf",
             "gui/style.py": "101ebcdaba9ff0e44c9e631d78b0250f1a3369c62403685086fe225515bbb846",
             "gui/widgets.py": "484f05d026f2cc15e28a1c644e93eb369b52b8c242f51b3acf09a8fc9035e3eb",
@@ -72,9 +72,9 @@ class TestRev32NativeWorkbench(unittest.TestCase):
             "gui/look.py": "580826c7c61fd162a8e59eb6056751ca677ca2f1a337e99242986b7c241b575f",
             # Explore entry point and pre-QApplication WebEngine context sharing.
             "ui.py": "9ea61e68072d63dc288964850af379b63a672d47a4a3f9e1b104e093a2d3357b",
-            "gui/workbench.py": "d6581be9c9cac2e37a56a36bca3ffb4606743f5a827db1679ca7ec78f4c032e8",
+            "gui/workbench.py": "264d9f654008f7fbc3408d9aa9629a21fb810ac2b33e9437b05b004720183162",
             "gui/workspaces.py": "f5270e6e7b94aa1f3219a4550eeb14c08ea2bd23765eb19359b96b4d230bcdc0",
-            "gui/metrics.py": "017b14efc183cc67f72ddd6b49ec8e378b19e949b4be55415fc147db78559310",
+            "gui/metrics.py": "72053dd2752c6be4a1d0499e53f5205b54104037fc2bb07bd007f6661c90f716",
         })
         # gui/ayat_hub.py has exactly one additive LIVE WORKBENCH button binding.
         for rel, expected in baseline.items():

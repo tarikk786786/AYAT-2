@@ -34,7 +34,7 @@ def sphere_points(count: int, phase: float, amplitude: float):
 
 
 def paint_sphere(p: QPainter, width: int, height: int, phase: float,
-                 amplitude: float, state: str, count: int) -> None:
+                 amplitude: float, state: str, count: int, readouts=None) -> None:
     p.fillRect(QRectF(0, 0, width, height), qcol(C.BG))
     surface = QLinearGradient(0, 0, width, height)
     surface.setColorAt(0, qcol(C.PANEL2))
@@ -42,8 +42,11 @@ def paint_sphere(p: QPainter, width: int, height: int, phase: float,
     p.setPen(QPen(qcol(C.BORDER), 1))
     p.setBrush(surface)
     p.drawRoundedRect(QRectF(.5, .5, max(0, width-1), max(0, height-1)), 14, 14)
-    cx, cy = width/2, height*.45
-    radius = max(1., min(width*.35, height*.32))
+    # Landscape companion strip: animate a compact core and give real state
+    # and telemetry the larger share of the space. TV keeps the full orb.
+    strip = width >= 370 and height <= width * .58
+    cx, cy = (max(52., min(height*.63, width*.23)), height*.50) if strip else (width/2, height*.45)
+    radius = max(1., min(width*.35, height*(.34 if strip else .32)))
     halo = QRadialGradient(cx-radius*.25, cy-radius*.25, radius*1.7)
     halo.setColorAt(0, qcol(C.PANEL2))
     halo.setColorAt(1, qcol(C.PANEL))
@@ -84,6 +87,33 @@ def paint_sphere(p: QPainter, width: int, height: int, phase: float,
         p.setBrush(QBrush(with_alpha(col, .27 + .65*(depth+1)/2)))
         size = max(1.0, radius/60*(1+.4*depth))
         p.drawEllipse(QPointF(cx+x*radius*scale, cy+y*radius*scale), size, size)
+    if strip:
+        left = min(width-80., cx+radius*1.35+13)
+        room = max(1, width-left-16)
+        p.setPen(QPen(qcol(C.TEXT_DIM)))
+        p.setFont(px_font(11, spacing=.4))
+        p.drawText(QRectF(left, 9, room, 17), Qt.AlignmentFlag.AlignVCenter, "VOICE SESSION")
+        p.setFont(px_font(23 if height >= 120 else 18, QFont.Weight.DemiBold))
+        p.setPen(QPen(qcol(C.WHITE)))
+        p.drawText(QRectF(left, 24, room, 30), Qt.AlignmentFlag.AlignVCenter,
+                   p.fontMetrics().elidedText(state.title(), Qt.TextElideMode.ElideRight, int(room)))
+        p.setFont(px_font(11))
+        p.setPen(QPen(qcol(C.TEXT_DIM)))
+        p.drawText(QRectF(left, 55, room, 15), Qt.AlignmentFlag.AlignVCenter, "Measured audio level")
+        bar_w = min(room, 255.)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(qcol(C.BORDER)))
+        p.drawRoundedRect(QRectF(left, 75, bar_w, 5), 2, 2)
+        p.setBrush(QBrush(qcol(col)))
+        p.drawRoundedRect(QRectF(left, 75, bar_w*max(0.,min(1.,amplitude)), 5), 2, 2)
+        if readouts and height >= 109:
+            cpu, mem, net = readouts
+            p.setFont(px_font(10))
+            p.setPen(QPen(qcol(C.TEXT_DIM)))
+            line = f"CPU {cpu:.0f}%  ·  RAM {mem:.0f}%  ·  NET {net}"
+            p.drawText(QRectF(left, height-24, room, 16), Qt.AlignmentFlag.AlignVCenter,
+                       p.fontMetrics().elidedText(line, Qt.TextElideMode.ElideRight, int(room)))
+        return
     p.setPen(QPen(qcol(C.TEXT_DIM), 1))
     p.setFont(px_font(11, spacing=.2))
     p.drawText(QRectF(0, 12, width, 22), Qt.AlignmentFlag.AlignCenter, "Intelligence core")
@@ -109,6 +139,8 @@ class NativePreviewPane(QWidget):
     _result = pyqtSignal(int, bytes, str)
     section_requested = pyqtSignal(int)
     voice_requested = pyqtSignal()
+    routine_requested = pyqtSignal(str)
+    task_requested = pyqtSignal(str)
 
     def __init__(self, parent=None, *, personal_home=False):
         super().__init__(parent)
@@ -127,10 +159,10 @@ class NativePreviewPane(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 10, 12, 10)
         root.setSpacing(7)
-        title = QLabel("Your day" if personal_home else "Browser preview")
-        title.setFont(px_font(18, QFont.Weight.DemiBold))
+        self._title = QLabel("Today" if personal_home else "Browser preview")
+        self._title.setFont(px_font(22, QFont.Weight.DemiBold))
         header = QHBoxLayout()
-        header.addWidget(title, 1)
+        header.addWidget(self._title, 1)
         if personal_home:
             self._view_button = QPushButton("Browser")
             self._view_button.setAccessibleName("Switch between home and browser preview")
@@ -138,6 +170,12 @@ class NativePreviewPane(QWidget):
             self._view_button.setStyleSheet(btn_css("dim", align="center"))
             self._view_button.clicked.connect(self._toggle_view)
             header.addWidget(self._view_button)
+            self._services_button = QPushButton("Services")
+            self._services_button.setAccessibleName("Open all service sections")
+            self._services_button.setMinimumHeight(30)
+            self._services_button.setStyleSheet(btn_css("dim", align="center"))
+            self._services_button.clicked.connect(self._toggle_services)
+            header.addWidget(self._services_button)
         tools = QPushButton("Explore")
         tools.setStyleSheet(btn_css("dim", align="center"))
         tools.clicked.connect(self.open_extensions)
@@ -190,15 +228,25 @@ class NativePreviewPane(QWidget):
         self._radar_button.setMinimumHeight(30)
         self._radar_button.clicked.connect(self.open_radar)
         root.addWidget(self._radar_button)
+        if personal_home:
+            self._pages.addWidget(self._make_services())
         self._result.connect(self._finish)
 
-    def _toggle_view(self):
-        browser = self._pages.currentIndex() == 0
-        self._pages.setCurrentIndex(1 if browser else 0)
-        self._view_button.setText("Home" if browser else "Browser")
+    def _select_page(self, index):
+        self._pages.setCurrentIndex(index)
+        self._title.setText(("Today", "Live browser", "Services")[index])
+        self._view_button.setText("Today" if index == 1 else "Browser")
+        self._services_button.setText("Today" if index == 2 else "Services")
         self.refresh_privacy()
 
-    def _make_home(self):
+    def _toggle_view(self):
+        self._select_page(0 if self._pages.currentIndex() == 1 else 1)
+
+    def _toggle_services(self):
+        self._select_page(0 if self._pages.currentIndex() == 2 else 2)
+
+    @staticmethod
+    def _scroll_page():
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -208,70 +256,160 @@ class NativePreviewPane(QWidget):
         page = QWidget()
         page.setStyleSheet("background:transparent;")
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(1, 2, 5, 2)
-        layout.setSpacing(9)
+        layout.setContentsMargins(1, 2, 6, 2)
+        layout.setSpacing(10)
+        scroll.setWidget(page)
+        return scroll, layout
 
-        def caption(text):
-            label = QLabel(text)
-            label.setFont(px_font(12, QFont.Weight.DemiBold))
-            label.setStyleSheet(f"color:{C.TEXT_DIM};")
-            return label
+    @staticmethod
+    def _plain_label(text, size=13, bold=False):
+        label = QLabel(text)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setWordWrap(True)
+        label.setFont(px_font(size, QFont.Weight.DemiBold if bold else QFont.Weight.Normal))
+        label.setStyleSheet(f"color:{C.WHITE if bold else C.TEXT_DIM};background:transparent;")
+        label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        return label
 
-        def status(text, name):
-            label = QLabel(text)
-            label.setAccessibleName(name)
-            label.setTextFormat(Qt.TextFormat.PlainText)
-            label.setWordWrap(True)
-            label.setFont(px_font(13))
-            label.setStyleSheet(f"color:{C.WHITE};background:{C.DARK};border:1px solid {C.BORDER};border-radius:8px;padding:8px;")
-            layout.addWidget(label)
-            return label
+    def _action(self, text, section):
+        button = QPushButton(text)
+        button.setMinimumHeight(32)
+        button.setMinimumWidth(0)
+        button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        button.setStyleSheet(btn_css("dim", align="center"))
+        button.setAccessibleName(f"Open {text.replace('&&', '&')}")
+        button.clicked.connect(lambda _checked=False: self.section_requested.emit(section))
+        return button
 
-        layout.addWidget(caption("ASSISTANT"))
-        self._voice_status = status("Connecting · microphone status unknown", "Assistant runtime status")
-        self._voice_setup = QPushButton("Voice && audio settings")
+    def _card(self, heading, action=None):
+        card = QWidget()
+        card.setObjectName("ayatTodayCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        card.setStyleSheet(f"QWidget#ayatTodayCard {{background:{C.DARK};border:1px solid {C.BORDER};border-radius:10px;}}")
+        box = QVBoxLayout(card)
+        box.setContentsMargins(12, 10, 12, 10)
+        box.setSpacing(7)
+        top = QHBoxLayout()
+        top.addWidget(self._plain_label(heading, 16, True), 1)
+        if action:
+            control = self._action(*action)
+            control.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            control.setFixedWidth(88)
+            top.addWidget(control)
+        box.addLayout(top)
+        return card, box
+
+    def _make_home(self):
+        scroll, layout = self._scroll_page()
+        status_row = QHBoxLayout()
+        self._voice_status = self._plain_label("Connecting · microphone status unknown", 12)
+        self._voice_status.setAccessibleName("Assistant runtime status")
+        status_row.addWidget(self._voice_status, 1)
+        self._voice_setup = QPushButton("Voice settings")
         self._voice_setup.setMinimumHeight(32)
         self._voice_setup.setStyleSheet(btn_css("primary", align="center"))
         self._voice_setup.clicked.connect(self.voice_requested.emit)
-        layout.addWidget(self._voice_setup)
-        layout.addWidget(caption("QUICK ACCESS"))
-        grid = QGridLayout()
-        more = QGridLayout()
-        grid.setSpacing(7)
-        more.setSpacing(7)
-        # These are the canonical Hub section IDs, not new tools or duplicated services.
-        actions = (("Companion",0), ("Calendar",6), ("Mission",2), ("Memory",5),
-                   ("Research",7), ("Knowledge",4), ("Accounts",10), ("Calling",11),
-                   ("Nearby",12), ("Tools && MCP",13), ("Computer",3), ("Security",15),
-                   ("Social",9), ("Entertainment",8), ("RSI",14), ("Diagnostics",16),
-                   ("Backups",17), ("Voice",1))
-        self._home_actions = {}
-        for i, (label, section) in enumerate(actions):
-            button = QPushButton(label)
-            button.setMinimumHeight(35)
-            button.setMinimumWidth(0)
-            button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            button.setAccessibleName("Open recursive self-improvement" if section == 14 else f"Open {label.replace('&&', '&')}")
-            button.setToolTip(button.accessibleName())
-            button.setStyleSheet(btn_css("dim", align="center"))
-            button.clicked.connect(lambda _checked=False, idx=section: self.section_requested.emit(idx))
-            target = grid if i < 4 else more
-            index = i if i < 4 else i-4
-            target.addWidget(button, index//2, index%2)
-            self._home_actions[section] = button
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
-        layout.addLayout(grid)
-        more.setColumnStretch(0, 1)
-        more.setColumnStretch(1, 1)
-        layout.addWidget(caption("TODAY AND AUTOMATION"))
-        self._agenda_status = status("Routines not attached yet", "Reminders and routines")
-        self._task_status = status("Task engine not attached yet", "Background task status")
-        layout.addWidget(caption("ALL TOOLS AND SERVICES"))
-        layout.addLayout(more)
+        status_row.addWidget(self._voice_setup)
+        layout.addLayout(status_row)
+
+        self._day_grid = QGridLayout()
+        self._day_grid.setSpacing(10)
+        agenda, agenda_box = self._card("Upcoming schedule", ("Calendar", 6))
+        self._agenda_status = self._plain_label("Routines not attached yet")
+        self._agenda_status.setAccessibleName("Reminders and routines")
+        agenda_box.addWidget(self._agenda_status)
+        self._routine_entries = self._make_entries(agenda_box, self.routine_requested)
+
+        tasks, task_box = self._card("Active work", ("Mission", 2))
+        self._task_status = self._plain_label("Task engine not attached yet")
+        self._task_status.setAccessibleName("Background task status")
+        task_box.addWidget(self._task_status)
+        self._task_entries = self._make_entries(task_box, self.task_requested)
+
+        nearby, nearby_box = self._card("Local awareness", ("Nearby", 12))
+        self._weather_status = self._plain_label("Waiting for permitted cache", 13)
+        self._weather_status.setAccessibleName("Local cached weather")
+        nearby_box.addWidget(self._weather_status)
+        nearby_box.addStretch()
+        rsi, rsi_box = self._card("Self-improvement", ("RSI", 14))
+        self._rsi_status = self._plain_label("Monitor status unavailable", 13)
+        self._rsi_status.setAccessibleName("Improvement monitor status")
+        rsi_box.addWidget(self._rsi_status)
+        rsi_box.addStretch()
+        self._day_cards = (agenda, tasks, nearby, rsi)
+        self._day_columns = 0
+        layout.addLayout(self._day_grid)
+        self._reflow_day(2)
         layout.addStretch(1)
-        scroll.setWidget(page)
         return scroll
+
+    def _make_entries(self, box, signal):
+        rows = []
+        for _ in range(3):
+            b = QPushButton()
+            b.setMinimumHeight(36)
+            b.setMinimumWidth(0)
+            b.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            b.setStyleSheet(btn_css("dim"))
+            b.clicked.connect(lambda _checked=False, btn=b: signal.emit(str(btn.property("entry_id") or "")))
+            b.hide()
+            box.addWidget(b)
+            rows.append(b)
+        box.addStretch(1)
+        return rows
+
+    def _reflow_day(self, columns):
+        if self._day_columns == columns:
+            return
+        self._day_columns = columns
+        # Moving the same cards preserves data, focusable controls and state.
+        for i, card in enumerate(self._day_cards):
+            self._day_grid.removeWidget(card)
+            self._day_grid.addWidget(card, i//columns, i%columns)
+        self._day_grid.setColumnStretch(0, 1)
+        self._day_grid.setColumnStretch(1, 1 if columns == 2 else 0)
+
+    def _make_services(self):
+        scroll, layout = self._scroll_page()
+        groups = (
+            ("Personal", (("Companion",0), ("Voice",1), ("Memory",5), ("Calendar",6), ("Entertainment",8))),
+            ("Work & knowledge", (("Mission",2), ("Computer",3), ("Knowledge",4), ("Research",7))),
+            ("Connected services", (("Social",9), ("Accounts",10), ("Calling",11), ("Nearby",12), ("Tools && MCP",13))),
+            ("Control & recovery", (("RSI",14), ("Security",15), ("Diagnostics",16), ("Backups",17))),
+        )
+        self._home_actions = {}
+        for title, entries in groups:
+            layout.addWidget(self._plain_label(title, 15, True))
+            grid = QGridLayout()
+            grid.setSpacing(7)
+            for i, (name, section) in enumerate(entries):
+                button = self._action(name, section)
+                if section == 14:
+                    button.setAccessibleName("Open recursive self-improvement")
+                button.setToolTip(button.accessibleName())
+                grid.addWidget(button, i//2, i%2)
+                self._home_actions[section] = button
+            grid.setColumnStretch(0, 1)
+            grid.setColumnStretch(1, 1)
+            layout.addLayout(grid)
+        layout.addStretch()
+        return scroll
+
+    @staticmethod
+    def _set_entries(buttons, entries):
+        for i, b in enumerate(buttons):
+            if i >= len(entries):
+                b.hide()
+                b.setProperty("entry_id", "")
+                continue
+            key, label = entries[i]
+            label = str(label)[:150]
+            b.setText(label.replace("&", "&&"))
+            b.setToolTip(label)
+            b.setAccessibleName(label)
+            b.setProperty("entry_id", key)
+            b.setEnabled(bool(key))
+            b.show()
 
     def update_voice(self, state, mic, engine):
         if hasattr(self, "_voice_status"):
@@ -280,28 +418,70 @@ class NativePreviewPane(QWidget):
     def update_day(self, routines, tasks, now):
         if not hasattr(self, "_agenda_status"):
             return
+        import time
+        upcoming = []
         if routines is None:
             agenda = "Routines engine unavailable"
         else:
             enabled = [r for r in routines if r.get("enabled")]
-            upcoming = [r for r in enabled if isinstance(r.get("next_ts"), (int,float))
-                        and math.isfinite(r["next_ts"]) and r["next_ts"] >= now]
+            upcoming = sorted((r for r in enabled if isinstance(r.get("next_ts"), (int,float))
+                        and not isinstance(r["next_ts"], bool) and math.isfinite(r["next_ts"])
+                        and now <= r["next_ts"] <= 253402300799), key=lambda r: r["next_ts"])
             agenda = f"{len(enabled)} enabled routines"
-            if upcoming:
-                import time
-                first = min(upcoming, key=lambda r: r["next_ts"])
-                agenda += "\nNext: " + str(first.get("name") or "Routine")[:100] + " · " + time.strftime("%a %H:%M", time.localtime(first["next_ts"]))
-            else:
+            if not upcoming:
                 agenda += "\nNo upcoming timed routine"
+        active = []
         if tasks is None:
             task_text = "Background task engine unavailable"
         else:
             active = [t for t in tasks if t.get("status") in ("running", "waiting_quota", "queued", "scheduled")]
             task_text = f"{len(active)} active in recent tasks"
-            if active:
-                task_text += "\n" + str(active[0].get("title") or "Task")[:100]
+            if not active:
+                task_text += "\nNo active task in recent work"
         self._agenda_status.setText(agenda)
         self._task_status.setText(task_text)
+        rows = []
+        for r in upcoming[:3]:
+            try:
+                stamp = time.strftime("%a %H:%M", time.localtime(r["next_ts"]))
+            except (ValueError, OverflowError, OSError):
+                continue
+            rows.append((str(r.get("id") or ""), f"{stamp} · {str(r.get('name') or 'Routine')[:100]}"))
+        self._set_entries(self._routine_entries, rows)
+        self._set_entries(self._task_entries, [
+            (str(t.get("id") or ""), f"{str(t.get('status')).replace('_', ' ').title()} · {str(t.get('title') or 'Task')[:100]}")
+            for t in active[:3]])
+
+    def update_context(self, snapshot, *, location_allowed, stopped):
+        if not hasattr(self, "_weather_status"):
+            return
+        weather = snapshot.get("home_weather") if location_allowed and not stopped else None
+        if stopped:
+            weather_text = "Emergency stop active"
+        elif not location_allowed:
+            weather_text = "Location monitoring disabled"
+        elif isinstance(weather, dict) and weather.get("ok"):
+            city = str(weather.get("city") or "Configured city")[:80]
+            temp = weather.get("temp_c")
+            rain = weather.get("rain_prob_pct")
+            weather_text = f"{city} · cached weather"
+            if type(temp) in (int, float) and math.isfinite(temp):
+                weather_text += f"\n{temp:.1f} °C"
+            if type(rain) in (int, float) and math.isfinite(rain) and 0 <= rain <= 100:
+                weather_text += f" · Daily rain chance {rain:.0f}%"
+        else:
+            weather_text = "No recent permitted weather reading"
+        self._weather_status.setText(weather_text)
+        monitor = snapshot.get("home_rsi")
+        if stopped:
+            rsi_text = "Emergency stop active"
+        elif not isinstance(monitor, dict):
+            rsi_text = "Monitor status unavailable"
+        elif monitor.get("running") is True:
+            rsi_text = "Monitor paused" if monitor.get("paused") is True else "Monitor running"
+        else:
+            rsi_text = "Monitor stopped"
+        self._rsi_status.setText(rsi_text + "\nEvaluation and review controls")
 
     def open_radar(self):
         from gui.native_radar import NativeRadarDialog
@@ -389,4 +569,6 @@ class NativePreviewPane(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if hasattr(self, "_day_cards"):
+            self._reflow_day(2 if self.width() >= 540 else 1)
         self._scale_frame()

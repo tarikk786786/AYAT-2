@@ -1004,7 +1004,7 @@ class HudCanvas(QWidget):
             density = max(24, int(density * max(.25, LOOK.get("particle_density", 70)/70)))
             phase = self._mphase * (.4 + LOOK.get("anim_speed", 65)/65)
             amp = 0. if self.muted and not self.speaking else min(1., self._amp_disp * (LOOK.get("audio_sensitivity",70)/70))
-            paint_sphere(p, self.width(), self.height(), phase, amp, state, density)
+            paint_sphere(p, self.width(), self.height(), phase, amp, state, density, getattr(self, "_ro", None))
             p.end()
             return
         W, H, cx, sy, band_t, band_h = self._band()

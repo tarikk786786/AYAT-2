@@ -94,6 +94,8 @@ class _SysMetrics:
         self.processes = -1
         self.animation_fps = 12
         self.ayat_rss_mib = None
+        self._home_weather = None
+        self._home_rsi = None
         self._lock = threading.Lock()
         self._last_net = psutil.net_io_counters()
         self._last_net_t = time.time()
@@ -173,7 +175,23 @@ class _SysMetrics:
             gpu = self.gpu
             tmp = self.tmp
 
+        # Read existing local cache/state in the existing worker only. No new
+        # scheduler, location lookup, API call, or controller instance.
+        weather, monitor = None, None
+        try:
+            from core.nearby_alerts import get_recent_city_weather
+            weather = get_recent_city_weather()
+        except Exception:
+            pass
+        try:
+            from core.improvement_controller import IMPROVEMENT_CONTROLLER
+            status = IMPROVEMENT_CONTROLLER.status()
+            monitor = {"running": status.get("running") is True, "paused": status.get("paused") is True}
+        except Exception:
+            pass
         with self._lock:
+            self._home_weather = weather
+            self._home_rsi = monitor
             self.cpu = cpu
             self.mem = mem
             self.net = net
@@ -272,6 +290,8 @@ class _SysMetrics:
                 "disk": self.disk, "uptime": self.uptime,
                 "processes": self.processes, "animation_fps": self.animation_fps,
                 "ayat_rss_mib": self.ayat_rss_mib,
+                "home_weather": dict(self._home_weather) if isinstance(self._home_weather, dict) else None,
+                "home_rsi": dict(self._home_rsi) if isinstance(self._home_rsi, dict) else None,
             }
 
 

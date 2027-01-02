@@ -371,18 +371,20 @@ class MainWindow(QMainWindow):
             QSplitter::handle {{ background: transparent; }}
             QSplitter::handle:hover {{ background: {C.PRI_GHO}; }}
         """)
-        self._stage = QSplitter(Qt.Orientation.Horizontal)
+        self._stage = QSplitter(Qt.Orientation.Vertical)
         self._stage.setObjectName("ayatWorkbenchStage")
         self._stage.setHandleWidth(8)
         self._preview_pane = NativePreviewPane(personal_home=True)
         self._preview_pane.section_requested.connect(self._open_home_section)
         self._preview_pane.voice_requested.connect(self._open_audio_devices)
-        self._stage.addWidget(self._preview_pane)
+        self._preview_pane.routine_requested.connect(self._open_routine)
+        self._preview_pane.task_requested.connect(self._open_task)
         self._stage.addWidget(self._hud_cam_stack)
+        self._stage.addWidget(self._preview_pane)
         self._stage.setCollapsible(0, False)
         self._stage.setCollapsible(1, False)
-        self._stage.setStretchFactor(0, 3)
-        self._stage.setStretchFactor(1, 2)
+        self._stage.setStretchFactor(0, 0)
+        self._stage.setStretchFactor(1, 1)
         self._center_split.addWidget(self._stage)
         self._center_split.addWidget(self._content_panel)
         self._center_split.addWidget(self._quiz_panel)
@@ -390,11 +392,12 @@ class MainWindow(QMainWindow):
         self._center_split.setStretchFactor(1, 1)
         self._center_split.setCollapsible(0, False)
         self._center_split.splitterMoved.connect(lambda *_a: self._update_connectors())
-        self._hud_cam_stack.currentChanged.connect(lambda *_a: self._update_connectors())
+        self._hud_cam_stack.currentChanged.connect(lambda *_a: self._fit_companion_strip())
         body.addWidget(self._center_split, stretch=5)
 
         self._right_panel = self._build_right_panel()
         body.addWidget(self._right_panel, stretch=0)
+        self._fit_companion_strip()
 
         root.addLayout(body, stretch=1)
         root.addWidget(self._build_footer())
@@ -1234,6 +1237,10 @@ class MainWindow(QMainWindow):
         if self.isMinimized():
             return
         snap = _metrics.snapshot()
+        if hasattr(self, "_preview_pane"):
+            self._preview_pane.update_context(snap,
+                location_allowed=self._permission_snapshot.get("location_monitoring_enabled") is True,
+                stopped=self._permission_snapshot.get("emergency_stop_active") is True)
 
         cpu, mem = snap["cpu"], snap["mem"]
         rss = snap.get("ayat_rss_mib")
@@ -1425,7 +1432,30 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_stage"):
             # The browser remains accessible at narrow sizes, with a compact sphere.
             self._preview_pane.setVisible(not self._tv_mode)
+            self._fit_companion_strip()
         QTimer.singleShot(0, self._update_connectors)
+
+    def _fit_companion_strip(self):
+        if not hasattr(self, "_stage"):
+            return
+        # Compact state strip; camera/video and TV use the original expandable
+        # surface. No widget or player is recreated during a mode transition.
+        if self._tv_mode:
+            self.hud.setMinimumHeight(150)
+            self._hud_cam_stack.setMinimumHeight(0)
+            self._hud_cam_stack.setMaximumHeight(16777215)
+        elif self._hud_cam_stack.currentIndex() == 0 and self.hud.hud_style == "deck":
+            height = max(105, min(180, round(self.height() * .20)))
+            self.hud.setMinimumHeight(height)
+            self._hud_cam_stack.setMinimumHeight(height)
+            self._hud_cam_stack.setMaximumHeight(height)
+        else:
+            self.hud.setMinimumHeight(150)
+            self._hud_cam_stack.setMinimumHeight(150)
+            self._hud_cam_stack.setMaximumHeight(16777215)
+            available = max(200, self._stage.height())
+            self._stage.setSizes([available//2, available//2])
+        self._update_connectors()
 
     def _refresh_identity_rows(self) -> None:
         """Engine and voice, read from config — on start and whenever they change."""
@@ -2725,6 +2755,7 @@ class MainWindow(QMainWindow):
         from memory.config_manager import save_hud_style
         save_hud_style(style)
         self.hud.hud_style = style
+        self._fit_companion_strip()
         self.hud.update()
         self._refresh_hud_btn()
         QTimer.singleShot(0, self._update_connectors)
@@ -3027,6 +3058,7 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
         self._refresh_hud_btn()
+        self._fit_companion_strip()
         self._log.append_log({"face": "SYS: HUD switched to the animated face.",
                               "core": "SYS: HUD switched to the reactor core."}.get(
                                   want, "SYS: HUD switched to the sphere."))

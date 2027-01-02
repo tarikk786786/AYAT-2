@@ -103,6 +103,11 @@ def run(out: Path) -> dict:
                 for key in ("_input", "_mute_btn", "_interrupt_btn"):
                     contained(getattr(win, key), win.centralWidget(), f"{label} {key}")
                 contained(win.hud, win.centralWidget(), f"{label} HUD")
+                contained(win.hud, win._hud_cam_stack, f"{label} HUD stack")
+                for card in win._preview_pane._day_cards:
+                    for button in card.findChildren(QPushButton):
+                        if button.isVisible():
+                            contained(button, card, f"{label} Today {button.text()}")
                 contained(win._preview_pane, win.centralWidget(), f"{label} main browser preview")
                 contained(win._preview_pane._radar_button, win._preview_pane, f"{label} Radar entry")
                 if win._preview_pane._radar_button.height() < 28:
@@ -119,6 +124,20 @@ def run(out: Path) -> dict:
                         f"dashboard-request-{label}-actual-{actual}")
 
             win.resize(1280, 720)
+            # Explicit synthetic data demonstrates real native row rendering;
+            # it must not be interpreted as the owner's live calendar or tasks.
+            win._preview_pane.update_day(
+                [{"id": "demo-routine", "name": "Sample study reminder", "enabled": True,
+                  "next_ts": time.time() + 3600}],
+                [{"id": "demo-task", "title": "Sample research task", "status": "running"}],
+                time.time())
+            pump()
+            capture(win, "dashboard-example-data")
+            win._preview_pane._services_button.click()
+            pump()
+            capture(win, "service-directory")
+            win._preview_pane._services_button.click()
+            win._preview_pane.update_day(None, None, time.time())
             win._rail_tabs.setCurrentIndex(1)
             pump()
             capture(win, "system-and-tasks")
