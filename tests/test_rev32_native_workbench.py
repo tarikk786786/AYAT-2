@@ -72,7 +72,7 @@ class TestRev32NativeWorkbench(unittest.TestCase):
             "gui/look.py": "3f3162e441864635c1aabdc1b68997c3ab4135628f7d3da58b42cba669cea137",
             # Explore entry point and pre-QApplication WebEngine context sharing.
             "ui.py": "9ea61e68072d63dc288964850af379b63a672d47a4a3f9e1b104e093a2d3357b",
-            "gui/workbench.py": "f71f19784aa032d2c96cebfdd1bc97379cde23f4b53c0850fa306ff558f85ccc",
+            "gui/workbench.py": "44d1f032507f814347afce67b83f3f527856fef57e46260d8465593689c413dc",
             "gui/metrics.py": "017b14efc183cc67f72ddd6b49ec8e378b19e949b4be55415fc147db78559310",
         })
         # gui/ayat_hub.py has exactly one additive LIVE WORKBENCH button binding.

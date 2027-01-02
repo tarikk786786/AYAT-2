@@ -39,6 +39,9 @@ class ExtensionPanel(QDialog):
         intro = QLabel("Map and radar requests share the visible area with NASA and RainViewer.")
         intro.setWordWrap(True)
         world.addWidget(intro)
+        native = QPushButton("Open native weather radar (no WebEngine required)")
+        native.clicked.connect(self.native_radar)
+        world.addWidget(native)
         self.world_button = QPushButton("Open Earth")
         self.world_button.clicked.connect(self.earth)
         world.addWidget(self.world_button)
@@ -173,6 +176,12 @@ class ExtensionPanel(QDialog):
         self.run.setEnabled(True)
         if not self.abort.is_set() and not policy.tool_execution_blocked():
             self.out.setPlainText(answer)
+
+    def native_radar(self):
+        from gui.native_radar import NativeRadarDialog
+        dialog = NativeRadarDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def earth(self):
         if not policy.is_permitted("location_monitoring_enabled"):

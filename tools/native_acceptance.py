@@ -104,6 +104,9 @@ def run(out: Path) -> dict:
                     contained(getattr(win, key), win.centralWidget(), f"{label} {key}")
                 contained(win.hud, win.centralWidget(), f"{label} HUD")
                 contained(win._preview_pane, win.centralWidget(), f"{label} main browser preview")
+                contained(win._preview_pane._radar_button, win._preview_pane, f"{label} Radar entry")
+                if win._preview_pane._radar_button.height() < 28:
+                    result["issues"].append(f"{label}: Radar click target too short")
                 if win._preview_pane.width() < 180:
                     result["issues"].append(f"{label}: preview too narrow")
                 if not win._preview_pane.isVisible() or not win.hud.isVisible():
@@ -197,6 +200,27 @@ def run(out: Path) -> dict:
             if win.hud._tmr.isActive():
                 result["issues"].append("Hidden HUD timer still active")
             win.hud.show()
+            # Render the actual native radar without sending any location/request.
+            from gui.native_radar import NativeRadarDialog
+            with patch("core.native_radar.permitted", return_value=False):
+                radar = NativeRadarDialog(win)
+                radar.show()
+                try:
+                    result["radar_layouts"] = []
+                    for width, height in ((660, 430), (820, 580), (1280, 720)):
+                        radar.resize(width, height)
+                        pump()
+                        for widget in (radar.load, radar.clear, radar.map, radar.history,
+                                       radar.echo, radar.coverage):
+                            contained(widget, radar, f"radar {width}x{height} {widget.objectName() or type(widget).__name__}")
+                        if radar.load.isEnabled():
+                            result["issues"].append("Radar may load without permission")
+                        result["radar_layouts"].append({"requested": [width, height],
+                                                       "actual": [radar.width(), radar.height()]})
+                        capture(radar, f"radar-{width}x{height}")
+                finally:
+                    radar.close()
+                    radar.deleteLater()
             result["rss_mib"] = round(proc.memory_info().rss / 2**20, 2)
         finally:
             win.close()

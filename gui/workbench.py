@@ -142,7 +142,19 @@ class NativePreviewPane(QWidget):
         self._status.setWordWrap(True)
         self._status.setFont(px_font(11))
         root.addWidget(self._status)
+        self._radar_button = QPushButton("Weather radar")
+        self._radar_button.setAccessibleName("Open native weather radar")
+        self._radar_button.setStyleSheet(btn_css("primary", align="center"))
+        self._radar_button.setMinimumHeight(30)
+        self._radar_button.clicked.connect(self.open_radar)
+        root.addWidget(self._radar_button)
         self._result.connect(self._finish)
+
+    def open_radar(self):
+        from gui.native_radar import NativeRadarDialog
+        dialog = NativeRadarDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def open_extensions(self):
         from gui.extension_panel import ExtensionPanel
