@@ -268,6 +268,39 @@ def run(out: Path) -> dict:
                     result["issues"].append(f"{name}: wrong section mapping")
                 result["workspaces"].append({"name": name, "sections": visible})
                 capture(win, f"workspace-{name.lower()}")
+            # Test every direct route in the actual desktop shell; screenshots
+            # carry only local fixture data, never authenticated service state.
+            win.resize(1560, 960)
+            pump()
+            direct_hub = win._hub()
+            result["direct_sections"] = []
+            for idx in range(18):
+                btn = win._desktop_nav[idx]
+                win._nav_rail.ensureWidgetVisible(btn)
+                pump(.01)
+                btn.click()
+                pump(.01)
+                if win._main_pages.currentWidget() is not direct_hub or direct_hub._stack.currentIndex() != idx:
+                    result["issues"].append(f"Desktop section {idx} selected wrong page")
+                elif idx not in direct_hub._failed_tabs:
+                    result["direct_sections"].append(idx)
+                contained(direct_hub, win.centralWidget(), f"Desktop section {idx}")
+                capture(win, f"desktop-section-{idx:02}")
+            direct_hub._close()
+            win._apply_state("NO ENGINE")
+            win.on_text_command = lambda _text: None
+            win._refresh_status_strip()
+            pump()
+            capture(win, "dashboard-no-engine")
+            win._permission_snapshot = {**DEFAULT_PERMISSIONS, "emergency_stop_active": True}
+            win._refresh_status_strip()
+            capture(win, "dashboard-emergency-stop")
+            if win._send_button.isEnabled() or win._command_recovery_target != "security":
+                result["issues"].append("Stopped dashboard did not block send or route to Security")
+            win._refresh_permissions()
+            win._apply_state("LISTENING")
+            win.resize(1280,720)
+            pump()
             # Explicitly capture the account and tool screens, not merely the
             # first section in Connections. No provider requests are made.
             win._open_workspace("Connections")
@@ -313,7 +346,7 @@ def run(out: Path) -> dict:
             pump()
             hub = win._ayat_hub_overlay
             hub.select_workspace(None)
-            hub.show()
+            win._show_hub_page(hub)
             pump()
             rss_before = proc.memory_info().rss
             start = time.perf_counter()

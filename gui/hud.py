@@ -1060,11 +1060,11 @@ class HudCanvas(QWidget):
         from gui.look import LOOK
         if self.hud_style == "deck":
             from gui.workbench import paint_sphere
-            state = "MUTED" if self.muted else ("SPEAKING" if self.speaking else self.state)
+            state = self.state if self.state in ("STOPPED", "STOPPING", "NO ENGINE", "MIC BLOCKED", "CONNECTING", "RECONNECTING") else ("SPEAKING" if self.speaking else "MUTED" if self.muted else self.state)
             density = {"low_power": 72, "balanced": 216, "quality": 320}.get(LOOK.get("perf_mode"), 216)
             density = max(24, int(density * max(.25, LOOK.get("particle_density", 70)/70)))
             phase = self._mphase * (.4 + LOOK.get("anim_speed", 65)/65)
-            amp = 0. if (self.muted and not self.speaking) or state in ("STOPPED", "MIC BLOCKED") else min(1., self._amp_disp * (LOOK.get("audio_sensitivity",70)/70))
+            amp = 0. if (self.muted and not self.speaking) or state in ("STOPPED", "STOPPING", "NO ENGINE", "MIC BLOCKED", "CONNECTING", "RECONNECTING") else min(1., self._amp_disp * (LOOK.get("audio_sensitivity",70)/70))
             paint_sphere(p, self.width(), self.height(), phase, amp, state, density,
                          getattr(self, "_ro", None), history=self._deck_levels,
                          longitude=self._globe_lon, latitude=self._globe_lat)

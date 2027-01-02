@@ -244,7 +244,7 @@ def test_global_search_and_stop_are_real_routes(app):
                     break
                 QTest.qWait(10)
             assert not win._stop_pending
-            assert win._global_stop_btn.text()=="Stopped"
+            assert win._global_stop_btn.text()=="Review stop"
             with patch.object(win, "_open_home_section") as open_section:
                 win._global_stop_btn.click()
                 open_section.assert_called_once_with(15)

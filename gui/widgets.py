@@ -121,8 +121,9 @@ class LogWidget(QTextEdit):
     # The short all-caps prefixes the app itself writes, shown as the label.
     _TAGS = {"sys": "SYS", "err": "ERR", "file": "FILE", "quiz": "QUIZ"}
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, chat_only=False):
         super().__init__(parent)
+        self._chat_only = chat_only
         self.setReadOnly(True)
         # Cap scrollback so an hours-long session can't grow the document
         # without bound. Each line is two blocks now (label, then words), so
@@ -152,6 +153,8 @@ class LogWidget(QTextEdit):
         self._sig.emit(text)
 
     def _enqueue(self, text: str):
+        if self._chat_only and self._split(text)[0] not in ("you", "ai"):
+            return
         if len(self._queue) >= 256:
             self._queue.popleft()
             self._dropped += 1
@@ -165,7 +168,10 @@ class LogWidget(QTextEdit):
         tl = text.lower()
         if tl.startswith("you:"):
             return "you", "YOU", rest.strip()
-        if sep and (tl.startswith(f"{self._ai_name_lc}:") or tl.startswith("jarvis:")):
+        # MultiBrain fallback labels identify the actual serving provider.
+        ai_head = head.strip().casefold()
+        if sep and (ai_head == self._ai_name_lc or ai_head == "jarvis" or
+                    (ai_head.startswith(self._ai_name_lc + " (") and ai_head.endswith(")"))):
             return "ai", head.strip().upper(), rest.strip()
         key = head.strip().lower()
         if sep and key in self._TAGS:
@@ -1253,7 +1259,8 @@ class StateChip(QWidget):
     """What the assistant is doing, in the middle of the header."""
 
     _COLOURS = {"LISTENING": "GREEN", "SPEAKING": "ACC", "THINKING": "ACC2",
-                "PROCESSING": "ACC2", "MUTED": "MUTED_C", "STOPPED": "MUTED_C", "MIC BLOCKED": "MUTED_C"}
+                "PROCESSING": "ACC2", "MUTED": "MUTED_C", "STOPPED": "MUTED_C", "MIC BLOCKED": "MUTED_C",
+                "STOPPING": "MUTED_C", "NO ENGINE": "MUTED_C", "CONNECTING": "ACC2", "RECONNECTING": "ACC2"}
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1381,7 +1388,7 @@ class CommandFrame(QWidget):
         focus = fw is not None and self.isAncestorOf(fw)
         p.setBrush(QBrush(blend(C.PRI, 0.10 if focus else 0.06)))
         p.setPen(QPen(blend(C.PRI, 0.95 if focus else 0.5), 1))
-        p.drawPolygon(chamfer(QRectF(0.5, 0.5, W - 1, H - 1), 8))
+        p.drawRoundedRect(QRectF(0.5, 0.5, W - 1, H - 1), 8, 8)
         p.end()
 
 

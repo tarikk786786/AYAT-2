@@ -76,7 +76,7 @@ def sphere_points(count, phase, amplitude):
 
 def overview_columns(width: int) -> int:
     """Two compact cards only when both can have usable space."""
-    return 2 if width >= 450 else 1
+    return 4 if width >= 1080 else 2 if width >= 450 else 1
 
 
 def companion_strip_height(height: int) -> int:
@@ -87,7 +87,8 @@ def companion_strip_height(height: int) -> int:
 def companion_strip_limits(width: int, height: int) -> tuple[int, int]:
     """Default and owner-resizable maximum; preserve compact workbench space."""
     minimum = companion_strip_height(height)
+    # Keep useful Home cards visible without preventing owner resizing.
     if height >= 850 and width >= 1200:
-        minimum = min(420, round(height * .34))
+        minimum = min(310, round(height * .27))
     maximum = max(minimum, min(620, round(height * .47))) if width >= 980 and height >= 700 else minimum
     return minimum, maximum

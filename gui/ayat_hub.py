@@ -95,7 +95,7 @@ class AyatControlCenter(QWidget):
         root.setSpacing(8)
 
         hdr = QHBoxLayout()
-        title = QLabel("AYAT CONTROL CENTER")
+        title = QLabel("Control centre")
         title.setFont(hud_font(12, QFont.Weight.Bold))
         title.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         title.setWordWrap(True)
@@ -103,12 +103,12 @@ class AyatControlCenter(QWidget):
         self._developer_toggle = QCheckBox("Diagnostics format")
         self._developer_toggle.toggled.connect(self._set_developer_mode)
         hdr.addWidget(self._developer_toggle)
-        hdr.addWidget(self._btn("✕  CLOSE", self._close))
+        hdr.addWidget(self._btn("Return to Home", self._close))
         root.addLayout(hdr)
 
         body = QSplitter(Qt.Orientation.Horizontal)
         body.setChildrenCollapsible(False)
-        nav_panel = QWidget()
+        nav_panel = self._nav_panel = QWidget()
         nav_layout = QVBoxLayout(nav_panel)
         nav_layout.setContentsMargins(0, 0, 0, 0)
         nav_layout.setSpacing(6)
@@ -118,7 +118,7 @@ class AyatControlCenter(QWidget):
         for name, _ids in WORKSPACES:
             self._workspace_select.addItem(name, name)
         self._workspace_select.setStyleSheet(
-            f"QComboBox {{ color: {C.WHITE}; background: #081922; padding: 6px; border: 1px solid {C.BORDER}; }}")
+            f"QComboBox {{ color: {C.WHITE}; background: {C.PANEL2}; padding: 6px; border: 1px solid {C.BORDER}; }}")
         nav_layout.addWidget(self._workspace_select)
         nav_layout.addWidget(self._section_search)
         self._nav = QListWidget()
@@ -127,7 +127,7 @@ class AyatControlCenter(QWidget):
         self._nav.setWordWrap(True)
         self._nav.setFont(hud_font(9))
         self._nav.setStyleSheet(
-            f"QListWidget {{ background: #000b10; color: {C.TEXT_MED}; border: 1px solid {C.BORDER}; outline: none; }}"
+            f"QListWidget {{ background: {C.DARK}; color: {C.TEXT_MED}; border: 1px solid {C.BORDER}; outline: none; }}"
             f"QListWidget::item {{ padding: 6px 8px; }}"
             f"QListWidget::item:selected {{ background: {C.PRI_DIM}; color: {C.WHITE}; font-weight: bold; }}"
         )
@@ -361,11 +361,11 @@ class AyatControlCenter(QWidget):
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidget(w)
         l = QVBoxLayout(w)
-        l.setContentsMargins(4, 2, 4, 2)
-        l.setSpacing(6)
+        l.setContentsMargins(14, 12, 14, 12)
+        l.setSpacing(10)
         lbl = QLabel(heading)
         lbl.setWordWrap(True)
-        lbl.setFont(hud_font(11, QFont.Weight.Bold))
+        lbl.setFont(hud_font(15, QFont.Weight.DemiBold))
         lbl.setStyleSheet(f"color: {C.WHITE}; background: transparent;")
         l.addWidget(lbl)
         sep = QFrame()
@@ -378,21 +378,22 @@ class AyatControlCenter(QWidget):
         o = QTextEdit()
         o.setReadOnly(True)
         o.setMinimumHeight(h)
-        o.setFont(mono_font(9))
-        o.setStyleSheet(f"QTextEdit {{ background: #00090e; color: {C.TEXT}; border: 1px solid {C.BORDER}; padding: 5px; }}" + scroll_css())
+        o.setFont(mono_font(9) if self._dev_mode else hud_font(10))
+        o.setStyleSheet(f"QTextEdit {{ background: {C.DARK}; color: {C.TEXT}; border: 1px solid {C.BORDER}; padding: 5px; }}" + scroll_css())
         return o
 
     def _inp(self, ph: str = "") -> QLineEdit:
         i = QLineEdit()
         i.setPlaceholderText(ph)
         i.setFont(hud_font(9))
-        i.setFixedHeight(28)
-        i.setStyleSheet(f"QLineEdit {{ background: #000d12; color: {C.TEXT}; border: 1px solid {C.BORDER}; padding: 3px 7px; }}")
+        i.setMinimumHeight(34)
+        i.setStyleSheet(f"QLineEdit {{ background: {C.PANEL2}; color: {C.TEXT}; border: 1px solid {C.BORDER}; padding: 3px 7px; }}")
         return i
 
     def _btn(self, txt: str, cb) -> QPushButton:
         b = QPushButton(txt)
-        b.setMinimumHeight(30)
+        b.setMinimumHeight(34)
+        b.setAccessibleName(txt)
         b.setToolTip(txt)
         b.setStyleSheet(btn_css())
         def invoke(_checked=False):
@@ -1189,16 +1190,31 @@ class AyatControlCenter(QWidget):
             # 16. Security & Permissions
             p, l = self._page("Security, Permissions & Brain Integrity")
             from core.security_hub import DEFAULT_PERMISSIONS, get_permissions, reset_emergency_stop, set_permission, trigger_emergency_stop
-            perm_box = QComboBox(); perm_box.addItems(list(DEFAULT_PERMISSIONS.keys()))
+            perm_box = QComboBox()
+            perm_box.addItems([key for key in DEFAULT_PERMISSIONS if key != "emergency_stop_active"])
+            stop_status = QLabel()
+            stop_status.setWordWrap(True)
+            stop_status.setTextFormat(Qt.TextFormat.PlainText)
+            l.addWidget(stop_status)
             o16 = self._out()
             def _s_ref():
+                perms = get_permissions()
+                active = perms.get("emergency_stop_active")
+                stop_status.setText("Emergency stop active: commands and new actions are blocked." if active is True else
+                    "Emergency stop inactive. Individual permissions and approvals still apply." if active is False else
+                    "Emergency stop status unknown. Treat operations as blocked.")
                 self._run_async(o16, lambda: {"permissions": get_permissions(), "brain": __import__("core.security_hub", fromlist=["x"]).verify_brain_integrity()}, "Verifying permissions & brain SHA-256 hashes...")
+            def _reset_stop():
+                if self._confirm("Reset emergency stop?", "This allows new operations subject to individual permissions and approvals. Stopped monitors and tasks may need an explicit restart."):
+                    reset_emergency_stop()
+                    _s_ref()
             l.addLayout(self._row(
                 perm_box,
                 self._btn("ENABLE", lambda: (set_permission(perm_box.currentText(), True), _s_ref())),
                 self._btn("DISABLE", lambda: (set_permission(perm_box.currentText(), False), _s_ref())),
                 self._btn("EMERGENCY STOP", lambda: (trigger_emergency_stop("UI"), _s_ref())),
-                self._btn("RESET", lambda: (reset_emergency_stop(), _s_ref())),
+                self._btn("RESET STOP", _reset_stop),
+                self._btn("REFRESH SECURITY", _s_ref),
             ))
             l.addWidget(o16, 1); self._tab_loaders[15] = _s_ref
 

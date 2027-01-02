@@ -68,7 +68,7 @@ def paint_sphere(p: QPainter, width: int, height: int, phase: float,
     p.setBrush(QBrush(shading))
     p.drawEllipse(QPointF(cx, cy), radius*.93, radius*.93)
     col = C.PRI
-    if state in ("STOPPED", "MIC BLOCKED", "MUTED"):
+    if state in ("STOPPED", "STOPPING", "MIC BLOCKED", "MUTED", "NO ENGINE"):
         col = C.MUTED_C
     elif state == "LISTENING":
         col = C.GREEN
@@ -100,9 +100,9 @@ def paint_sphere(p: QPainter, width: int, height: int, phase: float,
     p.restore()
     # Latitude rings provide a readable 3D structure without a WebGL context.
     p.setPen(QPen(with_alpha(col, .19 + .12 * amplitude), 0.8))
-    for latitude in (-0.55, 0., 0.55):
-        half = radius * math.sqrt(1 - latitude*latitude)
-        p.drawEllipse(QPointF(cx, cy + latitude*radius*.80), half, half*.21)
+    for ring_lat in (-0.55, 0., 0.55):
+        half = radius * math.sqrt(1 - ring_lat*ring_lat)
+        p.drawEllipse(QPointF(cx, cy + ring_lat*radius*.80), half, half*.21)
     # The outer segmented ring is a measured amplitude instrument.
     # Dark segments are scale marks, active segments represent audio only.
     level = max(0., min(1., amplitude))
@@ -135,42 +135,66 @@ def paint_sphere(p: QPainter, width: int, height: int, phase: float,
             p.drawEllipse(QPointF(cx+x*radius*scale, cy+y*radius*scale), size, size)
     if strip:
         left = min(width-104., cx+radius*1.18+22)
-        room = max(1, width-left-16)
+        room = max(1, width-left-20)
+        spacious = height >= 210 and room >= 280
+        top = 25 if spacious else 10
         p.setPen(QPen(qcol(C.TEXT_DIM)))
         p.setFont(px_font(11, spacing=.4))
-        p.drawText(QRectF(left, 10, room, 17), Qt.AlignmentFlag.AlignVCenter, "EARTH · STATIC IMAGERY" if globe_ok else "INTELLIGENCE CORE")
-        p.setFont(px_font(30 if height >= 150 else 23 if height >= 120 else 18, QFont.Weight.DemiBold))
+        p.drawText(QRectF(left, top, room, 18), Qt.AlignmentFlag.AlignVCenter,
+                   "EARTH · OFFLINE IMAGERY" if globe_ok else "INTELLIGENCE CORE")
+        p.setFont(px_font(36 if spacious else 28 if height >= 150 else 23 if height >= 120 else 18, QFont.Weight.DemiBold))
         p.setPen(QPen(qcol(C.WHITE)))
-        p.drawText(QRectF(left, 26, room, 34), Qt.AlignmentFlag.AlignVCenter,
+        p.drawText(QRectF(left, top+22, room, 44 if spacious else 32), Qt.AlignmentFlag.AlignVCenter,
                    p.fontMetrics().elidedText(state.title(), Qt.TextElideMode.ElideRight, int(room)))
-        p.setFont(px_font(11))
+        level_top = top + (73 if spacious else 52)
+        p.setFont(px_font(12 if spacious else 11))
         p.setPen(QPen(qcol(C.TEXT_DIM)))
-        p.drawText(QRectF(left, 62, room, 15), Qt.AlignmentFlag.AlignVCenter, f"Audio level history · {max(0., min(1., amplitude))*100:.0f}%")
-        # Display the actual sampled envelope, not a generated waveform.
-        bar_w = min(room, 280.)
+        p.drawText(QRectF(left, level_top, room, 16), Qt.AlignmentFlag.AlignVCenter,
+                   f"Measured audio level · {max(0., min(1., amplitude))*100:.0f}%")
+        # Actual envelope samples, expanded on large displays. Silence is
+        # a flat trace, not artificial sound activity.
+        bar_w = min(room, 560. if spacious else 350.)
         samples = tuple(history)[-32:] or (amplitude,)
         samples = (0.,)*(32-len(samples)) + samples
         step = bar_w / 32
-        baseline = 89 if height < 140 else min(height-51, 113)
-        peak_h = max(8, baseline-78)
+        baseline = level_top + (min(65, max(24, height-190)) if spacious else 27)
+        peak_h = max(8, baseline-level_top-18)
+        p.setPen(QPen(with_alpha(C.BORDER_B, .55), 1))
+        p.drawLine(QPointF(left, baseline), QPointF(left+bar_w, baseline))
         p.setPen(Qt.PenStyle.NoPen)
         for i, value in enumerate(samples):
-            level = max(0., min(1., value))
-            h = max(1., level*peak_h)
-            p.setBrush(QBrush(with_alpha(col, .40+.60*level)))
-            p.drawRoundedRect(QRectF(left+(32-len(samples)+i)*step, baseline-h, max(1.,step-2), h), 1, 1)
-        if globe_ok and height >= 150:
-            p.setPen(QPen(qcol(C.TEXT_DIM)))
-            p.setFont(px_font(10))
-            p.drawText(QRectF(left, height-46, room, 16), Qt.AlignmentFlag.AlignVCenter,
-                       p.fontMetrics().elidedText("Drag Earth · double-click to rotate", Qt.TextElideMode.ElideRight, int(room)))
-        if readouts and height >= 109:
+            measured = max(0., min(1., value))
+            h = max(1., measured*peak_h)
+            p.setBrush(QBrush(with_alpha(col, .35+.65*measured)))
+            p.drawRoundedRect(QRectF(left+i*step, baseline-h, max(1.,step-3), h), 1, 1)
+        if readouts and spacious:
+            cpu, mem, net = readouts
+            values = (("CPU", f"{cpu:.0f}%"), ("System RAM", f"{mem:.0f}%"), ("Network", str(net)))
+            tile_w = min(170., (room-16)/3)
+            tile_y = height-67
+            for i, (caption, value) in enumerate(values):
+                x = left+i*(tile_w+8)
+                p.setPen(QPen(qcol(C.BORDER), 1))
+                p.setBrush(QBrush(qcol(C.PANEL)))
+                p.drawRoundedRect(QRectF(x,tile_y,tile_w,48), 7,7)
+                p.setPen(QPen(qcol(C.TEXT_DIM))); p.setFont(px_font(10))
+                p.drawText(QRectF(x+9,tile_y+4,tile_w-18,14), Qt.AlignmentFlag.AlignLeft, caption)
+                p.setPen(QPen(qcol(C.WHITE))); p.setFont(px_font(16,QFont.Weight.DemiBold))
+                p.drawText(QRectF(x+9,tile_y+19,tile_w-18,23), Qt.AlignmentFlag.AlignLeft,
+                           p.fontMetrics().elidedText(value, Qt.TextElideMode.ElideRight, int(tile_w-18)))
+        elif readouts and height >= 109:
             cpu, mem, net = readouts
             p.setFont(px_font(10))
             p.setPen(QPen(qcol(C.TEXT_DIM)))
             line = f"CPU {cpu:.0f}%  ·  RAM {mem:.0f}%  ·  NET {net}"
             p.drawText(QRectF(left, height-24, room, 16), Qt.AlignmentFlag.AlignVCenter,
                        p.fontMetrics().elidedText(line, Qt.TextElideMode.ElideRight, int(room)))
+        if globe_ok and height >= 150 and (not spacious or height >= 250):
+            p.setPen(QPen(qcol(C.TEXT_DIM)))
+            p.setFont(px_font(10))
+            y = height-88 if spacious else height-46
+            p.drawText(QRectF(left, y, room, 16), Qt.AlignmentFlag.AlignVCenter,
+                       p.fontMetrics().elidedText("Drag to inspect Earth · double-click to reset rotation", Qt.TextElideMode.ElideRight, int(room)))
         return
     p.setPen(QPen(qcol(C.TEXT_DIM), 1))
     p.setFont(px_font(11, spacing=.2))
@@ -199,6 +223,7 @@ class NativePreviewPane(QWidget):
     DUAL_MIN_WIDTH = 820
     section_requested = pyqtSignal(int)
     voice_requested = pyqtSignal()
+    provider_requested = pyqtSignal()
     camera_requested = pyqtSignal()
     routine_requested = pyqtSignal(str)
     task_requested = pyqtSignal(str)
@@ -225,10 +250,11 @@ class NativePreviewPane(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(9, 7, 9, 7)
         root.setSpacing(5)
-        self._title = QLabel("Overview" if personal_home else "Browser preview")
+        self._title = QLabel("Today" if personal_home else "Browser preview")
         self._title.setFont(px_font(19, QFont.Weight.DemiBold))
         header = QHBoxLayout()
         header.setSpacing(5)
+        self._title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         header.addWidget(self._title, 1)
         if personal_home:
             self._view_button = QPushButton("Browser")
@@ -347,7 +373,7 @@ class NativePreviewPane(QWidget):
         if index not in (3, 4) and self._radar_panel is not None:
             self._radar_panel.deactivate_embedded()
         self._pages.setCurrentIndex(index)
-        self._title.setText(("Overview", "Browser", "Services", "Radar", "Dual workbench")[index])
+        self._title.setText(("Today", "Browser", "Services", "Weather radar", "Dual workbench")[index])
         self._view_button.setText("Home" if index == 1 else "Browser")
         self._services_button.setText("Home" if index == 2 else "Services")
         self._radar_button.setText("Home" if index == 3 else "Radar")
@@ -489,6 +515,12 @@ class NativePreviewPane(QWidget):
         self._voice_setup.setStyleSheet(btn_css("primary", align="center"))
         self._voice_setup.clicked.connect(self.voice_requested.emit)
         status_row.addWidget(self._voice_setup)
+        self._provider_setup = QPushButton("Engine")
+        self._provider_setup.setMinimumHeight(28)
+        self._provider_setup.setStyleSheet(btn_css("dim", align="center"))
+        self._provider_setup.setAccessibleName("Configure permitted conversation engine")
+        self._provider_setup.clicked.connect(self.provider_requested.emit)
+        status_row.addWidget(self._provider_setup)
         layout.addLayout(status_row)
 
         from gui.telemetry_strip import TelemetryStrip
@@ -505,7 +537,6 @@ class NativePreviewPane(QWidget):
         range_row.addWidget(self._telemetry_range)
         telemetry_box.addLayout(range_row)
         telemetry_box.addWidget(self._telemetry)
-        layout.addWidget(telemetry)
 
         overview, overview_box = self._card("System & privacy", ("Security", 15))
         self._system_summary = self._plain_label("System telemetry awaiting sample", 12)
@@ -555,6 +586,7 @@ class NativePreviewPane(QWidget):
         layout.addLayout(self._day_grid)
         self._reflow_day(2)
         layout.addWidget(overview)
+        layout.addWidget(telemetry)
         layout.addStretch(1)
         return scroll
 
@@ -581,8 +613,8 @@ class NativePreviewPane(QWidget):
         for i, card in enumerate(self._day_cards):
             self._day_grid.removeWidget(card)
             self._day_grid.addWidget(card, i//columns, i%columns)
-        self._day_grid.setColumnStretch(0, 1)
-        self._day_grid.setColumnStretch(1, 1 if columns == 2 else 0)
+        for column in range(4):
+            self._day_grid.setColumnStretch(column, 1 if column < columns else 0)
 
     def _make_services(self):
         scroll, layout = self._scroll_page()
@@ -641,7 +673,8 @@ class NativePreviewPane(QWidget):
 
     def update_voice(self, state, mic, engine):
         if hasattr(self, "_voice_status"):
-            self._voice_status.setText(f"{state.title()} · {mic.lower()}  |  Configured engine: {engine}")
+            detail = f"{state.title()} · {mic.lower()}" if state != "STOPPED" else "Emergency stop active"
+            self._voice_status.setText(f"{detail}  |  Configured engine: {engine}")
 
     def update_day(self, routines, tasks, now):
         if not hasattr(self, "_agenda_status"):

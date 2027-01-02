@@ -3357,7 +3357,8 @@ class JarvisLive:
             try:
                 self._ensure_executor()
                 print("[JARVIS] Connecting...")
-                self.ui.set_state("THINKING")
+                if not getattr(self, "_no_engine_said", False):
+                    self.ui.set_state("CONNECTING")
                 # Pick the rung to open the conversation on. A model resting
                 # off a quota limit is skipped; the name is published back to
                 # LIVE_MODEL so plugins follow whatever is actually in use.
@@ -3382,10 +3383,11 @@ class JarvisLive:
                         self.ui.write_log(
                             "SYS: No eligible conversation engine — Gemini billing is not owner-attested "
                             "or no key is configured. Choose a permitted pipeline in ENGINE & PROVIDERS.")
-                    self.ui.set_state("SLEEPING")
+                    self.ui.set_state("NO ENGINE")
                     await asyncio.sleep(5)
                     continue
                 self._no_engine_said = False
+                self.ui.set_state("CONNECTING")
                 config = self._build_config()
 
                 # The conversation itself. `_open_session` gives back a Gemini
@@ -3655,7 +3657,7 @@ class JarvisLive:
                     self._keep_task(asyncio.create_task(self._save_session_summary()))
 
             self.set_speaking(False)
-            self.ui.set_state("SLEEPING")
+            self.ui.set_state("RECONNECTING")
 
             if self._dashboard:
                 await self._dashboard.broadcast({"type": "status", "state": "sleeping"})

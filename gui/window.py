@@ -92,7 +92,8 @@ from PyQt6.QtWidgets import QGridLayout
 
 from gui.style import DISPLAY_CSS, btn_css, hud_font, px_font, scroll_css
 from gui.look import LOOK, AppearanceOverlay, Dock, DockButton, HudRoot, connector
-from gui.workspaces import WORKSPACES, display_state, microphone_status, side_columns
+from gui.workspaces import (WORKSPACES, NAV_GROUPS, command_readiness, display_state,
+                            microphone_status, side_columns)
 from gui.overlays import _framed as _hud_framed
 _hud_framed(AppearanceOverlay)
 from gui.widgets import (AppTiles, ArcLogo, CommandFrame, DataRow, HeaderBar,
@@ -381,6 +382,7 @@ class MainWindow(QMainWindow):
         self._preview_pane = NativePreviewPane(personal_home=True)
         self._preview_pane.section_requested.connect(self._open_home_section)
         self._preview_pane.voice_requested.connect(self._open_audio_devices)
+        self._preview_pane.provider_requested.connect(self._open_providers)
         self._preview_pane.camera_requested.connect(self._toggle_camera_preview)
         self._preview_pane.routine_requested.connect(self._open_routine)
         self._preview_pane.task_requested.connect(self._open_task)
@@ -400,11 +402,18 @@ class MainWindow(QMainWindow):
         self._center_split.setCollapsible(0, False)
         self._center_split.splitterMoved.connect(lambda *_a: self._update_connectors())
         self._hud_cam_stack.currentChanged.connect(lambda *_a: self._fit_companion_strip())
-        body.addWidget(self._center_split, stretch=5)
+        # A real desktop navigation rail on wide screens, with compact grouped
+        # routes in the top bar. All sections reuse one instance of the Hub.
+        self._nav_rail = self._build_navigation_rail()
+        body.addWidget(self._nav_rail)
+        self._main_pages = QStackedWidget()
+        self._main_pages.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+        self._main_pages.addWidget(self._center_split)
+        body.addWidget(self._main_pages, stretch=5)
 
         self._right_panel = self._build_right_panel()
         body.addWidget(self._right_panel, stretch=0)
-        self._fit_companion_strip()
+        self._fit_side_columns()
 
         root.addLayout(body, stretch=1)
         root.addWidget(self._build_footer())
@@ -562,6 +571,7 @@ class MainWindow(QMainWindow):
         if old_page != self._hud_cam_stack.currentIndex():
             self._fit_companion_strip()
         self._preview_pane.update_camera(state, self._camera_allowed())
+        self._refresh_camera_quick()
 
     def start_camera_stream(self) -> None:
         if self._video_on:
@@ -581,6 +591,7 @@ class MainWindow(QMainWindow):
         elif not self._camera_allowed():
             self._open_home_section(15)
         else:
+            self._return_home()
             self.start_camera_stream()
 
     # --- Video in the HUD area ---------------------------------------------
@@ -595,6 +606,7 @@ class MainWindow(QMainWindow):
                            "install.")
             return
         # A video and the live camera cannot share the centre of the HUD.
+        self._return_home()
         self.stop_camera_stream()
         self._video_fallback_url = fallback_url or (
             source if source.startswith(("http://", "https://")) and "googlevideo.com" not in source else ""
@@ -648,6 +660,7 @@ class MainWindow(QMainWindow):
             )
             return
 
+        self._return_home()
         self.stop_camera_stream()            # the camera cannot share the centre
         if self._video_sync:
             self._video_sync.stop()
@@ -1367,6 +1380,7 @@ class MainWindow(QMainWindow):
         self._global_stop_btn.setAccessibleName("Emergency stop all operations")
         self._global_stop_btn.setToolTip("Block new operations and request speech interruption")
         self._global_stop_btn.setStyleSheet(btn_css("off", align="center"))
+        self._global_stop_btn.setMinimumWidth(96)
         self._global_stop_btn.clicked.connect(self._global_stop)
         lay.addWidget(self._global_stop_btn)
         QShortcut(QKeySequence("Ctrl+K"), self, activated=self._find_sections)
@@ -1394,6 +1408,12 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout(bar)
         row.setContentsMargins(10, 2, 10, 2)
         row.setSpacing(5)
+        self._home_btn = QPushButton("Home")
+        self._home_btn.setMinimumHeight(30)
+        self._home_btn.setStyleSheet(btn_css("primary", align="center"))
+        self._home_btn.setAccessibleName("Return to dashboard")
+        self._home_btn.clicked.connect(lambda: self._return_home(reset_preview=True))
+        row.addWidget(self._home_btn)
         for name, _ids in WORKSPACES:
             button = QPushButton(name)
             button.setMinimumHeight(30)
@@ -1419,12 +1439,84 @@ class MainWindow(QMainWindow):
         row.addWidget(self._tv_channels_btn)
         return bar
 
+    def _build_navigation_rail(self):
+        rail = QScrollArea()
+        rail.setObjectName("ayatDesktopNavigation")
+        rail.setFixedWidth(204)
+        rail.setWidgetResizable(True)
+        rail.setFrameShape(QFrame.Shape.NoFrame)
+        rail.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        rail.setStyleSheet(f"QScrollArea {{background:{C.PANEL};border:1px solid {C.BORDER};border-radius:8px;}}" + scroll_css())
+        page = QWidget()
+        page.setStyleSheet(f"background:{C.PANEL};")
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(9, 9, 9, 9)
+        layout.setSpacing(3)
+        self._desktop_nav = {}
+        def entry(label, key, callback):
+            button = QPushButton(label.replace("&", "&&"))
+            button.setMinimumHeight(31)
+            button.setFont(px_font(12, QFont.Weight.Medium))
+            button.setToolTip(label)
+            button.setAccessibleName(label)
+            button.clicked.connect(callback)
+            layout.addWidget(button)
+            self._desktop_nav[key] = button
+        entry("Home dashboard", "home", lambda: self._return_home(reset_preview=True))
+        for title, entries in NAV_GROUPS:
+            group = QLabel(title)
+            group.setFont(px_font(10, QFont.Weight.DemiBold))
+            group.setStyleSheet(f"color:{C.TEXT_DIM};background:transparent;padding:7px 0 2px 3px;")
+            layout.addWidget(group)
+            for name, index in entries:
+                entry(name, index, lambda _checked=False, i=index: self._open_home_section(i))
+        entry("Brain & intelligence", "providers", lambda: self._open_providers())
+        entry("Settings & customization", "settings", lambda: self._open_appearance())
+        layout.addStretch(1)
+        rail.setWidget(page)
+        self._mark_navigation("home")
+        return rail
+
+    def _mark_navigation(self, key):
+        for item, button in self._desktop_nav.items():
+            active = item == key
+            button.setStyleSheet(f"""
+                QPushButton {{background:{C.PRI_GHO if active else C.PANEL};
+                    color:{C.WHITE if active else C.TEXT_MED};padding:0 7px;
+                    border:0;border-left:3px solid {C.PRI if active else C.PANEL};
+                    border-radius:5px;text-align:left;}}
+                QPushButton:hover, QPushButton:focus {{background:{C.PANEL2};color:{C.WHITE};}}
+            """)
+            button.setProperty("currentSection", active)
+
+    def _return_home(self, *, reset_preview=False):
+        if not hasattr(self, "_main_pages"):
+            return
+        self._main_pages.setCurrentWidget(self._center_split)
+        if reset_preview and self._preview_pane._personal_home:
+            self._preview_pane._select_page(0)
+        self._mark_navigation("home")
+        self._fit_side_columns()
+
+    def _show_hub_page(self, hub, *, direct=False):
+        self._close_popups()
+        self._close_setup()
+        self._close_controls()
+        # Direct section navigation does not waste space on a duplicate sidebar.
+        # Group / search navigation retains the original section picker.
+        hub._nav_panel.setVisible(not direct)
+        self._main_pages.setCurrentWidget(hub)
+        hub.show()
+        self._mark_navigation(hub._nav.currentRow())
+        self._fit_side_columns()
+
     def _toggle_tv_mode(self, enabled: bool):
         self._tv_mode = bool(enabled)
         if enabled:
             self._tv_was_fullscreen = self.isFullScreen()
             self._rail_before_tv = self._rail_tabs.currentIndex()
             self._close_popups()
+            self._return_home()
             self.showFullScreen()
         elif not self._tv_was_fullscreen and self.isFullScreen():
             self.showNormal()
@@ -1449,7 +1541,13 @@ class MainWindow(QMainWindow):
         """Side columns grow with the window, within limits, so the centre keeps
         the space a larger window was opened for."""
         left, right, compact = side_columns(self.width(), self.height(), self._tv_mode)
+        if hasattr(self, "_nav_rail"):
+            self._nav_rail.setVisible(self.width() >= 1320 and not self._tv_mode)
         if hasattr(self, "_right_panel"):
+            # Detailed pages get the full body on small windows. The user can
+            # always return Home for conversation; TV retains its command rail.
+            detail = hasattr(self, "_main_pages") and self._main_pages.currentWidget() is not self._center_split
+            self._right_panel.setVisible(self._tv_mode or not detail or self.width() >= 1360)
             self._right_panel.setFixedWidth(right)
         # The network graph is the first thing to give up its space: below this
         # height the gauges and the task list need it more, and the rate itself
@@ -1523,7 +1621,19 @@ class MainWindow(QMainWindow):
                 if self._camera_state in ("opening", "live"):
                     self.stop_camera_stream()
             self._preview_pane.update_camera(self._camera_state, self._camera_allowed())
+            self._refresh_camera_quick()
         self._refresh_status_strip()
+
+    def _refresh_camera_quick(self):
+        if not hasattr(self, "_camera_quick"):
+            return
+        allowed = self._camera_allowed()
+        state = getattr(self, "_camera_state", "off")
+        text = ("Camera · Stop" if state in ("opening", "live") and allowed else
+                "Camera · Off" if allowed else "Camera · Locked")
+        if self._camera_quick.text() != text:
+            self._camera_quick.setText(text)
+        self._camera_quick.setToolTip("Start/stop camera preview" if allowed else "Review camera permission in Security")
 
     def _refresh_status_strip(self) -> None:
         label, colour = microphone_status(self._runtime_state, self._muted, self._permission_snapshot)
@@ -1533,11 +1643,12 @@ class MainWindow(QMainWindow):
                 self._mic_status_lbl.setStyleSheet(f"color: {getattr(C, colour)}; background: transparent;")
         if hasattr(self, "_global_stop_btn"):
             stopped = self._permission_snapshot.get("emergency_stop_active") is True
-            self._global_stop_btn.setText("Stopping…" if self._stop_pending else "Stopped" if stopped else "Stop all")
+            self._global_stop_btn.setText("Stopping…" if self._stop_pending else "Review stop" if stopped else "Stop all")
+            self._global_stop_btn.setAccessibleName("Review and reset emergency stop in Security" if stopped else "Emergency stop all operations")
             self._global_stop_btn.setEnabled(not self._stop_pending)
             self._global_stop_btn.setToolTip("Review stop and reset in Security" if stopped else
                                              "Emergency stop · blocks new operations")
-        state = display_state(self._runtime_state, label)
+        state = "STOPPING" if self._stop_pending else display_state(self._runtime_state, label)
         if hasattr(self, "hud"):
             self.hud.state = state
             self.hud.speaking = state == "SPEAKING"
@@ -1545,6 +1656,17 @@ class MainWindow(QMainWindow):
             self._state_chip.set_state(state)
         if hasattr(self, "_preview_pane"):
             self._preview_pane.update_voice(state, label, getattr(self, "_engine_label", "Unknown"))
+        if hasattr(self, "_command_notice"):
+            allowed, message, recovery = command_readiness(self._runtime_state, self._permission_snapshot,
+                self._stop_pending, callable(self.on_text_command))
+            self._send_button.setEnabled(allowed)
+            self._command_notice.setText(message)
+            self._command_notice.setVisible(bool(message))
+            self._command_recovery_target = recovery
+            self._command_recovery.setVisible(bool(message and recovery))
+            self._command_recovery.setText({"security": "Security", "providers": "Providers", "wake": "Wake controls"}.get(recovery, "Review"))
+            self._command_recovery.setEnabled(not self._stop_pending)
+            self._send_button.setToolTip("Send command [Enter]" if allowed else message)
         if hasattr(self, "_status_strip"):
             self._status_strip.set_items([
                 (label, colour),
@@ -1852,8 +1974,15 @@ class MainWindow(QMainWindow):
         comm = HoloPanel("Conversation", "")
         comm.set_side("right", 6)
         self._comm_panel = comm
-        self._log = LogWidget()
-        self._log.setPlaceholderText("Your conversation appears here.")
+        self._log = LogWidget(chat_only=True)
+        self._log.setPlaceholderText("Start a conversation with AYAT.")
+        self._latest_activity = QLabel("")
+        self._latest_activity.setTextFormat(Qt.TextFormat.PlainText)
+        self._latest_activity.setWordWrap(True)
+        self._latest_activity.setFont(px_font(11))
+        self._latest_activity.setStyleSheet(f"color:{C.TEXT_DIM};background:{C.PANEL2};border-radius:5px;padding:4px;")
+        self._latest_activity.hide()
+        comm.body.addWidget(self._latest_activity)
         comm.body.addWidget(self._log)
         self._rail_tabs = QTabWidget()
         self._rail_tabs.setObjectName("ayatActivityRail")
@@ -1867,7 +1996,7 @@ class MainWindow(QMainWindow):
         monitor.setWidgetResizable(True)
         monitor.setFrameShape(QFrame.Shape.NoFrame)
         monitor.setWidget(self._left_panel)
-        self._rail_tabs.addTab(monitor, "System & tasks")
+        self._rail_tabs.addTab(monitor, "System && tasks")
         # Actual system/activity entries from the same existing log stream.
         # The conversation tab continues to retain its previous full transcript.
         log_panel = HoloPanel("Activity log", "")
@@ -1890,6 +2019,21 @@ class MainWindow(QMainWindow):
         self._file_hint.setWordWrap(True)
 
         cmd.body.addWidget(self._build_input_row())
+        self._command_notice = QLabel("")
+        self._command_notice.setWordWrap(True)
+        self._command_notice.setFont(px_font(11))
+        self._command_notice.setStyleSheet(f"color:{C.TEXT_MED};background:transparent;")
+        self._command_notice.setAccessibleName("Command readiness")
+        self._command_recovery = QPushButton("Review")
+        self._command_recovery.setMinimumHeight(26)
+        self._command_recovery.setStyleSheet(btn_css("dim", align="center"))
+        self._command_recovery.clicked.connect(self._open_command_recovery)
+        self._command_recovery_target = None
+        notice_row = QHBoxLayout()
+        notice_row.setSpacing(6)
+        notice_row.addWidget(self._command_notice, 1)
+        notice_row.addWidget(self._command_recovery)
+        cmd.body.addLayout(notice_row)
 
         row = QHBoxLayout()
         row.setSpacing(8)
@@ -1909,7 +2053,16 @@ class MainWindow(QMainWindow):
         self._speaker_btn.setToolTip("Applies to local conversation audio; not Windows system volume or media playback.")
         self._speaker_btn.setStyleSheet(btn_css("dim", align="center"))
         self._speaker_btn.clicked.connect(self._toggle_speaker)
-        cmd.body.addWidget(self._speaker_btn)
+        audio_row = QHBoxLayout()
+        audio_row.setSpacing(5)
+        audio_row.addWidget(self._speaker_btn, 1)
+        self._camera_quick = QPushButton("Camera")
+        self._camera_quick.setMinimumHeight(30)
+        self._camera_quick.setAccessibleName("Start, stop or review camera preview")
+        self._camera_quick.setStyleSheet(btn_css("dim", align="center"))
+        self._camera_quick.clicked.connect(self._toggle_camera_preview)
+        audio_row.addWidget(self._camera_quick)
+        cmd.body.addLayout(audio_row)
         cmd.body.addWidget(self._drop_zone)
         cmd.body.addWidget(self._file_hint)
         lay.addWidget(cmd)
@@ -1919,6 +2072,12 @@ class MainWindow(QMainWindow):
         tag, _label, _words = self._log._split(text)
         if tag not in ("you", "ai"):
             self._activity_log.append_log(text)
+            # The activity log keeps all system messages; the conversation
+            # remains readable and the most recent actual event stays visible.
+            msg = str(text).replace("\n", " ")
+            self._latest_activity.setText(msg[:144] + ("…" if len(msg) > 144 else ""))
+            self._latest_activity.setToolTip(msg[:1000])
+            self._latest_activity.show()
 
     def _build_quick_drawer(self) -> QWidget:
         """Floating panel under the gear: the things you set once."""
@@ -2014,6 +2173,11 @@ class MainWindow(QMainWindow):
 
     def _quick_call_me_now(self) -> None:
         self._close_controls()
+        self._refresh_permissions()
+        if self._stop_pending or self._permission_snapshot.get("emergency_stop_active") is not False:
+            self._log_sig.emit("SYS: Call blocked. Review emergency stop in Security.")
+            self._open_home_section(15)
+            return
         self._log_sig.emit("SYS: Initiating call to Tarik...")
 
         def work():
@@ -2248,7 +2412,8 @@ class MainWindow(QMainWindow):
         self._input.returnPressed.connect(self._send)
         row.addWidget(self._input, stretch=1)
 
-        send = IconButton("send", 32)
+        send = self._send_button = IconButton("send", 32)
+        send.setAccessibleName("Send command")
         send.setToolTip("Send  [Enter]")
         send.clicked.connect(self._send)
         row.addWidget(send)
@@ -2298,6 +2463,7 @@ class MainWindow(QMainWindow):
         content panel a height of 0 while leaving it "visible", so the next
         search result, review or finished task landed in a panel nobody could
         see."""
+        self._return_home()
         panel.show()
         split = self._center_split
         idx = split.indexOf(panel)
@@ -3433,8 +3599,12 @@ class MainWindow(QMainWindow):
         from gui.ayat_hub import AyatControlCenter
         ov = getattr(self, "_ayat_hub_overlay", None)
         if ov is None:
-            ov = AyatControlCenter(parent=self.centralWidget())
+            ov = AyatControlCenter(parent=self._main_pages)
+            ov.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
             ov.live_tv_requested.connect(self._play_live_tv)
+            ov.closed.connect(self._return_home)
+            ov._nav.currentRowChanged.connect(self._mark_navigation)
+            self._main_pages.addWidget(ov)
             self._ayat_hub_overlay = ov
         return ov
 
@@ -3442,7 +3612,7 @@ class MainWindow(QMainWindow):
         ov = self._hub()
         ov.select_workspace("Companion")
         ov._nav.setCurrentRow(8)
-        self._show_popup(ov, ov._OW, ov._OH)
+        self._show_hub_page(ov)
 
     def _play_live_tv(self, url: str, title: str):
         from core.live_tv import public_stream_url
@@ -3465,13 +3635,13 @@ class MainWindow(QMainWindow):
         ov = self._hub()
         ov.select_workspace(None)
         ov._nav.setCurrentRow(index)
-        self._show_popup(ov, ov._OW, ov._OH)
+        self._show_hub_page(ov, direct=True)
 
     def _find_sections(self):
         """Global search uses the existing searchable control centre."""
         ov = self._hub()
         ov.select_workspace(None)
-        self._show_popup(ov, ov._OW, ov._OH)
+        self._show_hub_page(ov)
         ov._section_search.setFocus(Qt.FocusReason.ShortcutFocusReason)
 
     def _global_stop(self):
@@ -3516,7 +3686,7 @@ class MainWindow(QMainWindow):
     def _open_workspace(self, name: str):
         ov = self._hub()
         ov.select_workspace(name)
-        self._show_popup(ov, ov._OW, ov._OH)
+        self._show_hub_page(ov)
 
     def _open_ayat_hub(self):
         ov = self._hub()
@@ -3524,7 +3694,7 @@ class MainWindow(QMainWindow):
             ov._close()
             return
         ov.select_workspace(None)
-        self._show_popup(ov, ov._OW, ov._OH)
+        self._show_hub_page(ov)
 
     def _toggle_compact_mode(self):
         if self._tv_mode:
@@ -3649,6 +3819,15 @@ class MainWindow(QMainWindow):
         else:
             self._mute_btn.set_look("mic", "MUTE MIC", "PRI")
         self._refresh_status_strip()
+
+    def _open_command_recovery(self):
+        if self._command_recovery_target == "security":
+            self._open_home_section(15)
+        elif self._command_recovery_target == "providers":
+            self._open_providers()
+        elif self._command_recovery_target == "wake":
+            self._ctrl_btn.setChecked(True)
+            self._toggle_controls(True)
 
     def _dispatch_ui_command(self, text):
         """All desktop entry points use fresh central stop state, fail closed."""

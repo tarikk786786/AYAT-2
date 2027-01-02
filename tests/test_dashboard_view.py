@@ -47,7 +47,7 @@ class DashboardViewTests(unittest.TestCase):
 class AdaptiveLayoutTests(unittest.TestCase):
     def test_companion_and_overview_fit(self):
         from core.dashboard_view import companion_strip_height, overview_columns
-        self.assertEqual([overview_columns(w) for w in (180, 449, 450, 820)], [1, 1, 2, 2])
+        self.assertEqual([overview_columns(w) for w in (180, 449, 450, 820, 1080, 1200)], [1, 1, 2, 2, 4, 4])
         self.assertEqual(companion_strip_height(580), 122)
         self.assertEqual(companion_strip_height(720), 180)
         self.assertEqual(companion_strip_height(1080), 270)
@@ -60,5 +60,5 @@ class EarthResizeTests(unittest.TestCase):
         from core.dashboard_view import companion_strip_limits
         self.assertEqual(companion_strip_limits(820, 580), (122, 122))
         self.assertEqual(companion_strip_limits(980, 700), (175, 329))
-        self.assertEqual(companion_strip_limits(1920, 1080), (367, 508))
-        self.assertEqual(companion_strip_limits(3840, 2160), (420, 620))
+        self.assertEqual(companion_strip_limits(1920, 1080), (292, 508))
+        self.assertEqual(companion_strip_limits(3840, 2160), (310, 620))

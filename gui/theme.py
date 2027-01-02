@@ -96,18 +96,18 @@ _RIGHT_W = 340
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
 
-from core.command_theme import OBSIDIAN, PRESETS, SAND_PALETTE
+from core.command_theme import OBSIDIAN, PRESETS, SAND, SAND_PALETTE
 
 class C:
-    BG        = PRESETS[OBSIDIAN]["BG"]
-    PANEL     = PRESETS[OBSIDIAN]["PANEL"]
-    PANEL2    = PRESETS[OBSIDIAN]["PANEL2"]
-    BORDER    = PRESETS[OBSIDIAN]["BORDER"]
-    BORDER_B  = PRESETS[OBSIDIAN]["BORDER_B"]
-    BORDER_A  = PRESETS[OBSIDIAN]["BORDER_A"]
-    PRI       = OBSIDIAN
-    PRI_DIM   = PRESETS[OBSIDIAN]["PRI_DIM"]
-    PRI_GHO   = PRESETS[OBSIDIAN]["PRI_GHO"]
+    BG        = PRESETS[SAND]["BG"]
+    PANEL     = PRESETS[SAND]["PANEL"]
+    PANEL2    = PRESETS[SAND]["PANEL2"]
+    BORDER    = PRESETS[SAND]["BORDER"]
+    BORDER_B  = PRESETS[SAND]["BORDER_B"]
+    BORDER_A  = PRESETS[SAND]["BORDER_A"]
+    PRI       = SAND
+    PRI_DIM   = PRESETS[SAND]["PRI_DIM"]
+    PRI_GHO   = PRESETS[SAND]["PRI_GHO"]
     ACC       = "#e2c69c"
     ACC2      = "#e8c38d"
     AMB       = "#e8b66e"
@@ -115,12 +115,12 @@ class C:
     GREEN_D   = "#65947e"
     RED       = "#e58b83"
     MUTED_C   = "#e58b83"
-    TEXT      = PRESETS[OBSIDIAN]["TEXT"]
-    TEXT_DIM  = PRESETS[OBSIDIAN]["TEXT_DIM"]
-    TEXT_MED  = PRESETS[OBSIDIAN]["TEXT_MED"]
-    WHITE     = PRESETS[OBSIDIAN]["WHITE"]
-    DARK      = PRESETS[OBSIDIAN]["DARK"]
-    BAR_BG    = PRESETS[OBSIDIAN]["BAR_BG"]
+    TEXT      = PRESETS[SAND]["TEXT"]
+    TEXT_DIM  = PRESETS[SAND]["TEXT_DIM"]
+    TEXT_MED  = PRESETS[SAND]["TEXT_MED"]
+    WHITE     = PRESETS[SAND]["WHITE"]
+    DARK      = PRESETS[SAND]["DARK"]
+    BAR_BG    = PRESETS[SAND]["BAR_BG"]
 
 
 # Keys tied to the accent colour — status colours (ACC, GREEN, RED…) stay fixed
@@ -131,7 +131,7 @@ _HUE_LINKED = (
 )
 _PALETTE_DEFAULTS: dict[str, str] = dict(SAND_PALETTE)
 
-DEFAULT_UI_COLOR = OBSIDIAN
+DEFAULT_UI_COLOR = SAND
 
 
 def apply_ui_accent(accent_hex: str) -> bool:

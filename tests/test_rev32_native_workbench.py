@@ -65,17 +65,17 @@ class TestRev32NativeWorkbench(unittest.TestCase):
         baseline.update({
             # Owner-requested bounded Earth/workbench splitter resizing; exact CRLF digest
             # independently computed from the reviewed source, not a wildcard.
-            "gui/window.py": "dbdba903beaec9d0642b05620e9666a12a7351dc8909757462db85d628f7fb9e",
-            "gui/hud.py": "f4dd835a4982a42311d6bfff7daaf4f0c11416f63b3831c2f4670ddf33b6a6e3",
-            "gui/theme.py": "e410cef9dc529f58c4b33f02671a50fb52d50cdc561a919a1824bc0079cf6174",
+            "gui/window.py": "253fb9b6bc23b1575c41f509b7c9672b91a2bca4e21b855abc9135fd23ed291a",
+            "gui/hud.py": "21541b6ac7f87dc2da7a5fba346a2fbe58566268bab1424e2d18b6ffb89ca430",
+            "gui/theme.py": "0d9bbaa3ab171573ec71f9b65806561051a074b7a3a64e0cfc8204384d63c65f",
             "gui/style.py": "101ebcdaba9ff0e44c9e631d78b0250f1a3369c62403685086fe225515bbb846",
-            "gui/widgets.py": "484f05d026f2cc15e28a1c644e93eb369b52b8c242f51b3acf09a8fc9035e3eb",
+            "gui/widgets.py": "8b5f5f3335959da20e0b821c3326a8ea8f674de228523f110e3709f603bbaf77",
             "gui/overlays.py": "d4c256c858949440bf8be990c2ace514e3b813d9e8afbf8724b4dde00562bfbc",
             "gui/look.py": "dd159c1d42afe9e250f075d615f4cb74571420f0817d0a9a134db6028c981eaf",
             # Explore entry point and pre-QApplication WebEngine context sharing.
             "ui.py": "9afdc1b16605b23cc366306dfd3af387134ce48d4cddada5d43dd5622066c619",
-            "gui/workbench.py": "15a695703528574052c07ecb317b3afec158454b850637ccd98cf80a110bdd61",
-            "gui/workspaces.py": "f5270e6e7b94aa1f3219a4550eeb14c08ea2bd23765eb19359b96b4d230bcdc0",
+            "gui/workbench.py": "d0f14cd0c19f8d39954005c249e1339ddd195907120aea372bb11c2b01032807",
+            "gui/workspaces.py": "0ee33e9e2626aa213c74a4e22a16cfe638b6cb07c1067b9bd5a040c77d5b6ebd",
             "gui/metrics.py": "3f8f60ba0f6edd8ad5a6b3f85a9d1ad541b5ff9a2bb9caca48e579a27ffdf551",
         })
         # gui/ayat_hub.py has exactly one additive LIVE WORKBENCH button binding.
