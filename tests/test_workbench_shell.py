@@ -231,3 +231,30 @@ def test_discover_and_live_preview_are_explicit_and_revocable(app):
     finally:
         release.set()
         pane.close()
+
+def test_native_history_controls_and_real_painter(app):
+    import time
+    from gui.telemetry_strip import TelemetryStrip
+    pane = NativePreviewPane(personal_home=True)
+    events = []
+    pane.section_requested.connect(events.append)
+    pane.resize(500, 650)
+    pane.show()
+    try:
+        now = time.monotonic()
+        for i in range(10):
+            stamp = now - 18 + i*2
+            pane._telemetry.ingest({"sample_at": stamp, "cpu": i*8, "mem": 40, "gpu": -1, "disk": 60}, stamp)
+        app.processEvents()
+        assert isinstance(pane._telemetry, TelemetryStrip)
+        assert pane._telemetry.history.latest("cpu") == 72
+        assert "GPU N/A" in pane._telemetry.accessibleDescription()
+        first = pane._telemetry.grab().toImage()
+        pane._telemetry_range.setCurrentIndex(1)
+        app.processEvents()
+        assert pane._telemetry.seconds == 300
+        assert first != pane._telemetry.grab().toImage()
+        next(b for b in pane.findChildren(QPushButton) if b.text() == "Details").click()
+        assert events[-1] == 16
+    finally:
+        pane.close()

@@ -211,7 +211,7 @@ class NativePreviewPane(QWidget):
         self.setStyleSheet(
             f"QWidget#ayatNativePreview {{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {C.PANEL2},stop:1 {C.PANEL});border:1px solid {C.BORDER_B};border-radius:3px;}}"
             f"QLabel {{color:{C.TEXT};background:transparent;}}"
-            f"QLineEdit {{background:{C.BG};color:{C.WHITE};border:1px solid {C.BORDER};border-radius:5px;padding:5px;}}"
+            f"QLineEdit,QComboBox {{background:{C.BG};color:{C.WHITE};border:1px solid {C.BORDER};border-radius:3px;padding:5px;}}"
         )
         self._generation = 0
         self._busy = False
@@ -490,6 +490,22 @@ class NativePreviewPane(QWidget):
         status_row.addWidget(self._voice_setup)
         layout.addLayout(status_row)
 
+        from gui.telemetry_strip import TelemetryStrip
+        telemetry, telemetry_box = self._card("Hardware history", ("Details", 16))
+        self._telemetry = TelemetryStrip()
+        range_row = QHBoxLayout()
+        range_row.addWidget(self._plain_label("Local samples · 0–100%", 10), 1)
+        self._telemetry_range = QComboBox()
+        self._telemetry_range.setAccessibleName("Hardware chart time range")
+        self._telemetry_range.addItem("1 min", 60)
+        self._telemetry_range.addItem("5 min", 300)
+        self._telemetry_range.currentIndexChanged.connect(
+            lambda _: self._telemetry.set_range(self._telemetry_range.currentData()))
+        range_row.addWidget(self._telemetry_range)
+        telemetry_box.addLayout(range_row)
+        telemetry_box.addWidget(self._telemetry)
+        layout.addWidget(telemetry)
+
         overview, overview_box = self._card("System & privacy", ("Security", 15))
         self._system_summary = self._plain_label("System telemetry awaiting sample", 12)
         self._system_summary.setAccessibleName("Hardware telemetry snapshot")
@@ -649,6 +665,7 @@ class NativePreviewPane(QWidget):
         import time
         now = time.monotonic()
         self._system_summary.setText(system_summary(snapshot, now))
+        self._telemetry.ingest(snapshot, now)
         self._privacy_summary.setText(permission_summary(
             {**(permissions or {}), "emergency_stop_active": True} if stopped else (permissions or {})))
         weather = snapshot.get("home_weather") if location_allowed and not stopped else None

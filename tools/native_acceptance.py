@@ -145,6 +145,25 @@ def run(out: Path) -> dict:
                 result["issues"].append("Native Earth texture was not rendered")
             result["native_earth_frames"] = globe_frame.cache_info().currsize
             capture(win, "dashboard-example-data")
+            # Isolate synthetic test samples from the actual system meter.
+            from gui.telemetry_strip import TelemetryStrip
+            chart = TelemetryStrip()
+            chart.resize(480, 98)
+            chart.show()
+            sample_time = time.monotonic()
+            for i in range(30):
+                stamp = sample_time - 58 + i*2
+                chart.ingest({"sample_at": stamp, "cpu": (i*13)%91, "mem": 44+i*.4,
+                              "gpu": -1, "disk": 62}, stamp)
+            pump()
+            if "GPU N/A" not in chart.accessibleDescription():
+                result["issues"].append("Hardware history missing-data rendering")
+            capture(chart, "hardware-history-synthetic-fixture")
+            chart.close()
+            win._preview_pane._telemetry_range.setCurrentIndex(1)
+            if win._preview_pane._telemetry.seconds != 300:
+                result["issues"].append("Hardware history range control unavailable")
+            win._preview_pane._telemetry_range.setCurrentIndex(0)
             # Render both actual native presets. Preview is deliberately
             # non-persistent in this fixture; restore the original afterward.
             from core.command_theme import OBSIDIAN, ATLAS, PRESETS
