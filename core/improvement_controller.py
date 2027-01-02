@@ -157,7 +157,7 @@ class ImprovementController:
             if self._thread is not None and self._thread.is_alive():
                 if self._stop_event.is_set():
                     return {"ok": False, "error": "Previous worker is still stopping"}
-                return {"ok": True, "already_running": True}
+                return {"ok": True, "already_running": True, "paused": self._paused}
             self._stop_event.clear()
             self._paused = False
             self._running = True
@@ -176,6 +176,10 @@ class ImprovementController:
 
     def resume(self) -> dict[str, Any]:
         with self._lock:
+            if is_emergency_stopped():
+                return {"ok": False, "error": "Emergency stop active"}
+            if not self._running or self._stop_event.is_set():
+                return {"ok": False, "error": "Monitor is stopped; start it first"}
             self._paused = False
             audit_event("improvement_controller_resumed", {})
             return {"ok": True, "paused": False}

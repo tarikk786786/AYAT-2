@@ -8,6 +8,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from core.paths import data_dir
 
 BASE_DIR = data_dir()
 HISTORY_FILE = BASE_DIR / "config" / "improvement_history.json"
+_CYCLE_LOCK = threading.Lock()
 
 
 def _load_history() -> list[dict[str, Any]]:
@@ -45,7 +47,16 @@ def get_history() -> list[dict[str, Any]]:
 
 
 def run_ooda_cycle(apply_model_upgrade: bool = True) -> dict[str, Any]:
-    """Run Observe -> Orient -> Decide -> Act safely without touching protected brain files."""
+    """Single-flight evaluation; never overlap an OODA write or discovery request."""
+    if not _CYCLE_LOCK.acquire(blocking=False):
+        return {"ok": False, "skipped": True, "error": "OODA evaluation already running"}
+    try:
+        return _run_ooda_cycle(apply_model_upgrade)
+    finally:
+        _CYCLE_LOCK.release()
+
+
+def _run_ooda_cycle(apply_model_upgrade: bool) -> dict[str, Any]:
     if is_emergency_stopped():
         return {"ok": False, "error": "Emergency stop active"}
     # 1. Observe
@@ -53,10 +64,12 @@ def run_ooda_cycle(apply_model_upgrade: bool = True) -> dict[str, Any]:
     recent_errors = [e for e in read_recent_audit(30) if e.get("status") != "ok"]
 
     # 2. Orient
+    if is_emergency_stopped():
+        return {"ok": False, "error": "Emergency stop active"}
     upstream = check_upstream_updates(force=True)
     pip_audit_avail = importlib.util.find_spec("pip_audit") is not None
     vuln_summary = "pip-audit not installed"
-    if pip_audit_avail:
+    if pip_audit_avail and not is_emergency_stopped():
         try:
             proc = subprocess.run(
                 [sys.executable, "-m", "pip_audit", "--format", "json"],
@@ -73,9 +86,9 @@ def run_ooda_cycle(apply_model_upgrade: bool = True) -> dict[str, Any]:
     backup_info = None
     model_res = None
 
-    if apply_model_upgrade and brain.get("ok") and is_permitted("auto_upgrade_models"):
+    if apply_model_upgrade and brain.get("ok") and not is_emergency_stopped() and is_permitted("auto_upgrade_models"):
         backup_info = create_backup(label="pre-ooda")
-        if backup_info.get("ok") and is_permitted("auto_upgrade_models"):
+        if backup_info.get("ok") and not is_emergency_stopped() and is_permitted("auto_upgrade_models"):
             model_res = discover_and_upgrade_models()
             actions_taken.append(model_res.get("message", "model check"))
         else:

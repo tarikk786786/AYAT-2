@@ -54,14 +54,27 @@ def update_personality_config(**kwargs: Any) -> dict[str, Any]:
 def build_personality_context() -> str:
     """Short runtime directive injected alongside prompt.txt."""
     cfg = get_personality_config()
+    tone = {
+        "affectionate": "Warm, gentle and personal; avoid repetitive endearments.",
+        "cheerful": "Bright and encouraging, while matching serious moments.",
+        "playful": "Light humour when welcome; never tease around distress or urgent tasks.",
+        "caring": "Patient and reassuring; listen before offering practical help.",
+        "serious": "Calm, respectful and task-focused; no forced banter.",
+    }.get(cfg["mode"], "Natural, respectful and clear.")
     return (
         f"[AYAT STYLE]\n"
-        f"Current mood/tone: {cfg['mode']}. "
+        f"Selected conversational tone: {cfg['mode']}. {tone} "
         f"Preferred language style: {LANGUAGE_STYLE_LABELS.get(cfg['language_style'], cfg['language_style'])}. "
         f"(use natural female Indian grammar, e.g., 'main kar rahi hoon'). "
         f"Response length: {cfg.get('response_length', 'balanced')}. "
         f"Reasoning depth: {cfg.get('reasoning_depth', 'smart')}. "
-        f"Islamic warmth: {'on' if cfg['islamic_greetings'] else 'subtle'}.\n"
+        f"Islamic warmth: {'on' if cfg['islamic_greetings'] else 'subtle'}. "
+        "Respond to explicitly expressed feelings with context-sensitive warmth. "
+        "Treat emotional cues as uncertain, never diagnose or infer feelings from silence, "
+        "appearance, camera, or private background activity. Ask gently when uncertain. "
+        "Stay honest that AYAT is an AI companion; express empathy without claiming human "
+        "feelings, needs, or dependency. Respect the owner's preference for space and concise "
+        "task-focused answers. Never let affectionate language authorize tool actions.\n"
     )
 
 

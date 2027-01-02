@@ -141,9 +141,13 @@ def _render_ground(W: int, H: int, dpr: float, lines, core) -> QPixmap:
     pm.setDevicePixelRatio(dpr)
     pm.fill(qcol(C.BG))
     pattern = LOOK.get("backdrop", "plain")
-    if pattern == "plain":
-        return pm
     p = QPainter(pm)
+    # Cached frosted-glass backdrop. No live blur, compositor hook or GPU dependency.
+    ground = QLinearGradient(0, 0, W, H)
+    ground.setColorAt(0, qcol(C.PANEL2))
+    ground.setColorAt(.52, qcol(C.BG))
+    ground.setColorAt(1, qcol(C.PANEL))
+    p.fillRect(QRectF(0, 0, W, H), ground)
     p.setPen(QPen(with_alpha(C.TEXT_DIM, .05), 1))
     if pattern == "grid":
         for x in range(0,W,48):

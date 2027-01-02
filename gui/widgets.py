@@ -648,7 +648,7 @@ class HoloPanel(QWidget):
         W, H = self.width(), self.height()
         p.setPen(QPen(qcol(C.BORDER), 1))
         from gui.look import LOOK
-        p.setBrush(QBrush(with_alpha(C.PANEL, max(.65,min(1.,.73+LOOK.glass*.2)))))
+        p.setBrush(QBrush(with_alpha(C.PANEL, max(.55,min(.90,.56+LOOK.glass*.32)))))
         corner = 9 if LOOK.hud else 0
         p.drawRoundedRect(QRectF(.5,.5,W-1,H-1), corner, corner)
         if self._title:

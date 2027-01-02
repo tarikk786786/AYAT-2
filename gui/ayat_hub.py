@@ -1157,7 +1157,9 @@ class AyatControlCenter(QWidget):
 
         def _t14():
             # 15. AI Brain & Upgrade Center (Continuous Discovery + OODA)
-            p, l = self._page("AI Brain & Continuous Upgrade Center")
+            p, l = self._page("AI Brain — Research, Evaluation & Self-improvement")
+            notice = QLabel("RSI: research candidates, evaluate evidence, and monitor health. No autonomous source rewrite or unverified model activation.")
+            notice.setWordWrap(True); l.addWidget(notice)
             from core.multi_brain import PROVIDERS as _MB_PROVS
             mb_box = QComboBox(); mb_box.addItems(list(_MB_PROVS.keys()))
             o15 = self._out()
@@ -1174,6 +1176,9 @@ class AyatControlCenter(QWidget):
                 self._btn("SCORECARD & STATUS", lambda: self._run_async(o15, lambda: __import__("core.improvement_controller", fromlist=["x"]).IMPROVEMENT_CONTROLLER.status(), "Computing evidence-based Quality Scorecard...")),
                 self._btn("START MONITOR", lambda: self._display(o15, __import__("core.improvement_controller", fromlist=["x"]).IMPROVEMENT_CONTROLLER.start())),
                 self._btn("PAUSE MONITOR", lambda: self._display(o15, __import__("core.improvement_controller", fromlist=["x"]).IMPROVEMENT_CONTROLLER.pause())),
+                self._btn("RESUME MONITOR", lambda: self._display(o15, __import__("core.improvement_controller", fromlist=["x"]).IMPROVEMENT_CONTROLLER.resume())),
+                self._btn("STOP MONITOR", lambda: self._display(o15, __import__("core.improvement_controller", fromlist=["x"]).IMPROVEMENT_CONTROLLER.stop())),
+                self._btn("OODA HISTORY", lambda: self._run_async(o15, lambda: __import__("core.ooda_improver", fromlist=["x"]).get_history(), "Reading local evaluation history...")),
                 self._btn("HEALTH CHECK", lambda: self._run_async(o15, lambda: __import__("core.improvement_controller", fromlist=["x"]).IMPROVEMENT_CONTROLLER.run_health_check_now(), "Running resource-guarded health check...")),
             ))
             l.addWidget(o15, 1); self._tab_loaders[14] = _b_dash

@@ -63,16 +63,17 @@ class TestRev32NativeWorkbench(unittest.TestCase):
         # Owner explicitly requested the startup-workbench redesign. Keep the
         # historical manifest unchanged and pin each reviewed replacement.
         baseline.update({
-            "gui/window.py": "82a2213e297c0d0c6b6d24ee9097f9d28125eb7869fd427c059cdb853c460c02",
+            "gui/window.py": "b826fa6c548bd59c686c6eb04d8b0190a25a4073e3d80cc11b3c614e731dcced",
             "gui/hud.py": "e21955558b46416acd05e23237ffab2beab23b959f9d892df8f6800d474ed2bd",
-            "gui/theme.py": "6649429a331ef2b900c58800805b068658a92e8ce1ee11f43ed3e4d59a8289aa",
+            "gui/theme.py": "fb7a525cc36da6ce2ae1b145fd438665a188e63615c91b4cf3ba6ac9534c1ecf",
             "gui/style.py": "101ebcdaba9ff0e44c9e631d78b0250f1a3369c62403685086fe225515bbb846",
-            "gui/widgets.py": "ce1c11e5a8de1535624d67ea0de797100e0babc992f615bacc8e433feeb6c8c8",
+            "gui/widgets.py": "484f05d026f2cc15e28a1c644e93eb369b52b8c242f51b3acf09a8fc9035e3eb",
             "gui/overlays.py": "d4c256c858949440bf8be990c2ace514e3b813d9e8afbf8724b4dde00562bfbc",
-            "gui/look.py": "3f3162e441864635c1aabdc1b68997c3ab4135628f7d3da58b42cba669cea137",
+            "gui/look.py": "580826c7c61fd162a8e59eb6056751ca677ca2f1a337e99242986b7c241b575f",
             # Explore entry point and pre-QApplication WebEngine context sharing.
             "ui.py": "9ea61e68072d63dc288964850af379b63a672d47a4a3f9e1b104e093a2d3357b",
-            "gui/workbench.py": "44d1f032507f814347afce67b83f3f527856fef57e46260d8465593689c413dc",
+            "gui/workbench.py": "d6581be9c9cac2e37a56a36bca3ffb4606743f5a827db1679ca7ec78f4c032e8",
+            "gui/workspaces.py": "f5270e6e7b94aa1f3219a4550eeb14c08ea2bd23765eb19359b96b4d230bcdc0",
             "gui/metrics.py": "017b14efc183cc67f72ddd6b49ec8e378b19e949b4be55415fc147db78559310",
         })
         # gui/ayat_hub.py has exactly one additive LIVE WORKBENCH button binding.

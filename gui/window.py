@@ -135,7 +135,7 @@ class MainWindow(QMainWindow):
 
         # Apply the saved UI colour BEFORE panels/stylesheets are built
         _ui_color = (_cfg.get("ui_color") or "").strip()
-        if _ui_color and _ui_color.lower() not in (DEFAULT_UI_COLOR, "#2de2c6"):
+        if _ui_color and _ui_color.lower() not in (DEFAULT_UI_COLOR, "#2de2c6", "#c5aa83"):
             apply_ui_accent(_ui_color)
 
         self.setWindowTitle(f"{_display} — {APP_VERSION}")
@@ -374,7 +374,9 @@ class MainWindow(QMainWindow):
         self._stage = QSplitter(Qt.Orientation.Horizontal)
         self._stage.setObjectName("ayatWorkbenchStage")
         self._stage.setHandleWidth(8)
-        self._preview_pane = NativePreviewPane()
+        self._preview_pane = NativePreviewPane(personal_home=True)
+        self._preview_pane.section_requested.connect(self._open_home_section)
+        self._preview_pane.voice_requested.connect(self._open_audio_devices)
         self._stage.addWidget(self._preview_pane)
         self._stage.addWidget(self._hud_cam_stack)
         self._stage.setCollapsible(0, False)
@@ -1299,7 +1301,7 @@ class MainWindow(QMainWindow):
         self._title_lbl.setStyleSheet(f"color: {C.WHITE}; background: transparent;")
         self._title_lbl.setToolTip(self._subtitle(display))
         name_col.addWidget(self._title_lbl)
-        self._sub_lbl = QLabel("Personal workbench")
+        self._sub_lbl = QLabel("Tarik’s personal assistant")
         self._sub_lbl.setFont(px_font(11, QFont.Weight.Normal, spacing=.2))
         self._sub_lbl.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent;")
         name_col.addWidget(self._sub_lbl)
@@ -1461,6 +1463,8 @@ class MainWindow(QMainWindow):
             self.hud.speaking = state == "SPEAKING"
         if hasattr(self, "_state_chip"):
             self._state_chip.set_state(state)
+        if hasattr(self, "_preview_pane"):
+            self._preview_pane.update_voice(state, label, getattr(self, "_engine_label", "Unknown"))
         if hasattr(self, "_status_strip"):
             self._status_strip.set_items([
                 (label, colour),
@@ -1698,7 +1702,23 @@ class MainWindow(QMainWindow):
         self._show_content("ROUTINE", "\n".join(lines)[:4000])
 
     def _refresh_tasks(self) -> None:
-        if self.isMinimized() or not self._tasks_panel.isVisible():
+        if self.isMinimized():
+            return
+        if hasattr(self, "_preview_pane") and self._preview_pane.isVisible():
+            try:
+                from core.routines import desktop as routine_desktop
+                engine = routine_desktop.engine()
+                routines = engine.list() if engine else None
+            except Exception:
+                routines = None
+            try:
+                from core.tasks import desktop as task_desktop
+                engine = task_desktop.engine()
+                tasks = engine.list(12) if engine else None
+            except Exception:
+                tasks = None
+            self._preview_pane.update_day(routines, tasks, time.time())
+        if not self._tasks_panel.isVisible():
             return
         if getattr(self, "_tasks_stack", None) is not None and self._tasks_stack.currentIndex() == 1:
             self._refresh_routines()
@@ -1753,6 +1773,7 @@ class MainWindow(QMainWindow):
         comm.set_side("right", 6)
         self._comm_panel = comm
         self._log = LogWidget()
+        self._log.setPlaceholderText("Your conversation appears here.")
         comm.body.addWidget(self._log)
         self._rail_tabs = QTabWidget()
         self._rail_tabs.setObjectName("ayatActivityRail")
@@ -1761,7 +1782,7 @@ class MainWindow(QMainWindow):
             QTabBar::tab {{ background: {C.BG}; color: {C.TEXT_DIM}; padding: 8px 12px; }}
             QTabBar::tab:selected {{ background: {C.PANEL}; color: {C.WHITE}; }}
         """)
-        self._rail_tabs.addTab(comm, "Activity")
+        self._rail_tabs.addTab(comm, "Conversation")
         monitor = QScrollArea()
         monitor.setWidgetResizable(True)
         monitor.setFrameShape(QFrame.Shape.NoFrame)
@@ -3335,6 +3356,15 @@ class MainWindow(QMainWindow):
         # Reuse the existing HUD surface, mute initially, never open a browser
         # automatically on IPTV playback failure.
         self._on_video_open(url, title, True, fallback_url="iptv-no-browser")
+
+    def _open_home_section(self, index: int):
+        from gui.ayat_hub import SECTIONS
+        if not 0 <= index < len(SECTIONS):
+            return
+        ov = self._hub()
+        ov.select_workspace(None)
+        ov._nav.setCurrentRow(index)
+        self._show_popup(ov, ov._OW, ov._OH)
 
     def _open_workspace(self, name: str):
         ov = self._hub()

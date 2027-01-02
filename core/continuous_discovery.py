@@ -152,18 +152,32 @@ def _run_discovery_sweep(force: bool) -> dict[str, Any]:
         ],
     }
 
+    def cancelled():
+        return {"skipped": True, "message": "Emergency stop active; discovery results discarded"}
+
+    if is_emergency_stopped():
+        return cancelled()
     try:
         discoveries["github_voice_ai"] = discover_github_tech("kokoro tts OR hindi tts", limit=3)
     except Exception as e:
         discoveries["github_error"] = str(e)
 
+    if is_emergency_stopped():
+        return cancelled()
     try:
         discoveries["huggingface_hindi_tts"] = discover_huggingface_models("kokoro", limit=3)
     except Exception as e:
         discoveries["hf_error"] = str(e)
 
-    discoveries["pypi_checks"] = [check_pypi_package(p) for p in ("kokoro", "deepeval", "mcp")]
+    for pkg in ("kokoro", "deepeval", "mcp"):
+        if is_emergency_stopped():
+            return cancelled()
+        discoveries["pypi_checks"].append(check_pypi_package(pkg))
+    if is_emergency_stopped():
+        return cancelled()
     discoveries["npm_checks"] = [check_npm_package("@modelcontextprotocol/sdk")]
+    if is_emergency_stopped():
+        return cancelled()
     discoveries["wrapped_preview"] = wrap_untrusted("continuous_discovery", json.dumps(discoveries["github_voice_ai"][:2]))
 
     errors = [key for key in ("github_error", "hf_error") if key in discoveries]
@@ -179,6 +193,8 @@ def _run_discovery_sweep(force: bool) -> dict[str, Any]:
                                          dir=DISCOVERY_FILE.parent, suffix=".tmp") as f:
             temp_path = Path(f.name)
             json.dump(discoveries, f, indent=2)
+        if is_emergency_stopped():
+            return cancelled()
         os.replace(temp_path, DISCOVERY_FILE)
     finally:
         if temp_path is not None:

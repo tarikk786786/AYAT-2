@@ -45,5 +45,5 @@ def side_columns(width: int, height: int, focus: bool) -> tuple[int, int, bool]:
     """Keep the central HUD legible, including small display / TV mode."""
     compact = width < 1080 or height < 720
     left = max(190, min(250, int(width * .19)))
-    right = max(290, min(420, int(width * (.25 if focus else .27))))
+    right = max(290, min(580, width-left-340, int(width * (.29 if focus else .36))))
     return left, right, compact
