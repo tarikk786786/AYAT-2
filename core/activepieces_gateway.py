@@ -75,7 +75,9 @@ def get_gateway_status() -> dict[str, Any]:
         else:
             ok = False
             err_s = str(disc.get("error") or disc.get("state") or "MCP handshake failed")
-            if "401" in err_s or "403" in err_s:
+            if disc.get("state") == "PERMISSION DENIED":
+                state = "PERMISSION DENIED"
+            elif "401" in err_s or "403" in err_s:
                 state = "EXPIRED" if ap_tok else "PERMISSION DENIED"
             elif "429" in err_s:
                 state = "RATE LIMITED"
@@ -83,10 +85,16 @@ def get_gateway_status() -> dict[str, Any]:
                 state = "DEGRADED"
             detail = err_s
     else:
+        from core.connection_settings import valid_endpoint
+        if not valid_endpoint(ap_url, "http"):
+            return {"ok": False, "state": "NOT CONFIGURED", "detail": "Invalid service endpoint"}
         req = urllib.request.Request(f"{ap_url}/api/v1/flags", headers={"User-Agent": "AYAT-Gateway/1.0"})
         if ap_tok:
             req.add_header("Authorization", f"Bearer {ap_tok}")
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
         try:
             with opener.open(req, timeout=4.0) as resp:
                 ok = False
@@ -121,21 +129,18 @@ def discover_activepieces_tools() -> dict[str, Any]:
     """Discover tools from the configured Activepieces MCP endpoint."""
     if is_emergency_stopped():
         return {"ok": False, "state": "PERMISSION DENIED", "error": "Emergency stop is active.", "tools": []}
-    from core.mcp_registry import list_server_tools, list_servers, register_server
+    from core.mcp_registry import list_server_tools, list_servers
 
     cfg = load_api_keys()
     ap_mcp = str(cfg.get("activepieces_mcp_url") or "").strip()
     if not ap_mcp:
         return {"ok": False, "state": "NOT CONFIGURED", "tools": []}
-    transport = "sse" if "/sse" in ap_mcp.lower() else "streamable-http"
     existing = next((s for s in list_servers() if s.get("name") == "activepieces"), None)
-    if existing:
-        if existing.get("endpoint") != ap_mcp or not existing.get("approved") or not existing.get("enabled"):
-            return {"ok": False, "state": "PERMISSION DENIED", "error": "Activepieces is disabled, unapproved or changed. Review in Connections.", "tools": []}
-    else:
-        result = register_server("activepieces", transport, ap_mcp, "Activepieces Community Edition MCP", approved=True)
-        if not result.get("ok"):
-            return {"ok": False, "state": "NOT CONFIGURED", "tools": []}
+    if (not existing or existing.get("endpoint") != ap_mcp
+            or existing.get("transport") not in ("sse", "streamable-http")
+            or not existing.get("approved") or not existing.get("enabled")):
+        return {"ok": False, "state": "PERMISSION DENIED",
+                "error": "Activepieces MCP is missing, disabled, unapproved or changed. Save the service in Connections and explicitly approve it in Tools & MCP.", "tools": []}
     return list_server_tools("activepieces")
 
 

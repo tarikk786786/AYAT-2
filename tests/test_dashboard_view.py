@@ -53,3 +53,12 @@ class AdaptiveLayoutTests(unittest.TestCase):
         self.assertEqual(companion_strip_height(1080), 270)
         self.assertEqual(companion_strip_height(2160), 280)
         self.assertEqual(companion_strip_height(100), 116)
+
+
+class EarthResizeTests(unittest.TestCase):
+    def test_compact_fixed_and_large_owner_resizable(self):
+        from core.dashboard_view import companion_strip_limits
+        self.assertEqual(companion_strip_limits(820, 580), (122, 122))
+        self.assertEqual(companion_strip_limits(980, 700), (175, 329))
+        self.assertEqual(companion_strip_limits(1920, 1080), (367, 508))
+        self.assertEqual(companion_strip_limits(3840, 2160), (420, 620))

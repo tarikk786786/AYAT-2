@@ -59,7 +59,7 @@ from gui.theme import (
 from gui.metrics import (
     _metrics,
 )
-from core.dashboard_view import companion_strip_height
+from core.dashboard_view import companion_strip_limits
 from gui.workbench import NativePreviewPane
 from gui.hud import (
     HudCanvas,
@@ -390,6 +390,8 @@ class MainWindow(QMainWindow):
         self._stage.setCollapsible(1, False)
         self._stage.setStretchFactor(0, 0)
         self._stage.setStretchFactor(1, 1)
+        self._stage.handle(1).setToolTip("Drag to resize the Earth and workbench on larger displays")
+        self._stage.handle(1).setAccessibleName("Resize Earth and workbench")
         self._center_split.addWidget(self._stage)
         self._center_split.addWidget(self._content_panel)
         self._center_split.addWidget(self._quiz_panel)
@@ -1482,12 +1484,10 @@ class MainWindow(QMainWindow):
             self._hud_cam_stack.setMinimumHeight(0)
             self._hud_cam_stack.setMaximumHeight(16777215)
         elif self._hud_cam_stack.currentIndex() == 0 and self.hud.hud_style == "deck":
-            height = companion_strip_height(self.height())
-            if self.height() >= 850 and self.width() >= 1200:
-                height = min(420, round(self.height() * .34))
+            height, maximum = companion_strip_limits(self.width(), self.height())
             self.hud.setMinimumHeight(height)
             self._hud_cam_stack.setMinimumHeight(height)
-            self._hud_cam_stack.setMaximumHeight(height)
+            self._hud_cam_stack.setMaximumHeight(maximum)
         else:
             self.hud.setMinimumHeight(150)
             self._hud_cam_stack.setMinimumHeight(150)

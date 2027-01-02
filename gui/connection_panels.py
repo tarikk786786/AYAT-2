@@ -230,7 +230,7 @@ def build_accounts(hub):
 
     def service_save():
         key = service_picker.currentData()
-        if key == "activepieces" and not hub._confirm("Trust this gateway?", "Only save a trusted Activepieces instance. Its tools require separate action approval."):
+        if key == "activepieces" and not hub._confirm("Trust this gateway?", "Save this trusted Activepieces endpoint as an unapproved MCP registration. Open Tools & MCP, select activepieces, and approve it explicitly before discovery or use. Each tool action still requires separate authorization."):
             return
         r = save_service(key, {k: v.text() for k, v in edits.items()})
         if r.get("ok"):
@@ -266,7 +266,7 @@ def build_tools(hub):
     from core import mcp_registry as mcp, api_hub as api
 
     page, layout = hub._page("Tools, MCP & Worldwide API Hub")
-    layout.addWidget(_label("Add a trusted MCP server, review approval, and discover tools before use. Remote bearer tokens stay masked."))
+    layout.addWidget(_label("Add a trusted MCP server, review approval, and discover tools before use. Remote bearer tokens stay masked. Activepieces: save the service in Connected Accounts, refresh servers here, select activepieces, then approve. Removal is permanent until explicitly staged again."))
     servers = QComboBox()
     selected = _label("")
     name = hub._inp("New server name")
@@ -324,7 +324,7 @@ def build_tools(hub):
             refresh_servers()
 
     def delete():
-        if servers.currentData() and hub._confirm("Remove MCP server?", "Remove the registration and locally stored bearer token?"):
+        if servers.currentData() and hub._confirm("Remove MCP server?", "Remove the registration and locally stored MCP bearer token? Activepieces will not be automatically re-created. To reconnect, save the service again and approve it."):
             hub._display(out, mcp.remove_server(servers.currentData()))
             refresh_servers()
 

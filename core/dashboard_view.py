@@ -82,3 +82,12 @@ def overview_columns(width: int) -> int:
 def companion_strip_height(height: int) -> int:
     """Scale the core on typical desktops without starving the working area."""
     return max(116, min(280, round(height * (.25 if height >= 700 else .21))))
+
+
+def companion_strip_limits(width: int, height: int) -> tuple[int, int]:
+    """Default and owner-resizable maximum; preserve compact workbench space."""
+    minimum = companion_strip_height(height)
+    if height >= 850 and width >= 1200:
+        minimum = min(420, round(height * .34))
+    maximum = max(minimum, min(620, round(height * .47))) if width >= 980 and height >= 700 else minimum
+    return minimum, maximum

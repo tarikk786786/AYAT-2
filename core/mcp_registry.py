@@ -377,8 +377,15 @@ def _remote_headers_for_server(srv: dict[str, Any] | None) -> dict[str, str]:
     if srv.get("name") == "activepieces" and "Authorization" not in headers:
         try:
             from memory.config_manager import load_api_keys
-            tok = str(load_api_keys().get("activepieces_token") or "").strip()
-            if tok:
+            cfg = load_api_keys()
+            # A generic MCP registration named "activepieces" is not authority
+            # to disclose the service credential to an unrelated endpoint.
+            endpoint = str(cfg.get("activepieces_mcp_url") or "").strip()
+            from core.connection_settings import valid_endpoint
+            tok = str(cfg.get("activepieces_token") or "").strip()
+            if (tok and endpoint and endpoint == srv.get("endpoint")
+                    and srv.get("transport") in ("sse", "streamable-http")
+                    and valid_endpoint(endpoint, "http")):
                 headers["Authorization"] = f"Bearer {tok}"
         except Exception:
             pass

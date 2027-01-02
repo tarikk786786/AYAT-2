@@ -72,6 +72,7 @@ def test_actual_main_layout_and_callbacks(app):
             assert win._stage.orientation() == Qt.Orientation.Vertical
             assert win._stage.widget(0) is win._hud_cam_stack
             assert win._stage.widget(1) is win._preview_pane
+            assert win._stage.handle(1).accessibleName() == "Resize Earth and workbench"
             assert win._rail_tabs.tabText(1) == "System & tasks"
             for width, height in [(820,580),(980,700),(1280,720),(1920,1080)]:
                 win.resize(width,height)
@@ -100,6 +101,11 @@ def test_actual_main_layout_and_callbacks(app):
                 win._provider_shortcut.click()
                 providers.assert_called_once_with()
             win.hud.hud_style = "deck"
+            win._fit_companion_strip()
+            from core.dashboard_view import companion_strip_limits
+            lower, upper = companion_strip_limits(win.width(), win.height())
+            assert win._hud_cam_stack.minimumHeight() == lower
+            assert win._hud_cam_stack.maximumHeight() == upper
             win.hud._tmr.stop()
             win.hud._amp_disp = 0
             still = win.hud.grab().toImage()

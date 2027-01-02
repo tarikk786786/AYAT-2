@@ -17,7 +17,7 @@ SERVICES = {
         ("activepieces_url", "Server URL (optional)", "http"),
         ("activepieces_mcp_url", "MCP endpoint URL", "http"),
         ("activepieces_token", "Bearer token (optional)", ""),
-    ), "Connect apps in Activepieces, then paste the MCP endpoint here. Save only a trusted server."),
+    ), "Connect apps in Activepieces, then paste the MCP endpoint here. Save stages it disabled; approve it explicitly in Tools & MCP before checking."),
     "rsshub": ("RSSHub / news", (("rsshub_url", "RSSHub server URL", "http"),),
                "Use your own RSSHub instance. A route test is needed to verify sources."),
     "livekit": ("LiveKit / mobile calls", (
@@ -85,14 +85,30 @@ def save_service(service: str, values: dict[str, str]) -> dict:
         updates[key] = value
     if not updates:
         return {"ok": False, "error": "Enter at least one value."}
+    if service == "activepieces":
+        prior = load_api_keys()
+        changed = any(key in updates and str(prior.get(key) or "").strip() != updates[key]
+                      for key in ("activepieces_url", "activepieces_mcp_url"))
+        if changed and prior.get("activepieces_token") and "activepieces_token" not in updates:
+            return {"ok": False, "error": "Endpoint changed. Re-enter the token for this endpoint or disconnect the old service first."}
     try:
         update_config_values(updates)
     except (RuntimeError, OSError):
         return {"ok": False, "error": "Secure settings storage failed; previous configuration retained."}
     if service == "activepieces":
-        from core.mcp_registry import remove_server
-        # Force a fresh discovery after an explicit owner configuration change.
+        from core.mcp_registry import remove_server, register_server
+        # Saving service credentials is not approval to execute MCP. Stage the
+        # exact configured endpoint disabled; discovery must never recreate trust.
+        endpoint = str(load_api_keys().get("activepieces_mcp_url") or "").strip()
         remove_server("activepieces")
+        if endpoint:
+            transport = "sse" if "/sse" in endpoint.lower() else "streamable-http"
+            registered = register_server("activepieces", transport, endpoint,
+                                         "Activepieces service — owner approval required",
+                                         approved=False)
+            if not registered.get("ok"):
+                return {"ok": False, "status": "settings_saved_mcp_not_staged",
+                        "error": "Service settings saved; MCP registration failed. Review Tools & MCP."}
     audit_event("service_configured", {"service": service})
     return {"ok": True, "status": "configured_unverified", "fields_present": service_fields(service)}
 
