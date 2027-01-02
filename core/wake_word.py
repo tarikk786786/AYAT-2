@@ -304,6 +304,7 @@ class WakeWordDetector:
         Done on the detector's own thread, which is the only one that touches
         the model."""
         self._reset_pending = True
+        self._drain()
 
     def _reset_model(self) -> None:
         # The model keeps its recent audio features and scores. Left alone, one
@@ -347,16 +348,20 @@ class WakeWordDetector:
                 if self._reset_pending:
                     self._reset_pending = False
                     self._reset_model()
+                    continue  # frame may predate the reset
                 scores = self._model.predict(np.asarray(frame, dtype=np.int16))
                 score = 0.0
                 if isinstance(scores, dict):
                     # The detector loads exactly one explicitly selected model.
                     if scores:
                         score = max(float(v) for v in scores.values())
-                if score >= self._threshold and self._running and _mic_allowed():
+                if (score >= self._threshold and self._running
+                        and not self._reset_pending and _mic_allowed()):
                     # drain any backlog and clear the model, so one utterance is one wake
                     self._drain()
                     self._reset_model()
+                    if not self._running or self._reset_pending or not _mic_allowed():
+                        continue
                     try:
                         self._on_detect()
                     except Exception as e:
@@ -393,7 +398,8 @@ class WakeWordDetector:
                 if rms < 120.0:
                     continue
                 sim = float(np.dot(_extract_wake_vec(buf), self._tmpl_vec))
-                if sim >= 0.88 and self._running and _mic_allowed():
+                if (sim >= 0.88 and self._running
+                        and not self._reset_pending and _mic_allowed()):
                     cooldown = 20
                     self._drain()
                     try:

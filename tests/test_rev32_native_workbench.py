@@ -63,7 +63,7 @@ class TestRev32NativeWorkbench(unittest.TestCase):
         # Owner explicitly requested the startup-workbench redesign. Keep the
         # historical manifest unchanged and pin each reviewed replacement.
         baseline.update({
-            "gui/window.py": "6a064685414cdb3471841b00f5bbb836724892d281426a06a659df9fe4bceaa0",
+            "gui/window.py": "74eb05fa179e10f13345274f251e4ced2c135879a49c85203ec68baaf7cd3ea7",
             "gui/hud.py": "d6848e921705c4345307036d7aca2cf4e777f8b251e52c3495d0b7c97f5bdd4b",
             "gui/theme.py": "fb7a525cc36da6ce2ae1b145fd438665a188e63615c91b4cf3ba6ac9534c1ecf",
             "gui/style.py": "101ebcdaba9ff0e44c9e631d78b0250f1a3369c62403685086fe225515bbb846",
@@ -74,7 +74,7 @@ class TestRev32NativeWorkbench(unittest.TestCase):
             "ui.py": "9ea61e68072d63dc288964850af379b63a672d47a4a3f9e1b104e093a2d3357b",
             "gui/workbench.py": "264d9f654008f7fbc3408d9aa9629a21fb810ac2b33e9437b05b004720183162",
             "gui/workspaces.py": "f5270e6e7b94aa1f3219a4550eeb14c08ea2bd23765eb19359b96b4d230bcdc0",
-            "gui/metrics.py": "72053dd2752c6be4a1d0499e53f5205b54104037fc2bb07bd007f6661c90f716",
+            "gui/metrics.py": "25aaa65c88b8ea48ad15fa9bd3a9422a959863c36a14a6a42cc05e940cf472f7",
         })
         # gui/ayat_hub.py has exactly one additive LIVE WORKBENCH button binding.
         for rel, expected in baseline.items():

@@ -1270,8 +1270,11 @@ class MainWindow(QMainWindow):
 
         # NET in MB/s: the graph scales itself, the panel header carries the figure
         net = snap["net"]
-        self._net_spark.push(net)
-        rate = f"{net * 1024:.0f} KB/s" if net < 1.0 else f"{net:.1f} MB/s"
+        if net is None:
+            rate = "N/A"
+        else:
+            self._net_spark.push(net)
+            rate = f"{net * 1024:.0f} KB/s" if net < 1.0 else f"{net:.1f} MB/s"
         self._net_panel.set_code(rate)
         self._row_net.set_value(rate)
         # The centre core carries the same readings on its own arcs.

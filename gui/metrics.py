@@ -16,6 +16,8 @@ from pathlib import Path
 
 import psutil
 
+from core.network_rate import NetworkRate
+
 from PyQt6.QtCore import (
     QEasingCurve, QLineF, QMimeData, QObject, QParallelAnimationGroup, QPointF,
     QPoint, QPropertyAnimation, QRect, QRectF, QSize, QSizeF, Qt, QTimer,
@@ -86,7 +88,7 @@ class _SysMetrics:
     def __init__(self):
         self.cpu  = 0.0
         self.mem  = 0.0
-        self.net  = 0.0   
+        self.net  = None
         self.gpu  = -1.0  
         self.tmp  = -1.0  
         self.disk = -1.0
@@ -97,8 +99,7 @@ class _SysMetrics:
         self._home_weather = None
         self._home_rsi = None
         self._lock = threading.Lock()
-        self._last_net = psutil.net_io_counters()
-        self._last_net_t = time.time()
+        self._network_rate = NetworkRate()
         self._running = True
         # Probe caches — GPU (NVML) and temperature (WMI) are the expensive
         # queries; initialise their handles once and reuse them instead of
@@ -152,17 +153,11 @@ class _SysMetrics:
         except Exception:
             pass
 
-        nc  = psutil.net_io_counters()
-        now = time.time()
-        dt  = now - self._last_net_t
-        if dt > 0:
-            sent = (nc.bytes_sent - self._last_net.bytes_sent) / dt
-            recv = (nc.bytes_recv - self._last_net.bytes_recv) / dt
-            net  = (sent + recv) / (1024 * 1024)
-        else:
-            net = 0.0
-        self._last_net   = nc
-        self._last_net_t = now
+        try:
+            counters = psutil.net_io_counters()
+        except (psutil.Error, OSError):
+            counters = None
+        net = self._network_rate.update(counters, time.monotonic())
 
         # GPU and temperature change slowly and are the most expensive probes
         # (NVML / WMI) — refresh them every 3rd cycle (~6 s) instead of every
