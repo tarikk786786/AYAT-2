@@ -1,7 +1,7 @@
 {
   "recorded_at": 1798707000,
   "hashes": {
-    "main.py": "ca1c41616ad26af5bfd897fdabcf94f30910fa1dfbb913d81f0d5502e7038d55",
+    "main.py": "a6af86c09fe1345ed435947ddf0b7232e2cf16091c2de32f3a122d46d9724f83",
     "core/gemini.py": "f1f79db1b02ed8acd2e2e689e94014898c5a24a14cdfea99b149f6d8139af276",
     "core/llm_client.py": "76246476cb80e94f4faddf2c75398c5b52bb18d0be33b1693c9cb439e8baabd0",
     "core/tasks/brain.py": "56641aaf705b4b0c2e2225eff7f88d69e4c7503a1824e45a4e33d341970fcfc5",
@@ -14,6 +14,6 @@
     "core/brain_manifest.py": "0f7e441172ee2ac171ca673185368d9ddca549b5c9336cdfb0c62518bd6af14d",
     "core/security_hub.py": "077642ad3e62f8a803664584d37c9fcaa685c8ebdfab103ad361dfb832d92847"
   },
-  "note": "Rev52 reconciles the reviewed Rev51 task engine, adds four task effect/storage modules and both integrity policy sources. The other five existing protected digests were independently verified unchanged. LF-normalized source consistency, not a signed release. Rev55 updates only the reviewed main.py digest for remote ingress identity checks. Rev60 updates main.py only to revalidate tagged SIP audio at the existing controller dispatch boundaries. Rev61 updates the reviewed pipeline digest for bounded speech chunks, exact model history and explicit empty-audio failure. Historical recovery on main retained later Gemini free-project attestation and dashboard ingress; reconciled mic revocation and re-pinned precisely main.py and core/gemini.py. Ten other recovered digest values matched. Remote recovery re-pins reviewed main.py dispatch checks only. Remote access firewall diagnostics are read-only; re-pinned reviewed main.py caller comment and safe error category only.",
+  "note": "Rev52 reconciles the reviewed Rev51 task engine, adds four task effect/storage modules and both integrity policy sources. The other five existing protected digests were independently verified unchanged. LF-normalized source consistency, not a signed release. Rev55 updates only the reviewed main.py digest for remote ingress identity checks. Rev60 updates main.py only to revalidate tagged SIP audio at the existing controller dispatch boundaries. Rev61 updates the reviewed pipeline digest for bounded speech chunks, exact model history and explicit empty-audio failure. Historical recovery on main retained later Gemini free-project attestation and dashboard ingress; reconciled mic revocation and re-pinned precisely main.py and core/gemini.py. Ten other recovered digest values matched. Remote recovery re-pins reviewed main.py dispatch checks only. Remote access firewall diagnostics are read-only; re-pinned reviewed main.py caller comment and safe error category only. Native dashboard runtime binding update re-pins only reviewed main.py command-dispatch stop checks and local conversation speaker gating; all eleven other protected digests independently matched.",
   "line_ending_normalized": "lf"
 }
