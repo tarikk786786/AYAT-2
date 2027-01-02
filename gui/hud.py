@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 import psutil
@@ -87,6 +88,11 @@ class HudCanvas(QWidget):
         except Exception:
             self.hud_style = "face"
         self._core_phase = 0.0
+        self._deck_levels = deque(maxlen=32)
+        self._deck_sample_at = 0.0
+        self._globe_lon = None
+        self._globe_lat = 18.0
+        self._globe_drag = None
 
         self._tick       = 0
         self._scale      = 1.0
@@ -351,6 +357,15 @@ class HudCanvas(QWidget):
         self._live_amp *= 0.86
         self._amp_disp += (self._live_amp - self._amp_disp) * 0.45
         amp = self._amp_disp
+        # Bounded GUI-thread history of the real smoothed stream level.
+        # Clear old audio when muted/stopped instead of animating stale peaks.
+        if self.hud_style == "deck":
+            stamp = time.monotonic()
+            if (self.muted and not self.speaking) or self.state in ("STOPPED", "MIC BLOCKED"):
+                self._deck_levels.clear()
+            elif stamp - self._deck_sample_at >= .08:
+                self._deck_sample_at = stamp
+                self._deck_levels.append(max(0., min(1., amp)) if math.isfinite(amp) else 0.)
 
         # The avatar animates off the very same smoothed level the waveform
         # uses — one audio source, so the mouth can never drift out of sync.
@@ -991,6 +1006,52 @@ class HudCanvas(QWidget):
                     break
                 d -= ln
 
+    def mousePressEvent(self, event):
+        if self.hud_style == "deck" and event.button() == Qt.MouseButton.LeftButton:
+            from gui.workbench import companion_globe_geometry
+            from core.globe_projection import view_angles
+            from gui.look import LOOK
+            _, cx, cy, radius = companion_globe_geometry(self.width(), self.height())
+            pos = event.position()
+            if (pos.x()-cx)**2 + (pos.y()-cy)**2 <= radius**2:
+                if self._globe_lon is None:
+                    phase = self._mphase * (.4 + LOOK.get("anim_speed", 65)/65)
+                    self._globe_lon, self._globe_lat = view_angles(phase)
+                self._globe_drag = pos
+                self.setCursor(Qt.CursorShape.ClosedHandCursor)
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._globe_drag is not None and self.hud_style == "deck":
+            delta = event.position() - self._globe_drag
+            self._globe_lon = (self._globe_lon - delta.x()*.7) % 360
+            self._globe_lat = max(-78., min(78., self._globe_lat + delta.y()*.7))
+            self._globe_drag = event.position()
+            self.update()
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self._globe_drag is not None:
+            self._globe_drag = None
+            self.unsetCursor()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if self.hud_style == "deck" and event.button() == Qt.MouseButton.LeftButton:
+            self._globe_lon, self._globe_lat = None, 18.
+            self._globe_drag = None
+            self.unsetCursor()
+            self.update()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
     def paintEvent(self, _):
         p = QPainter(self)
         if not p.isActive():      # device not ready (e.g. 0-size during layout) — skip cleanly
@@ -1003,8 +1064,10 @@ class HudCanvas(QWidget):
             density = {"low_power": 72, "balanced": 216, "quality": 320}.get(LOOK.get("perf_mode"), 216)
             density = max(24, int(density * max(.25, LOOK.get("particle_density", 70)/70)))
             phase = self._mphase * (.4 + LOOK.get("anim_speed", 65)/65)
-            amp = 0. if self.muted and not self.speaking else min(1., self._amp_disp * (LOOK.get("audio_sensitivity",70)/70))
-            paint_sphere(p, self.width(), self.height(), phase, amp, state, density, getattr(self, "_ro", None))
+            amp = 0. if (self.muted and not self.speaking) or state in ("STOPPED", "MIC BLOCKED") else min(1., self._amp_disp * (LOOK.get("audio_sensitivity",70)/70))
+            paint_sphere(p, self.width(), self.height(), phase, amp, state, density,
+                         getattr(self, "_ro", None), history=self._deck_levels,
+                         longitude=self._globe_lon, latitude=self._globe_lat)
             p.end()
             return
         W, H, cx, sy, band_t, band_h = self._band()

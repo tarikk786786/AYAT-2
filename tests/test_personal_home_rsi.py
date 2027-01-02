@@ -253,3 +253,62 @@ def test_global_search_and_stop_are_real_routes(app):
             release.set()
             win.close()
             win.deleteLater()
+
+
+def test_globe_interaction_activity_log_and_actual_routes(app):
+    from PyQt6.QtCore import QPoint
+    from gui.workbench import companion_globe_geometry
+    from core.globe_projection import globe_frame
+    with patch.object(MainWindow, "_check_config", return_value=True), \
+         patch.object(MainWindow, "_warm_wake_state"), \
+         patch.object(MainWindow, "_check_autostart", return_value=False), \
+         patch.object(MainWindow, "_poll_apps"), patch.object(MainWindow, "_start_boot"), \
+         patch.object(AyatControlCenter, "_run_async"), \
+         patch("core.native_radar.permitted", return_value=False):
+        win = MainWindow("")
+        win.resize(980, 700)
+        win.show()
+        app.processEvents()
+        try:
+            hud = win.hud
+            hud.hud_style = "deck"
+            globe_frame.cache_clear()
+            hud.grab()
+            assert globe_frame.cache_info().currsize >= 1
+            _, x, y, _ = companion_globe_geometry(hud.width(), hud.height())
+            point = QPoint(round(x), round(y))
+            QTest.mousePress(hud, Qt.MouseButton.LeftButton, pos=point)
+            before = hud._globe_lon
+            assert before is not None
+            QTest.mouseMove(hud, pos=point + QPoint(16, 0))
+            QTest.mouseRelease(hud, Qt.MouseButton.LeftButton, pos=point + QPoint(16, 0))
+            assert hud._globe_lon != before
+            QTest.mouseDClick(hud, Qt.MouseButton.LeftButton, pos=point)
+            assert hud._globe_lon is None
+            hud.muted = False
+            hud.state = "LISTENING"
+            hud._deck_sample_at = 0
+            hud.set_audio_level(.8)
+            hud._step()
+            assert hud._deck_levels and hud._deck_levels[-1] > 0
+            hud.muted = True
+            hud.speaking = False
+            hud._step()
+            assert not hud._deck_levels
+            win._log.append_log("SYS: Real test activity")
+            win._log.append_log("YOU: Test chat")
+            app.processEvents()
+            win._activity_log._flush_logs()
+            assert "Real test activity" in win._activity_log.toPlainText()
+            assert "Test chat" not in win._activity_log.toPlainText()
+            win._rail_tabs.setCurrentIndex(2)
+            assert win._activity_log.isVisible()
+            win._preview_pane._home_radar.click()
+            assert win._preview_pane._pages.currentIndex() == 3
+            assert not win._preview_pane._radar_panel.load.isEnabled()
+            win._preview_pane._view_button.click()
+            assert win._preview_pane._pages.currentIndex() == 1
+            assert not win._preview_pane._radar_panel.guard.isActive()
+        finally:
+            win.close()
+            win.deleteLater()

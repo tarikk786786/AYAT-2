@@ -5,7 +5,7 @@ import math
 import threading
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QBrush, QPainter, QPen, QPixmap, QRadialGradient, QFont, QLinearGradient
+from PyQt6.QtGui import QBrush, QPainter, QPen, QPixmap, QRadialGradient, QFont, QLinearGradient, QImage
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QLineEdit, QPushButton, QSizePolicy,
     QStackedWidget, QScrollArea, QFrame,
@@ -18,8 +18,16 @@ from gui.style import px_font, with_alpha, btn_css, scroll_css
 from core.dashboard_view import finite_number, overview_columns, permission_summary, sphere_points, system_summary
 
 
+def companion_globe_geometry(width, height):
+    strip = width >= 370 and height <= width * .58
+    cx, cy = (max(66., min(height*.66, width*.28)), height*.50) if strip else (width/2, height*.45)
+    radius = max(1., min(width*.28, height*(.40 if strip else .32)))
+    return strip, cx, cy, radius
+
+
 def paint_sphere(p: QPainter, width: int, height: int, phase: float,
-                 amplitude: float, state: str, count: int, readouts=None) -> None:
+                 amplitude: float, state: str, count: int, readouts=None,
+                 *, history=(), longitude=None, latitude=18.0) -> None:
     p.fillRect(QRectF(0, 0, width, height), qcol(C.BG))
     surface = QLinearGradient(0, 0, width, height)
     surface.setColorAt(0, qcol(C.PANEL2))
@@ -29,9 +37,7 @@ def paint_sphere(p: QPainter, width: int, height: int, phase: float,
     p.drawRoundedRect(QRectF(.5, .5, max(0, width-1), max(0, height-1)), 14, 14)
     # Landscape companion strip: animate a compact core and give real state
     # and telemetry the larger share of the space. TV keeps the full orb.
-    strip = width >= 370 and height <= width * .58
-    cx, cy = (max(66., min(height*.66, width*.28)), height*.50) if strip else (width/2, height*.45)
-    radius = max(1., min(width*.28, height*(.40 if strip else .32)))
+    strip, cx, cy, radius = companion_globe_geometry(width, height)
     halo = QRadialGradient(cx-radius*.25, cy-radius*.25, radius*1.7)
     halo.setColorAt(0, qcol(C.PANEL2))
     halo.setColorAt(1, qcol(C.PANEL))
@@ -79,31 +85,58 @@ def paint_sphere(p: QPainter, width: int, height: int, phase: float,
     for i in range(36):
         p.setPen(QPen(with_alpha(col, .78 if i < round(level*36) else .13), 2.0))
         p.drawArc(rect, int((90-i*10)*16), -int(6*16))
-    p.setPen(Qt.PenStyle.NoPen)
-    for x, y, depth in sphere_points(count, phase, amplitude):
-        scale = 1 / (1 - .16*depth)
-        p.setBrush(QBrush(with_alpha(col, .27 + .65*(depth+1)/2)))
-        size = max(1.0, radius/60*(1+.4*depth))
-        p.drawEllipse(QPointF(cx+x*radius*scale, cy+y*radius*scale), size, size)
+    # Actual offline historical Earth imagery; never a weather map or GPS.
+    globe_ok = False
+    try:
+        from core.globe_projection import globe_frame, view_angles
+        size = 128 if count <= 96 else 192 if count <= 240 else 256
+        lon, lat = view_angles(phase, longitude, latitude)
+        pixels = globe_frame(size, lon, lat)
+        image = QImage(pixels, size, size, size*4, QImage.Format.Format_RGBA8888) if pixels is not None else QImage()
+        if not image.isNull():
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            p.drawImage(QRectF(cx-radius, cy-radius, radius*2, radius*2), image)
+            globe_ok = True
+    except (OSError, ValueError, ImportError, RuntimeError):
+        # The existing depth-projected core is the graceful offline fallback.
+        pass
+    if not globe_ok:
+        p.setPen(Qt.PenStyle.NoPen)
+        for x, y, depth in sphere_points(count, phase, amplitude):
+            scale = 1 / (1 - .16*depth)
+            p.setBrush(QBrush(with_alpha(col, .27 + .65*(depth+1)/2)))
+            size = max(1.0, radius/60*(1+.4*depth))
+            p.drawEllipse(QPointF(cx+x*radius*scale, cy+y*radius*scale), size, size)
     if strip:
         left = min(width-104., cx+radius*1.18+22)
         room = max(1, width-left-16)
         p.setPen(QPen(qcol(C.TEXT_DIM)))
         p.setFont(px_font(11, spacing=.4))
-        p.drawText(QRectF(left, 10, room, 17), Qt.AlignmentFlag.AlignVCenter, "INTELLIGENCE CORE")
+        p.drawText(QRectF(left, 10, room, 17), Qt.AlignmentFlag.AlignVCenter, "EARTH · STATIC IMAGERY" if globe_ok else "INTELLIGENCE CORE")
         p.setFont(px_font(30 if height >= 150 else 23 if height >= 120 else 18, QFont.Weight.DemiBold))
         p.setPen(QPen(qcol(C.WHITE)))
         p.drawText(QRectF(left, 26, room, 34), Qt.AlignmentFlag.AlignVCenter,
                    p.fontMetrics().elidedText(state.title(), Qt.TextElideMode.ElideRight, int(room)))
         p.setFont(px_font(11))
         p.setPen(QPen(qcol(C.TEXT_DIM)))
-        p.drawText(QRectF(left, 62, room, 15), Qt.AlignmentFlag.AlignVCenter, "Audio signal")
+        p.drawText(QRectF(left, 62, room, 15), Qt.AlignmentFlag.AlignVCenter, "Audio level history")
+        # Display the actual sampled envelope, not a generated waveform.
         bar_w = min(room, 280.)
+        samples = tuple(history)[-32:] or (amplitude,)
+        step = bar_w / 32
+        baseline = 89 if height < 140 else min(height-51, 113)
+        peak_h = max(8, baseline-78)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(qcol(C.BORDER)))
-        p.drawRoundedRect(QRectF(left, 80, bar_w, 5), 2, 2)
-        p.setBrush(QBrush(qcol(col)))
-        p.drawRoundedRect(QRectF(left, 80, bar_w*max(0.,min(1.,amplitude)), 5), 2, 2)
+        for i, value in enumerate(samples):
+            level = max(0., min(1., value))
+            h = max(1., level*peak_h)
+            p.setBrush(QBrush(with_alpha(col, .40+.60*level)))
+            p.drawRoundedRect(QRectF(left+(32-len(samples)+i)*step, baseline-h, max(1.,step-2), h), 1, 1)
+        if globe_ok and height >= 150:
+            p.setPen(QPen(qcol(C.TEXT_DIM)))
+            p.setFont(px_font(10))
+            p.drawText(QRectF(left, height-46, room, 16), Qt.AlignmentFlag.AlignVCenter,
+                       p.fontMetrics().elidedText("Drag Earth · double-click to rotate", Qt.TextElideMode.ElideRight, int(room)))
         if readouts and height >= 109:
             cpu, mem, net = readouts
             p.setFont(px_font(10))
@@ -114,7 +147,7 @@ def paint_sphere(p: QPainter, width: int, height: int, phase: float,
         return
     p.setPen(QPen(qcol(C.TEXT_DIM), 1))
     p.setFont(px_font(11, spacing=.2))
-    p.drawText(QRectF(0, 12, width, 22), Qt.AlignmentFlag.AlignCenter, "Intelligence core")
+    p.drawText(QRectF(0, 12, width, 22), Qt.AlignmentFlag.AlignCenter, "Earth · static imagery" if globe_ok else "Intelligence core")
     p.setFont(px_font(16, QFont.Weight.DemiBold, spacing=.2))
     p.setPen(QPen(qcol(C.WHITE)))
     p.drawText(QRectF(0, height-68, width, 24), Qt.AlignmentFlag.AlignCenter,
@@ -311,7 +344,7 @@ class NativePreviewPane(QWidget):
         card = QWidget()
         card.setObjectName("ayatTodayCard")
         card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        card.setStyleSheet(f"QWidget#ayatTodayCard {{background:{C.DARK};border:1px solid {C.BORDER};border-radius:8px;}}")
+        card.setStyleSheet(f"QWidget#ayatTodayCard {{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {C.PANEL},stop:1 {C.DARK});border:1px solid {C.BORDER};border-radius:9px;}}")
         box = QVBoxLayout(card)
         box.setContentsMargins(8, 6, 8, 6)
         box.setSpacing(4)
@@ -365,6 +398,11 @@ class NativePreviewPane(QWidget):
         self._weather_status = self._plain_label("Waiting for permitted cache", 13)
         self._weather_status.setAccessibleName("Local cached weather")
         nearby_box.addWidget(self._weather_status)
+        self._home_radar = QPushButton("Open rainfall radar")
+        self._home_radar.setMinimumHeight(28)
+        self._home_radar.setStyleSheet(btn_css("dim", align="center"))
+        self._home_radar.clicked.connect(self._toggle_radar)
+        nearby_box.addWidget(self._home_radar)
         nearby_box.addStretch()
         rsi, rsi_box = self._card("Evolution", ("RSI", 14))
         self._rsi_status = self._plain_label("Monitor status unavailable", 13)

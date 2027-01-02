@@ -1847,6 +1847,14 @@ class MainWindow(QMainWindow):
         monitor.setFrameShape(QFrame.Shape.NoFrame)
         monitor.setWidget(self._left_panel)
         self._rail_tabs.addTab(monitor, "System & tasks")
+        # Actual system/activity entries from the same existing log stream.
+        # The conversation tab continues to retain its previous full transcript.
+        log_panel = HoloPanel("Activity log", "")
+        self._activity_log = LogWidget()
+        self._activity_log.setPlaceholderText("System, tool and error entries appear here.")
+        log_panel.body.addWidget(self._activity_log)
+        self._rail_tabs.addTab(log_panel, "Logs")
+        self._log._sig.connect(self._route_activity_log)
         lay.addWidget(self._rail_tabs, stretch=1)
 
         cmd = HoloPanel("Command", "")
@@ -1878,6 +1886,11 @@ class MainWindow(QMainWindow):
         cmd.body.addWidget(self._file_hint)
         lay.addWidget(cmd)
         return w
+
+    def _route_activity_log(self, text):
+        tag, _label, _words = self._log._split(text)
+        if tag not in ("you", "ai"):
+            self._activity_log.append_log(text)
 
     def _build_quick_drawer(self) -> QWidget:
         """Floating panel under the gear: the things you set once."""

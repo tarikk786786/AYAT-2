@@ -136,9 +136,34 @@ def run(out: Path) -> dict:
                 [{"id": "demo-task", "title": "Sample research task", "status": "running"}],
                 time.time())
             pump()
+            # Verify the packaged Earth pixels actually reach the painter.
+            from core.globe_projection import globe_frame
+            globe_frame.cache_clear()
+            win.hud.update()
+            pump()
+            if globe_frame.cache_info().misses == 0 or globe_frame.cache_info().currsize == 0:
+                result["issues"].append("Native Earth texture was not rendered")
+            result["native_earth_frames"] = globe_frame.cache_info().currsize
             capture(win, "dashboard-example-data")
+            win._preview_pane._view_button.click()
+            pump()
+            capture(win, "dashboard-earth-browser")
+            if win._preview_pane._pages.currentIndex() != 1 or not win._preview_pane._target.isVisible():
+                result["issues"].append("Browser preview is not reachable from globe dashboard")
+            win._preview_pane._view_button.click()
+            # Explicit harmless fixture entries, not real conversation or secrets.
+            win._log.append_log("SYS: Sample local activity event")
+            win._log.append_log("YOU: Sample conversation")
+            win._rail_tabs.setCurrentIndex(2)
+            pump()
+            win._activity_log._flush_logs()
+            if ("Sample local activity event" not in win._activity_log.toPlainText()
+                    or "Sample conversation" in win._activity_log.toPlainText()):
+                result["issues"].append("Activity log filtering unavailable")
+            capture(win, "dashboard-activity-log")
+            win._rail_tabs.setCurrentIndex(0)
             with patch("core.native_radar.permitted", return_value=False):
-                win._preview_pane._radar_button.click()
+                win._preview_pane._home_radar.click()
                 pump()
                 inline = win._preview_pane._radar_panel
                 if (win._preview_pane._pages.currentIndex() != 3 or inline.isWindow()
