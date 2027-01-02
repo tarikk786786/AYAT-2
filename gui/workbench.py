@@ -199,6 +199,7 @@ class NativePreviewPane(QWidget):
     DUAL_MIN_WIDTH = 820
     section_requested = pyqtSignal(int)
     voice_requested = pyqtSignal()
+    camera_requested = pyqtSignal()
     routine_requested = pyqtSignal(str)
     task_requested = pyqtSignal(str)
 
@@ -513,6 +514,12 @@ class NativePreviewPane(QWidget):
         self._privacy_summary = self._plain_label("Permission state unavailable", 12)
         self._privacy_summary.setAccessibleName("Permission grants, not device activity")
         overview_box.addWidget(self._privacy_summary)
+        self._camera_control = QPushButton("Camera · review access")
+        self._camera_control.setMinimumHeight(28)
+        self._camera_control.setAccessibleName("Start or stop local camera preview, or review permissions")
+        self._camera_control.setStyleSheet(btn_css("dim", align="center"))
+        self._camera_control.clicked.connect(self.camera_requested.emit)
+        overview_box.addWidget(self._camera_control)
 
         self._day_grid = QGridLayout()
         self._day_grid.setSpacing(6)
@@ -618,6 +625,19 @@ class NativePreviewPane(QWidget):
             b.setProperty("entry_id", key)
             b.setEnabled(bool(key))
             b.show()
+
+    def update_camera(self, state, allowed):
+        if not hasattr(self, "_camera_control"):
+            return
+        if state in ("opening", "live") and allowed:
+            text = "Camera opening · Stop" if state == "opening" else "Camera live · Stop"
+        elif not allowed:
+            text = "Camera blocked · Security"
+        elif state == "unavailable":
+            text = "Camera unavailable · Retry"
+        else:
+            text = "Camera off · Start preview"
+        self._camera_control.setText(text)
 
     def update_voice(self, state, mic, engine):
         if hasattr(self, "_voice_status"):

@@ -119,6 +119,11 @@ class JarvisUI:
             self._win._toggle_mute()
 
     @property
+    def speaker_muted(self) -> bool:
+        """Thread-safe desired local conversation audio state (not OS volume)."""
+        return self._win._speaker_muted
+
+    @property
     def current_file(self) -> str | None:
         return self._win._drop_zone.current_file()
 

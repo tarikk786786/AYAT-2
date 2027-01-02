@@ -104,7 +104,7 @@ def run(out: Path) -> dict:
                     contained(getattr(win, key), win._header, f"{label} {key}")
                     if getattr(win, key).height() < 30:
                         result["issues"].append(f"{label} {key}: click target too short")
-                for key in ("_input", "_mute_btn", "_interrupt_btn"):
+                for key in ("_input", "_mute_btn", "_interrupt_btn", "_speaker_btn"):
                     contained(getattr(win, key), win.centralWidget(), f"{label} {key}")
                 contained(win.hud, win.centralWidget(), f"{label} HUD")
                 contained(win.hud, win._hud_cam_stack, f"{label} HUD stack")
@@ -145,6 +145,19 @@ def run(out: Path) -> dict:
                 result["issues"].append("Native Earth texture was not rendered")
             result["native_earth_frames"] = globe_frame.cache_info().currsize
             capture(win, "dashboard-example-data")
+            # Native controls must affect real desired state without accessing peripherals.
+            with patch.object(win, "on_interrupt") as interrupt:
+                win._speaker_btn.click()
+                if not win._speaker_muted or not interrupt.called:
+                    result["issues"].append("Speaker control did not interrupt/set local mute")
+                win._speaker_btn.click()
+                if win._speaker_muted:
+                    result["issues"].append("Speaker control did not unmute")
+            with patch.object(win, "_camera_allowed", return_value=False), \
+                 patch.object(win, "_open_home_section") as section:
+                win._preview_pane._camera_control.click()
+                if not section.called or section.call_args.args != (15,):
+                    result["issues"].append("Blocked camera did not route to Security")
             # Isolate synthetic test samples from the actual system meter.
             from gui.telemetry_strip import TelemetryStrip
             chart = TelemetryStrip()

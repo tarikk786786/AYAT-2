@@ -1416,6 +1416,10 @@ class JarvisLive:
                 getattr(self._dashboard, "_bind_error", "") or "")
 
     def _on_text_command(self, text: str):
+        from core.security_hub import tool_execution_blocked
+        if tool_execution_blocked():
+            self.ui.write_log("SYS: Command blocked by emergency stop.")
+            return
         self._last_user_speech = time.monotonic()
         if self._wake_enabled and not self._awake:
             self.ui.write_log("SYS: I'm asleep — say 'Hey AYAT' or tap WAKE NOW first.")
@@ -1429,14 +1433,22 @@ class JarvisLive:
             def _fallback_reply():
                 try:
                     from core.multi_brain import build_personality_context, chat_with_fallback
+                    if tool_execution_blocked():
+                        return
                     ctx = build_personality_context()
+                    if tool_execution_blocked():
+                        return
                     full_prompt = f"{ctx}\n\nUser: {text}" if ctx else text
                     res = chat_with_fallback(full_prompt, task_type="reasoning")
+                    if tool_execution_blocked():
+                        self.ui.write_log("SYS: Pending text response discarded by emergency stop.")
+                        return
                     if res.get("ok"):
                         prov = res.get("provider", "multibrain")
                         reply_txt = str(res.get("text") or "").strip()
                         self.ui.write_log(f"AYAT ({prov}): {reply_txt}")
-                        if reply_txt and self.session is None:
+                        if (reply_txt and self.session is None and not tool_execution_blocked()
+                                and not getattr(self.ui, "speaker_muted", False)):
                             try:
                                 from core.tts import EdgeTTSEngine
                                 EdgeTTSEngine().speak(reply_txt)
@@ -1450,13 +1462,23 @@ class JarvisLive:
                     self._text_fallback_lock.release()
             threading.Thread(target=_fallback_reply, daemon=True, name="AyatTextFallback").start()
             return
-        asyncio.run_coroutine_threadsafe(
-            self.session.send_client_content(
-                turns={"role": "user", "parts": [{"text": text}]},
-                turn_complete=True
-            ),
-            self._loop
-        )
+        session, loop = self.session, self._loop
+        async def send_if_current():
+            if tool_execution_blocked() or self.session is not session:
+                self.ui.write_log("SYS: Command discarded: stop active or session changed.")
+                return
+            try:
+                await session.send_client_content(
+                    turns={"role": "user", "parts": [{"text": text}]},
+                    turn_complete=True)
+            except Exception as exc:
+                self.ui.write_log(f"ERR: Provider command failed ({type(exc).__name__}).")
+        pending = send_if_current()
+        try:
+            asyncio.run_coroutine_threadsafe(pending, loop)
+        except RuntimeError:
+            pending.close()
+            self.ui.write_log("SYS: Provider event loop unavailable; command not sent.")
 
     def _tail_active(self) -> bool:
         """True while the speakers may still be finishing our last sentence."""
@@ -2560,6 +2582,7 @@ class JarvisLive:
             raise
 
     async def _play_audio(self):
+        from core.security_hub import tool_execution_blocked
         print("[JARVIS] 🔊 Play started")
 
         _spk_name = get_output_device()
@@ -2657,6 +2680,15 @@ class JarvisLive:
                         except Exception:
                             await asyncio.to_thread(stream.close)
                             stream = None
+                if tool_execution_blocked():
+                    self.set_speaking(False)
+                    continue
+                if getattr(self.ui, "speaker_muted", False):
+                    self.set_speaking(False)
+                    # Keep paired-phone audio separate from the local speaker.
+                    if getattr(self, "_dashboard", None) is not None:
+                        self._dashboard.push_phone_outbound_audio(bytes(chunk))
+                    continue
                 self.set_speaking(True)
 
                 # Batch all immediately-available chunks into one write to reduce
@@ -2720,12 +2752,16 @@ class JarvisLive:
                     pass
 
                 try:
+                    if tool_execution_blocked():
+                        self.set_speaking(False)
+                        continue
                     if getattr(self, "_dashboard", None) is not None:
                         self._dashboard.push_phone_outbound_audio(bytes(batch))
                     if stream is None and (time.monotonic() - last_spk_retry) >= 5.0:
                         last_spk_retry = time.monotonic()
                         stream = await asyncio.to_thread(_try_open_speaker)
-                    if stream is not None:
+                    if (stream is not None and not tool_execution_blocked()
+                            and not getattr(self.ui, "speaker_muted", False)):
                         try:
                             processor = getattr(self, "_duplex", None)
                             if processor is not None:

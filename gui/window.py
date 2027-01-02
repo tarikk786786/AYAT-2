@@ -109,7 +109,6 @@ class MainWindow(QMainWindow):
     _reconfig_sig   = pyqtSignal()           # trigger setup overlay from any thread
     _camera_sig     = pyqtSignal(bytes)      # show camera frame preview (small overlay)
     _cam_stream_sig = pyqtSignal(bool)       # True=start live stream, False=stop
-    _cam_frame_sig  = pyqtSignal(bytes)      # live camera frame → HUD area
     _apps_sig       = pyqtSignal(list)       # Deck: the open apps, looked up off the UI thread
     _video_open_sig  = pyqtSignal(str, str, bool, str, str)  # video, title, muted, audio, fallback_url
     _image_open_sig  = pyqtSignal(str, str)   # still picture on the HUD: path, title
@@ -164,6 +163,7 @@ class MainWindow(QMainWindow):
         self.ptt_hold          = None   # callable: (held: bool) -> None — windowed chord
         self.wake_get_state    = None   # callable: () -> dict {enabled, awake, ready}
         self._muted            = False
+        self._speaker_muted    = False
         self._runtime_state = "INITIALISING"
         self._permission_snapshot = {}
         self._stop_pending = False
@@ -381,6 +381,7 @@ class MainWindow(QMainWindow):
         self._preview_pane = NativePreviewPane(personal_home=True)
         self._preview_pane.section_requested.connect(self._open_home_section)
         self._preview_pane.voice_requested.connect(self._open_audio_devices)
+        self._preview_pane.camera_requested.connect(self._toggle_camera_preview)
         self._preview_pane.routine_requested.connect(self._open_routine)
         self._preview_pane.task_requested.connect(self._open_task)
         self._stage.addWidget(self._hud_cam_stack)
@@ -447,7 +448,6 @@ class MainWindow(QMainWindow):
         self._confirm_sig.connect(self._show_confirm_banner)
         self._confirm_hide_sig.connect(self._hide_confirm_banner)
         self._cam_stream_sig.connect(self._on_cam_stream)
-        self._cam_frame_sig.connect(self._on_cam_frame)
         self._wake_btns_sig.connect(self._refresh_wake_btns)
         self._video_open_sig.connect(self._on_video_open)
         self._image_open_sig.connect(self._on_image_open)
@@ -460,7 +460,19 @@ class MainWindow(QMainWindow):
         self._quiz_sig.connect(self._show_quiz)
         self._quiz_hide_sig.connect(self._hide_quiz)
         self._review_sig.connect(self._show_review)
-        self._cam_stop = threading.Event()
+        from core.camera_preview import CameraPreview, camera_frames
+        def frames(stop, allowed):
+            try:
+                idx = int(_read_full_config().get("camera_index", 0))
+            except (TypeError, ValueError):
+                idx = 0
+            return camera_frames(stop, allowed, camera_index=max(0, min(32, idx)))
+        self._camera_preview = CameraPreview(self._camera_allowed, frames)
+        self._camera_state = "off"
+        self._camera_timer = QTimer(self)
+        self._camera_timer.setInterval(100)
+        self._camera_timer.timeout.connect(self._camera_tick)
+        QApplication.instance().aboutToQuit.connect(self._camera_preview.stop)
 
         # Camera preview overlay (child of central widget, positioned in resizeEvent)
         self._cam_preview = _CameraPreview(self.centralWidget())
@@ -493,6 +505,11 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, self._update_connectors)
         QTimer.singleShot(250, self._start_boot)
 
+    def closeEvent(self, event):
+        self._camera_preview.stop()
+        self._camera_timer.stop()
+        super().closeEvent(event)
+
     def _show_camera_frame(self, img_bytes: bytes):
         """Slot — display camera preview overlay (main thread)."""
         self._cam_preview.show_frame(img_bytes)
@@ -506,67 +523,63 @@ class MainWindow(QMainWindow):
         )
 
     # --- Live camera stream in HUD area ------------------------------------
-    def _on_cam_stream(self, start: bool) -> None:
-        if start:
-            self._hud_cam_stack.setCurrentIndex(1)
-        else:
-            self._hud_cam_stack.setCurrentIndex(0)
-            self._cam_live_lbl.clear()
+    @staticmethod
+    def _camera_allowed():
+        try:
+            from core.security_hub import is_permitted
+            return is_permitted("camera_enabled") is True
+        except Exception:
+            return False
 
-    def _on_cam_frame(self, data: bytes) -> None:
-        px = QPixmap()
-        px.loadFromData(data)
-        if not px.isNull():
-            w, h = self._cam_live_lbl.width(), self._cam_live_lbl.height()
-            if w > 1 and h > 1:
-                self._cam_live_lbl.setPixmap(
-                    px.scaled(w, h,
-                              Qt.AspectRatioMode.KeepAspectRatio,
-                              Qt.TransformationMode.SmoothTransformation)
-                )
+    def _on_cam_stream(self, _start: bool) -> None:
+        # The signal is only a wakeup. Never trust a queued "started" signal
+        # after revocation, cancellation, or a replacement video.
+        self._camera_tick()
+
+    def _camera_tick(self):
+        state, data = self._camera_preview.poll()
+        old_page = self._hud_cam_stack.currentIndex()
+        self._camera_state = state
+        if state in ("opening", "live"):
+            if not self._camera_timer.isActive():
+                self._camera_timer.start()
+            if data is not None and self._camera_allowed() and not self._video_on:
+                px = QPixmap()
+                if px.loadFromData(data) and not px.isNull():
+                    self._hud_cam_stack.setCurrentIndex(1)
+                    w, h = self._cam_live_lbl.width(), self._cam_live_lbl.height()
+                    if w > 1 and h > 1:
+                        self._cam_live_lbl.setPixmap(px.scaled(
+                            w, h, Qt.AspectRatioMode.KeepAspectRatio,
+                            Qt.TransformationMode.SmoothTransformation))
+        else:
+            self._camera_timer.stop()
+            self._cam_live_lbl.clear()
+            if self._hud_cam_stack.currentIndex() == 1:
+                self._hud_cam_stack.setCurrentIndex(0)
+        if old_page != self._hud_cam_stack.currentIndex():
+            self._fit_companion_strip()
+        self._preview_pane.update_camera(state, self._camera_allowed())
 
     def start_camera_stream(self) -> None:
-        self._cam_stop.clear()
+        if self._video_on:
+            return
+        self._camera_preview.start()
         self._cam_stream_sig.emit(True)
-        t = threading.Thread(target=self._cam_loop, daemon=True, name="cam-stream")
-        t.start()
-
-    def _cam_loop(self) -> None:
-        try:
-            import cv2
-            # Reuse camera index detected by screen_processor (cached in api_keys.json)
-            cam_idx = 0
-            try:
-                import json as _j
-                cfg = _j.loads((CONFIG_DIR / "api_keys.json").read_text())
-                cam_idx = int(cfg.get("camera_index", 0))
-            except Exception:
-                pass
-            try:
-                backend = cv2.CAP_DSHOW if _OS == "Windows" else cv2.CAP_ANY
-            except AttributeError:
-                backend = 0
-            cap = cv2.VideoCapture(cam_idx, backend)
-            if not cap.isOpened():
-                cap = cv2.VideoCapture(0)
-            if not cap.isOpened():
-                return
-            # warm-up frames
-            for _ in range(5):
-                cap.read()
-            while not self._cam_stop.wait(0.033) and cap.isOpened():
-                ret, frame = cap.read()
-                if ret and frame is not None:
-                    _, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 65])
-                    self._cam_frame_sig.emit(buf.tobytes())
-            cap.release()
-        except Exception as e:
-            print(f"[Camera] Stream error: {e}")
-        finally:
-            self._cam_stream_sig.emit(False)
 
     def stop_camera_stream(self) -> None:
-        self._cam_stop.set()
+        self._camera_preview.stop()
+        self._cam_stream_sig.emit(False)
+
+    def _toggle_camera_preview(self):
+        if self._camera_state in ("opening", "live"):
+            self.stop_camera_stream()
+        elif self._video_on:
+            self._log.append_log("SYS: Close the video before starting camera preview.")
+        elif not self._camera_allowed():
+            self._open_home_section(15)
+        else:
+            self.start_camera_stream()
 
     # --- Video in the HUD area ---------------------------------------------
     #
@@ -580,7 +593,7 @@ class MainWindow(QMainWindow):
                            "install.")
             return
         # A video and the live camera cannot share the centre of the HUD.
-        self._cam_stop.set()
+        self.stop_camera_stream()
         self._video_fallback_url = fallback_url or (
             source if source.startswith(("http://", "https://")) and "googlevideo.com" not in source else ""
         )
@@ -633,7 +646,7 @@ class MainWindow(QMainWindow):
             )
             return
 
-        self._cam_stop.set()            # the camera cannot share the centre
+        self.stop_camera_stream()            # the camera cannot share the centre
         if self._video_sync:
             self._video_sync.stop()
         for p in (self._video_player, self._video_sound):
@@ -1505,6 +1518,11 @@ class MainWindow(QMainWindow):
         except Exception:
             perms = {}
         self._permission_snapshot = perms
+        if hasattr(self, "_camera_preview"):
+            if perms.get("camera_enabled") is not True or perms.get("emergency_stop_active") is not False:
+                if self._camera_state in ("opening", "live"):
+                    self.stop_camera_stream()
+            self._preview_pane.update_camera(self._camera_state, self._camera_allowed())
         self._refresh_status_strip()
 
     def _refresh_status_strip(self) -> None:
@@ -1885,6 +1903,13 @@ class MainWindow(QMainWindow):
         self._interrupt_btn.clicked.connect(self._do_interrupt)
         row.addWidget(self._interrupt_btn, 1)
         cmd.body.addLayout(row)
+        self._speaker_btn = QPushButton("Conversation speaker · On")
+        self._speaker_btn.setMinimumHeight(30)
+        self._speaker_btn.setAccessibleName("Mute or unmute AYAT local conversation audio")
+        self._speaker_btn.setToolTip("Applies to local conversation audio; not Windows system volume or media playback.")
+        self._speaker_btn.setStyleSheet(btn_css("dim", align="center"))
+        self._speaker_btn.clicked.connect(self._toggle_speaker)
+        cmd.body.addWidget(self._speaker_btn)
         cmd.body.addWidget(self._drop_zone)
         cmd.body.addWidget(self._file_hint)
         lay.addWidget(cmd)
@@ -2685,7 +2710,7 @@ class MainWindow(QMainWindow):
             "bury the things that are.")
         msg = "\n".join(lines)
         if self.on_text_command:
-            threading.Thread(target=self.on_text_command, args=(msg,), daemon=True).start()
+            self._dispatch_ui_command(msg)
 
     def _build_footer(self) -> QWidget:
         """The dock: status on the left, the round buttons in the middle,
@@ -2834,8 +2859,7 @@ class MainWindow(QMainWindow):
                     f"dev_agent with mode='improve' and their request as the "
                     f"description."
                 )
-                threading.Thread(target=self.on_text_command, args=(msg,),
-                                 daemon=True).start()
+                self._dispatch_ui_command(msg)
             return
         size = _fmt_size(p.stat().st_size)
         self._file_hint.setText(f"{icon}  {p.name}  ·  {size}  ·  Tell {self._assistant_name} what to do with it")
@@ -2847,7 +2871,7 @@ class MainWindow(QMainWindow):
                 f"Briefly tell the user you can see the file '{p.name}' "
                 f"({size}) has been uploaded and ask what they'd like to do with it."
             )
-            threading.Thread(target=self.on_text_command, args=(msg,), daemon=True).start()
+            self._dispatch_ui_command(msg)
 
     def notify_phone_connected(self) -> None:
         if self._remote_overlay and self._remote_overlay.isVisible():
@@ -3579,13 +3603,25 @@ class MainWindow(QMainWindow):
 
     def _on_clipboard_action(self, cmd: str):
         if self.on_text_command:
-            threading.Thread(target=self.on_text_command, args=(cmd,), daemon=True).start()
+            self._dispatch_ui_command(cmd)
 
     # ────────────────────────────────────────────────────────────────────────────
 
     def _do_interrupt(self):
         if self.on_interrupt:
             self.on_interrupt()
+
+    def _toggle_speaker(self):
+        self._speaker_muted = not self._speaker_muted
+        self._speaker_btn.setText("Conversation speaker · Off" if self._speaker_muted
+                                  else "Conversation speaker · On")
+        self._speaker_btn.setStyleSheet(btn_css("off" if self._speaker_muted else "dim", align="center"))
+        if self._speaker_muted:
+            # Interrupt the current reply and flush the stream; future replies
+            # remain text/phone-capable but local conversation playback is gated.
+            self._do_interrupt()
+        self._log.append_log("SYS: Local conversation speaker " +
+                             ("muted." if self._speaker_muted else "unmuted."))
 
     def _toggle_mute(self):
         # A deliberate press settles the question: whatever the video did, or is
@@ -3614,19 +3650,33 @@ class MainWindow(QMainWindow):
             self._mute_btn.set_look("mic", "MUTE MIC", "PRI")
         self._refresh_status_strip()
 
+    def _dispatch_ui_command(self, text):
+        """All desktop entry points use fresh central stop state, fail closed."""
+        self._refresh_permissions()
+        if self._stop_pending or self._permission_snapshot.get("emergency_stop_active") is not False:
+            self._log.append_log("SYS: Emergency stop active, pending, or unknown; command not sent.")
+            return False
+        callback = self.on_text_command
+        if not callable(callback):
+            self._log.append_log("SYS: Runtime is not ready; command not sent.")
+            return False
+        def work():
+            try:
+                from core.security_hub import tool_execution_blocked
+                if tool_execution_blocked():
+                    self._log_sig.emit("SYS: Command blocked by emergency stop.")
+                    return
+                callback(text)
+            except Exception as exc:
+                self._log_sig.emit(f"ERR: Command dispatch failed ({type(exc).__name__}).")
+        threading.Thread(target=work, daemon=True, name="ayat-ui-command").start()
+        return True
+
     def _send(self):
         txt = self._input.text().strip()
-        if not txt: return
-        if self._stop_pending or self._permission_snapshot.get("emergency_stop_active") is True:
-            self._log.append_log("SYS: Emergency stop active or pending; command retained.")
-            return
-        if not self.on_text_command:
-            self._log.append_log("SYS: Runtime is not ready; command retained.")
-            return
-        self._input.clear()
-        self._log.append_log(f"You: {txt}")
-        if self.on_text_command:
-            threading.Thread(target=self.on_text_command, args=(txt,), daemon=True).start()
+        if txt and self._dispatch_ui_command(txt):
+            self._input.clear()
+            self._log.append_log(f"You: {txt}")
 
     def _apply_state(self, state: str):
         self._runtime_state = str(state or "UNKNOWN").upper()

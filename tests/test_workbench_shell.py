@@ -258,3 +258,57 @@ def test_native_history_controls_and_real_painter(app):
         assert events[-1] == 16
     finally:
         pane.close()
+
+def test_native_camera_and_speaker_controls_with_fixture(app):
+    import threading
+    import time
+    from unittest.mock import Mock
+    from core.camera_preview import CameraPreview
+    from core.security_hub import DEFAULT_PERMISSIONS
+    from ui import JarvisUI
+
+    granted = [True]
+    release = threading.Event()
+    fixture = io.BytesIO()
+    Image.new("RGB", (160, 90), (50, 140, 160)).save(fixture, format="JPEG")
+    def frames(stop, allowed):
+        yield fixture.getvalue()
+        release.wait(2)
+
+    with patch.object(MainWindow, "_check_config", return_value=True), \
+         patch.object(MainWindow, "_warm_wake_state"), \
+         patch.object(MainWindow, "_check_autostart", return_value=False), \
+         patch.object(MainWindow, "_poll_apps"), patch.object(MainWindow, "_start_boot"), \
+         patch("core.security_hub.get_permissions", side_effect=lambda: {
+             **DEFAULT_PERMISSIONS, "camera_enabled": granted[0]}), \
+         patch.object(MainWindow, "_camera_allowed", side_effect=lambda: granted[0]):
+        win = MainWindow("")
+        win._camera_preview = CameraPreview(lambda: granted[0], frames)
+        win.show()
+        try:
+            win._preview_pane._camera_control.click()
+            deadline = time.monotonic()+1.5
+            while time.monotonic() < deadline and win._hud_cam_stack.currentIndex() != 1:
+                app.processEvents()
+                time.sleep(.01)
+            assert win._hud_cam_stack.currentIndex() == 1
+            assert "live" in win._preview_pane._camera_control.text().lower()
+            granted[0] = False
+            win._camera_tick()
+            assert win._hud_cam_stack.currentIndex() == 0
+            assert "blocked" in win._preview_pane._camera_control.text().lower()
+            win.on_interrupt = Mock()
+            win._speaker_btn.click()
+            assert JarvisUI.speaker_muted.fget(type("Fixture", (), {"_win": win})())
+            win.on_interrupt.assert_called_once_with()
+            win._speaker_btn.click()
+            assert not win._speaker_muted
+            with patch("core.security_hub.get_permissions", return_value={}):
+                win.on_text_command = Mock()
+                win._input.setText("Retain on unknown stop state")
+                win._send()
+                assert win._input.text() == "Retain on unknown stop state"
+                win.on_text_command.assert_not_called()
+        finally:
+            release.set()
+            win.close()
