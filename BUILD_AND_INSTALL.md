@@ -1,20 +1,18 @@
 # Build and Install Guide
 
-## Building the Windows Production Executable
-1. Ensure dev dependencies (`pyinstaller`, `pywin32`) are installed in `evaluation/.venv`.
-2. Run:
-   ```powershell
-   .\evaluation\.venv\Scripts\python.exe build_windows_exe.py
-   ```
-3. Output is created in `dist\AYAT\AYAT.exe` (`23.66 MB` EXE, `434.03 MB` total folder) with `config/ayat.ico` and **zero** bundled secrets or user memories.
+## Run the new native frontend (recommended)
 
-## Running & Upgrading
-- **Production EXE**: Launch `dist\AYAT\AYAT.exe`. On first run it creates user data in its local `config/` and `memory/` folders.
-- **Workspace Launcher (with your existing `config/api_keys.json` and `memory/long_term.json`)**: `C:\Users\tarik\Desktop\AYAT.lnk`.
-- **Asterisk PBX (WSL2 Ubuntu)**:
-  ```powershell
-  wsl -d Ubuntu -- bash /mnt/c/Users/tarik/.gemini/antigravity/scratch/ayat-assistant/config/asterisk/install_asterisk_wsl.sh
-  ```
+1. Close the older AYAT window. Do not launch an old desktop shortcut.
+2. Open [AYAT CI](https://github.com/tarikk786786/AYAT-2/actions/workflows/ayat-ci.yml) and select a successful **main** run with the `windows-candidate` job marked successful.
+3. Download `AYAT-Windows-personal-use-candidate` from its Artifacts section. Extract the downloaded archive, then extract its inner `AYAT-Windows-candidate.zip` into a **new** folder. Keep the whole `AYAT` directory, including `_internal`.
+4. Double-click the newly extracted `AYAT.exe`, not an executable from an existing installation. No separate Python or venv is required for this portable build. Pin a new shortcut only after verifying the graphite workbench is visible. Do not copy old configuration into the new folder until acceptance passes.
+5. If troubleshooting, keep `ayat-candidate.json`, `ayat-build-dependencies.json`, and `ayat-archive-sha256.json` alongside the downloaded inner archive; these identify the candidate's tested scope and integrity. An ordinary successful CI run without the candidate artifact is **not** a new executable.
+
+The first confirmed redesigned workbench package is [run 146, commit `1e78466`](https://github.com/tarikk786786/AYAT-2/actions/runs/53171546403). It predates later Explore and adapter changes. Artifact retention is seven days; select a newer successful candidate when available. It is a personal-use candidate, not a signed production release.
+
+## Build from source (developer option)
+
+Use the clean canonical repository checkout and its Python 3.12 environment. Build with `python tools/candidate_acceptance.py --build --smoke` as described below. The output is `dist\AYAT\AYAT.exe`; keep the full folder. Use the generated report for actual package size rather than a historical fixed size.
 
 ## Codex candidate acceptance — clean Windows checkout
 
@@ -43,11 +41,20 @@ Do not migrate existing settings until the new candidate passes.
 
 ## Current canonical source run and owner hardware acceptance (Windows)
 
-Use only `tarikk786786/AYAT-2` on `main`. Python 3.12 is the hosted verification version. In the existing canonical checkout, back up the owner configuration and memory outside Git, close AYAT, inspect `git status` and only fast-forward. In a clean checkout:
+Use only `tarikk786786/AYAT-2` on `main`. Python 3.12 is the hosted verification version. In the existing canonical checkout, back up the owner configuration and memory outside Git, close AYAT, inspect `git status` and only fast-forward. Do not run the commands from `C:\Windows\System32`. Open PowerShell in the canonical checkout (the folder containing `main.py` and `setup.py`), then run the block below. It intentionally stops on failure, rather than attempting to run an interpreter that was never installed.
 
 ```powershell
+if (-not (Test-Path .\main.py) -or -not (Test-Path .\setup.py)) { throw 'Open the AYAT-2 source folder first.' }
+py -3.12 -c "import sys; print(sys.version)"
+if ($LASTEXITCODE -ne 0) {
+    py install 3.12
+    if ($LASTEXITCODE -ne 0) { throw 'Install Python 3.12 from python.org, then retry in the AYAT-2 folder.' }
+}
 py -3.12 -m venv .venv
+if ($LASTEXITCODE -ne 0) { throw 'Virtual environment creation failed.' }
+$env:PYTHONUTF8 = '1'
 .\.venv\Scripts\python.exe setup.py
+if ($LASTEXITCODE -ne 0) { throw 'AYAT setup failed; keep this error output.' }
 .\.venv\Scripts\python.exe main.py
 ```
 
