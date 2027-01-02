@@ -100,6 +100,7 @@ from gui.widgets import (AppTiles, ArcLogo, CommandFrame, DataRow, HeaderBar,
 
 
 class MainWindow(QMainWindow):
+    _stop_done_sig  = pyqtSignal(str)
     _log_sig        = pyqtSignal(str)
     _state_sig      = pyqtSignal(str)
     _content_sig    = pyqtSignal(str, str)   # (title, text) — thread-safe content display
@@ -163,6 +164,7 @@ class MainWindow(QMainWindow):
         self._muted            = False
         self._runtime_state = "INITIALISING"
         self._permission_snapshot = {}
+        self._stop_pending = False
         self._tv_mode = False
         self._tv_was_fullscreen = False
         self._current_file: str | None = None
@@ -434,6 +436,7 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(1500, self._poll_apps)
 
         self._log_sig.connect(self._log.append_log)
+        self._stop_done_sig.connect(self._finish_global_stop)
         self._state_sig.connect(self._apply_state)
         self._content_sig.connect(self._show_content)
         self._codejob_sig.connect(self._show_code_job)
@@ -1240,7 +1243,8 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_preview_pane"):
             self._preview_pane.update_context(snap,
                 location_allowed=self._permission_snapshot.get("location_monitoring_enabled") is True,
-                stopped=self._permission_snapshot.get("emergency_stop_active") is True)
+                stopped=self._permission_snapshot.get("emergency_stop_active") is True,
+                permissions=self._permission_snapshot)
 
         cpu, mem = snap["cpu"], snap["mem"]
         rss = snap.get("ayat_rss_mib")
@@ -1319,7 +1323,7 @@ class MainWindow(QMainWindow):
         lay.addStretch()
 
         self._state_chip = StateChip()
-        self._state_chip.setFixedSize(200, 30)
+        self._state_chip.setFixedSize(168, 30)
         states = QVBoxLayout()
         states.setSpacing(0)
         states.addWidget(self._state_chip)
@@ -1334,6 +1338,21 @@ class MainWindow(QMainWindow):
         self._provider_shortcut.setStyleSheet(btn_css("dim", align="center"))
         self._provider_shortcut.clicked.connect(lambda: self._open_providers())
         lay.addWidget(self._provider_shortcut)
+        self._find_shortcut = QPushButton("Find")
+        self._find_shortcut.setMinimumHeight(32)
+        self._find_shortcut.setAccessibleName("Find any AYAT section")
+        self._find_shortcut.setToolTip("Search all 18 sections [Ctrl+K]")
+        self._find_shortcut.setStyleSheet(btn_css("dim", align="center"))
+        self._find_shortcut.clicked.connect(self._find_sections)
+        lay.addWidget(self._find_shortcut)
+        self._global_stop_btn = QPushButton("Stop all")
+        self._global_stop_btn.setMinimumHeight(32)
+        self._global_stop_btn.setAccessibleName("Emergency stop all operations")
+        self._global_stop_btn.setToolTip("Block new operations and request speech interruption")
+        self._global_stop_btn.setStyleSheet(btn_css("off", align="center"))
+        self._global_stop_btn.clicked.connect(self._global_stop)
+        lay.addWidget(self._global_stop_btn)
+        QShortcut(QKeySequence("Ctrl+K"), self, activated=self._find_sections)
         lay.addStretch()
 
         clock_col = QVBoxLayout()
@@ -1448,7 +1467,7 @@ class MainWindow(QMainWindow):
             self._hud_cam_stack.setMinimumHeight(0)
             self._hud_cam_stack.setMaximumHeight(16777215)
         elif self._hud_cam_stack.currentIndex() == 0 and self.hud.hud_style == "deck":
-            height = max(105, min(180, round(self.height() * .20)))
+            height = max(105, min(226, round(self.height() * (.23 if self.height() >= 820 else .20))))
             self.hud.setMinimumHeight(height)
             self._hud_cam_stack.setMinimumHeight(height)
             self._hud_cam_stack.setMaximumHeight(height)
@@ -1490,6 +1509,12 @@ class MainWindow(QMainWindow):
             if self._mic_status_lbl.text() != label:
                 self._mic_status_lbl.setText(label)
                 self._mic_status_lbl.setStyleSheet(f"color: {getattr(C, colour)}; background: transparent;")
+        if hasattr(self, "_global_stop_btn"):
+            stopped = self._permission_snapshot.get("emergency_stop_active") is True
+            self._global_stop_btn.setText("Stopping…" if self._stop_pending else "Stopped" if stopped else "Stop all")
+            self._global_stop_btn.setEnabled(not self._stop_pending)
+            self._global_stop_btn.setToolTip("Review stop and reset in Security" if stopped else
+                                             "Emergency stop · blocks new operations")
         state = display_state(self._runtime_state, label)
         if hasattr(self, "hud"):
             self.hud.state = state
@@ -3401,6 +3426,52 @@ class MainWindow(QMainWindow):
         ov._nav.setCurrentRow(index)
         self._show_popup(ov, ov._OW, ov._OH)
 
+    def _find_sections(self):
+        """Global search uses the existing searchable control centre."""
+        ov = self._hub()
+        ov.select_workspace(None)
+        self._show_popup(ov, ov._OW, ov._OH)
+        ov._section_search.setFocus(Qt.FocusReason.ShortcutFocusReason)
+
+    def _global_stop(self):
+        """Request the shared stop gate once; never reset from the header."""
+        if self._stop_pending:
+            return
+        if self._permission_snapshot.get("emergency_stop_active") is True:
+            self._open_home_section(15)
+            return
+        self._stop_pending = True
+        self._refresh_status_strip()
+        try:
+            self._do_interrupt()
+        except Exception:
+            self._log_sig.emit("SYS: Speech interruption request failed; attempting global stop.")
+
+        def work():
+            error = ""
+            try:
+                from core.security_hub import trigger_emergency_stop
+                perms = trigger_emergency_stop("Dashboard Stop all")
+                if perms.get("emergency_stop_active") is not True:
+                    error = "Emergency stop was not confirmed."
+            except Exception as exc:
+                error = f"Emergency stop request failed ({type(exc).__name__})."
+            try:
+                self._stop_done_sig.emit(error)
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=work, daemon=True, name="ayat-dashboard-stop").start()
+
+    def _finish_global_stop(self, error):
+        self._stop_pending = False
+        self._refresh_permissions()
+        if hasattr(self, "_preview_pane"):
+            self._preview_pane.refresh_privacy()
+        message = error or ("Emergency stop active." if self._permission_snapshot.get("emergency_stop_active") is True
+                            else "Emergency stop status unavailable; review Security.")
+        self._log_sig.emit("SYS: " + message)
+
     def _open_workspace(self, name: str):
         ov = self._hub()
         ov.select_workspace(name)
@@ -3529,6 +3600,9 @@ class MainWindow(QMainWindow):
     def _send(self):
         txt = self._input.text().strip()
         if not txt: return
+        if self._stop_pending or self._permission_snapshot.get("emergency_stop_active") is True:
+            self._log.append_log("SYS: Emergency stop active or pending; command retained.")
+            return
         if not self.on_text_command:
             self._log.append_log("SYS: Runtime is not ready; command retained.")
             return

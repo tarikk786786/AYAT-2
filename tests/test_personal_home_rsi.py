@@ -172,3 +172,84 @@ def test_home_live_row_dispatch_and_privacy(app):
         assert "unavailable" in pane._rsi_status.text()
     finally:
         pane.close()
+
+
+def test_home_readiness_and_invalid_snapshot_rows(app):
+    import time
+    from core.security_hub import DEFAULT_PERMISSIONS
+    pane = NativePreviewPane(personal_home=True)
+    try:
+        pane.update_day([None, {"enabled": True, "next_ts": 10**400}],
+                        ["bad row", {"status": "running", "id": "valid", "title": "Task"}], 100)
+        assert "1 enabled" in pane._agenda_status.text()
+        assert pane._task_entries[0].property("entry_id") == "valid"
+        pane.update_context({"sample_at": time.monotonic(), "cpu": 0, "mem": 20,
+                             "gpu": -1, "disk": 50},
+                            location_allowed=False, stopped=False,
+                            permissions=DEFAULT_PERMISSIONS)
+        assert "CPU 0%" in pane._system_summary.text()
+        assert "Camera blocked" in pane._privacy_summary.text()
+        pane.update_context({"sample_at": time.monotonic()-50}, location_allowed=False, stopped=True)
+        assert "stale" in pane._system_summary.text()
+        assert "Emergency stop" in pane._privacy_summary.text()
+    finally:
+        pane.close()
+
+
+def test_global_search_and_stop_are_real_routes(app):
+    from unittest.mock import Mock
+    from core.security_hub import DEFAULT_PERMISSIONS
+    stopped = False
+    entered, release = threading.Event(), threading.Event()
+    def permissions():
+        return {**DEFAULT_PERMISSIONS, "emergency_stop_active": stopped}
+    def trigger(_reason):
+        nonlocal stopped
+        entered.set()
+        assert release.wait(2)
+        stopped = True
+        return permissions()
+    with patch.object(MainWindow,"_check_config",return_value=True), \
+         patch.object(MainWindow,"_warm_wake_state"), patch.object(MainWindow,"_check_autostart",return_value=False), \
+         patch.object(MainWindow,"_poll_apps"), patch.object(MainWindow,"_start_boot"), \
+         patch.object(AyatControlCenter,"_run_async"), \
+         patch("core.security_hub.get_permissions",side_effect=permissions), \
+         patch("core.security_hub.trigger_emergency_stop",side_effect=trigger) as stop:
+        win = MainWindow("")
+        win.show()
+        try:
+            win._find_shortcut.click()
+            hub=win._hub()
+            assert hub.isVisible()
+            hub._section_search.setText("MCP")
+            assert not hub._nav.item(13).isHidden()
+            assert hub._nav.item(0).isHidden()
+            hub._close()
+            win.on_interrupt=Mock()
+            win.on_text_command=Mock()
+            win._global_stop_btn.click()
+            assert entered.wait(1)
+            assert not win._global_stop_btn.isEnabled()
+            win._global_stop()
+            stop.assert_called_once()
+            win.on_interrupt.assert_called_once()
+            win._input.setText("Retain this command")
+            win._send()
+            assert win._input.text()=="Retain this command"
+            win.on_text_command.assert_not_called()
+            release.set()
+            for _ in range(100):
+                app.processEvents()
+                if not win._stop_pending:
+                    break
+                QTest.qWait(10)
+            assert not win._stop_pending
+            assert win._global_stop_btn.text()=="Stopped"
+            with patch.object(win, "_open_home_section") as open_section:
+                win._global_stop_btn.click()
+                open_section.assert_called_once_with(15)
+            stop.assert_called_once()
+        finally:
+            release.set()
+            win.close()
+            win.deleteLater()

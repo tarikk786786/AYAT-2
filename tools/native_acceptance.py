@@ -100,6 +100,10 @@ def run(out: Path) -> dict:
                     contained(button, win._workspace_bar, f"{label} {button.text()}")
                     if button.height() < 28:
                         result["issues"].append(f"{label} {button.text()}: click target too short")
+                for key in ("_find_shortcut", "_global_stop_btn", "_provider_shortcut"):
+                    contained(getattr(win, key), win._header, f"{label} {key}")
+                    if getattr(win, key).height() < 30:
+                        result["issues"].append(f"{label} {key}: click target too short")
                 for key in ("_input", "_mute_btn", "_interrupt_btn"):
                     contained(getattr(win, key), win.centralWidget(), f"{label} {key}")
                 contained(win.hud, win.centralWidget(), f"{label} HUD")

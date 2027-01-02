@@ -96,6 +96,7 @@ class _SysMetrics:
         self.processes = -1
         self.animation_fps = 12
         self.ayat_rss_mib = None
+        self._sample_at = None
         self._home_weather = None
         self._home_rsi = None
         self._lock = threading.Lock()
@@ -123,6 +124,7 @@ class _SysMetrics:
             time.sleep(2.0)
 
     def _update(self):
+        sampled_at = time.monotonic()
         cpu = psutil.cpu_percent(interval=None)
         vm = psutil.virtual_memory()
         mem = vm.percent
@@ -185,6 +187,7 @@ class _SysMetrics:
         except Exception:
             pass
         with self._lock:
+            self._sample_at = sampled_at
             self._home_weather = weather
             self._home_rsi = monitor
             self.cpu = cpu
@@ -277,6 +280,7 @@ class _SysMetrics:
     def snapshot(self) -> dict:
         with self._lock:
             return {
+                "sample_at": self._sample_at,
                 "cpu": self.cpu,
                 "mem": self.mem,
                 "net": self.net,

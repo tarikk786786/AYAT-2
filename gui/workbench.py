@@ -15,22 +15,7 @@ from gui.theme import C, qcol
 from gui.style import px_font, with_alpha, btn_css, scroll_css
 
 
-def sphere_points(count: int, phase: float, amplitude: float):
-    """Fibonacci sphere, rotated in 3D and depth-sorted for software projection."""
-    count = max(12, min(320, int(count)))
-    amp = max(0., min(1., float(amplitude)))
-    c, s = math.cos(phase), math.sin(phase)
-    points = []
-    for i in range(count):
-        y = 1 - 2 * (i + .5) / count
-        r = math.sqrt(max(0., 1 - y*y))
-        angle = i * 2.399963229728653
-        x, z = r * math.cos(angle), r * math.sin(angle)
-        x, z = c*x + s*z, -s*x + c*z
-        # A small signal-driven displacement; never fabricated as audio.
-        pulse = 1 + .12 * amp * math.sin(i * .31 + phase * 3)
-        points.append((x*pulse, y*pulse, z))
-    return sorted(points, key=lambda point: point[2])
+from core.dashboard_view import finite_number, permission_summary, sphere_points, system_summary
 
 
 def paint_sphere(p: QPainter, width: int, height: int, phase: float,
@@ -81,6 +66,11 @@ def paint_sphere(p: QPainter, width: int, height: int, phase: float,
     p.setPen(QPen(with_alpha(col, .22 + .35*amplitude), 1.0))
     p.drawEllipse(QPointF(0,0), orbit, orbit*.38)
     p.restore()
+    # Latitude rings provide a readable 3D structure without a WebGL context.
+    p.setPen(QPen(with_alpha(col, .19 + .12 * amplitude), 0.8))
+    for latitude in (-0.55, 0., 0.55):
+        half = radius * math.sqrt(1 - latitude*latitude)
+        p.drawEllipse(QPointF(cx, cy + latitude*radius*.80), half, half*.21)
     p.setPen(Qt.PenStyle.NoPen)
     for x, y, depth in sphere_points(count, phase, amplitude):
         scale = 1 / (1 - .16*depth)
@@ -222,10 +212,10 @@ class NativePreviewPane(QWidget):
         self._status.setWordWrap(True)
         self._status.setFont(px_font(11))
         browser_layout.addWidget(self._status)
-        self._radar_button = QPushButton("Weather radar")
+        self._radar_button = QPushButton("Weather radar · map & observations")
         self._radar_button.setAccessibleName("Open native weather radar")
         self._radar_button.setStyleSheet(btn_css("primary", align="center"))
-        self._radar_button.setMinimumHeight(30)
+        self._radar_button.setMinimumHeight(36)
         self._radar_button.clicked.connect(self.open_radar)
         root.addWidget(self._radar_button)
         if personal_home:
@@ -312,6 +302,14 @@ class NativePreviewPane(QWidget):
         status_row.addWidget(self._voice_setup)
         layout.addLayout(status_row)
 
+        overview, overview_box = self._card("System & privacy", ("Security", 15))
+        self._system_summary = self._plain_label("System telemetry awaiting sample", 12)
+        self._system_summary.setAccessibleName("Hardware telemetry snapshot")
+        overview_box.addWidget(self._system_summary)
+        self._privacy_summary = self._plain_label("Permission state unavailable", 12)
+        self._privacy_summary.setAccessibleName("Permission grants, not device activity")
+        overview_box.addWidget(self._privacy_summary)
+
         self._day_grid = QGridLayout()
         self._day_grid.setSpacing(10)
         agenda, agenda_box = self._card("Upcoming schedule", ("Calendar", 6))
@@ -340,6 +338,7 @@ class NativePreviewPane(QWidget):
         self._day_columns = 0
         layout.addLayout(self._day_grid)
         self._reflow_day(2)
+        layout.addWidget(overview)
         layout.addStretch(1)
         return scroll
 
@@ -420,21 +419,20 @@ class NativePreviewPane(QWidget):
             return
         import time
         upcoming = []
-        if routines is None:
+        if not isinstance(routines, (list, tuple)):
             agenda = "Routines engine unavailable"
         else:
-            enabled = [r for r in routines if r.get("enabled")]
-            upcoming = sorted((r for r in enabled if isinstance(r.get("next_ts"), (int,float))
-                        and not isinstance(r["next_ts"], bool) and math.isfinite(r["next_ts"])
+            enabled = [r for r in routines if isinstance(r, dict) and r.get("enabled") is True]
+            upcoming = sorted((r for r in enabled if finite_number(r.get("next_ts")) is not None
                         and now <= r["next_ts"] <= 253402300799), key=lambda r: r["next_ts"])
             agenda = f"{len(enabled)} enabled routines"
             if not upcoming:
                 agenda += "\nNo upcoming timed routine"
         active = []
-        if tasks is None:
+        if not isinstance(tasks, (list, tuple)):
             task_text = "Background task engine unavailable"
         else:
-            active = [t for t in tasks if t.get("status") in ("running", "waiting_quota", "queued", "scheduled")]
+            active = [t for t in tasks if isinstance(t, dict) and t.get("status") in ("running", "waiting_quota", "queued", "scheduled")]
             task_text = f"{len(active)} active in recent tasks"
             if not active:
                 task_text += "\nNo active task in recent work"
@@ -452,10 +450,18 @@ class NativePreviewPane(QWidget):
             (str(t.get("id") or ""), f"{str(t.get('status')).replace('_', ' ').title()} · {str(t.get('title') or 'Task')[:100]}")
             for t in active[:3]])
 
-    def update_context(self, snapshot, *, location_allowed, stopped):
+    def update_context(self, snapshot, *, location_allowed, stopped, permissions=None):
         if not hasattr(self, "_weather_status"):
             return
+        import time
+        now = time.monotonic()
+        self._system_summary.setText(system_summary(snapshot, now))
+        self._privacy_summary.setText(permission_summary(
+            {**(permissions or {}), "emergency_stop_active": True} if stopped else (permissions or {})))
         weather = snapshot.get("home_weather") if location_allowed and not stopped else None
+        observed = finite_number(weather.get("_observed")) if isinstance(weather, dict) else None
+        if observed is not None and not 0 <= now - observed <= 3600:
+            weather = None
         if stopped:
             weather_text = "Emergency stop active"
         elif not location_allowed:
@@ -465,10 +471,12 @@ class NativePreviewPane(QWidget):
             temp = weather.get("temp_c")
             rain = weather.get("rain_prob_pct")
             weather_text = f"{city} · cached weather"
-            if type(temp) in (int, float) and math.isfinite(temp):
+            if finite_number(temp) is not None:
                 weather_text += f"\n{temp:.1f} °C"
-            if type(rain) in (int, float) and math.isfinite(rain) and 0 <= rain <= 100:
+            if finite_number(rain) is not None and 0 <= rain <= 100:
                 weather_text += f" · Daily rain chance {rain:.0f}%"
+            if observed is not None:
+                weather_text += f"\nCached {int((now-observed)/60)} min ago"
         else:
             weather_text = "No recent permitted weather reading"
         self._weather_status.setText(weather_text)
