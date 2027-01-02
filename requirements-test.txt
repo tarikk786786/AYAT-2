@@ -29,3 +29,8 @@ sounddevice>=0.4,<1
 
 # Browser boundary fixtures need the Python module, not browser downloads.
 playwright>=1.40,<2
+
+# Exercise the already pinned optional agent and local WebRTC DSP adapters in CI.
+# No API keys, server, model weights or physical audio device are required.
+langgraph==1.3.6
+livekit==1.4.0
