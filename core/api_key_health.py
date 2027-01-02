@@ -12,7 +12,7 @@ import time
 from typing import Any
 
 _KEY_REDACT_RE = re.compile(
-    r"(?:AIza[0-9A-Za-z_-]{10,}|gh[pousr]_[0-9A-Za-z]{10,}|sk-[0-9A-Za-z_-]{10,}|Bearer\s+\S+)",
+    r"(?:AQ\.[0-9A-Za-z._-]{20,}|AIza[0-9A-Za-z_-]{10,}|github_pat_[0-9A-Za-z_]{20,}|gh[pousr]_[0-9A-Za-z]{10,}|nvapi-[0-9A-Za-z_-]{16,}|gsk_[0-9A-Za-z]{16,}|hf_[0-9A-Za-z]{16,}|vcp_[0-9A-Za-z]{16,}|sk-[0-9A-Za-z_-]{10,}|Bearer\s+\S+)",
     re.IGNORECASE,
 )
 

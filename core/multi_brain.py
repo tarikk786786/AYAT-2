@@ -95,6 +95,7 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "env_keys": ("OPENROUTER_API_KEYS", "OPENROUTER_API_KEY"),
         "base_url": "https://openrouter.ai/api/v1",
         "default_model": "openrouter/free",
+        "vision_model": "nvidia/nemotron-3.5-super-vl:free",
         "free_or_local": True,
         "caps": ("vision", "coding", "reasoning", "automation"),
     },
@@ -102,7 +103,7 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "label": "DeepSeek",
         "env_keys": ("DEEPSEEK_API_KEYS", "DEEPSEEK_API_KEY"),
         "base_url": "https://api.deepseek.com/v1",
-        "default_model": "deepseek-chat",
+        "default_model": "deepseek-v4-pro",
         "free_or_local": False,
         "caps": ("coding", "reasoning"),
     },
@@ -110,7 +111,7 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "label": "NVIDIA NIM",
         "env_keys": ("NVIDIA_API_KEYS", "NVIDIA_API_KEY"),
         "base_url": "https://integrate.api.nvidia.com/v1",
-        "default_model": "meta/llama-3.1-70b-instruct",
+        "default_model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
         "free_or_local": True,
         "caps": ("coding", "reasoning", "vision"),
     },
@@ -197,6 +198,20 @@ def _next_key(provider_id: str) -> str | None:
         idx = _key_idx.get(provider_id, 0) % len(keys)
         _key_idx[provider_id] = idx + 1
         return keys[idx]
+
+
+def _candidate_keys(provider_id: str, limit: int = 3) -> list[str]:
+    """Return round-robin first key plus up to `limit - 1` backups for failover."""
+    first = _next_key(provider_id)
+    if not first:
+        return []
+    out = [first]
+    for k in _get_keys(provider_id):
+        if len(out) >= limit:
+            break
+        if k not in out:
+            out.append(k)
+    return out
 
 
 _orig_httpx_client = httpx.Client
@@ -475,13 +490,10 @@ def chat_with_fallback(
                 continue
 
             meta = PROVIDERS[pid]
-            key = _next_key(pid)
-            if not key:
+            candidate_keys = _candidate_keys(pid, limit=3)
+            if not candidate_keys:
                 errors.append(f"{pid}: no credential configured")
                 continue
-            headers = {"Content-Type": "application/json"}
-            if key:
-                headers["Authorization"] = f"Bearer {key}"
             user_content: Any = prompt
             if images and "vision" in meta.get("caps", ()):
                 parts: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
@@ -498,8 +510,12 @@ def chat_with_fallback(
                     errors.append(f"{pid}: unsupported image payload")
                     continue
                 user_content = parts
+            model_id = str(meta.get("vision_model") or meta["default_model"]) if images else meta["default_model"]
+            if not _generation_cost_allowed(pid, model_id):
+                errors.append(f"{pid}: zero-cost eligibility unverified")
+                continue
             payload = {
-                "model": meta["default_model"],
+                "model": model_id,
                 "messages": [
                     {"role": "system", "content": sys_prompt},
                     {"role": "user", "content": user_content},
@@ -507,41 +523,64 @@ def chat_with_fallback(
                 "temperature": 0.6,
                 **free_request_options(),
             }
-            try:
-                if httpx.Client is _orig_httpx_client:
-                    r = _get_shared_http_client().post(
-                        f"{meta['base_url']}/chat/completions",
-                        headers=headers,
-                        json=payload,
-                        timeout=rem_timeout,
-                    )
-                else:
-                    with httpx.Client(timeout=rem_timeout) as client:
-                        r = client.post(f"{meta['base_url']}/chat/completions", headers=headers, json=payload)
-                dt = round((time.perf_counter() - t0) * 1000, 1)
-                if r.status_code == 429:
-                    _cooldowns[pid] = time.monotonic() + 120.0
+            last_status = None
+            all_rate_limited = True
+            for key_idx, key in enumerate(candidate_keys):
+                if time.monotonic() >= deadline:
+                    errors.append("bounded budget/deadline reached")
+                    break
+                headers = {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}
+                attempt_t0 = time.perf_counter()
+                try:
+                    if httpx.Client is _orig_httpx_client:
+                        r = _get_shared_http_client().post(
+                            f"{meta['base_url']}/chat/completions",
+                            headers=headers,
+                            json=payload,
+                            timeout=min(float(timeout), max(0.1, deadline - time.monotonic())),
+                        )
+                    else:
+                        with httpx.Client(timeout=min(float(timeout), max(0.1, deadline - time.monotonic()))) as client:
+                            r = client.post(f"{meta['base_url']}/chat/completions", headers=headers, json=payload)
+                    dt = round((time.perf_counter() - attempt_t0) * 1000, 1)
+                    last_status = r.status_code
+                    if r.status_code == 429:
+                        _record_stat(pid, False, dt)
+                        errors.append(f"{pid}: 429 rate limited")
+                        continue
+                    all_rate_limited = False
+                    if r.status_code in (401, 403):
+                        _record_stat(pid, False, dt)
+                        errors.append(f"{pid}: HTTP {r.status_code}")
+                        try:
+                            from core.api_key_health import classify_provider_error
+                            classify_provider_error(pid, f"HTTP {r.status_code} on key slot {key_idx + 1}")
+                        except Exception:
+                            pass
+                        continue
+                    if r.status_code != 200:
+                        _record_stat(pid, False, dt)
+                        errors.append(f"{pid}: HTTP {r.status_code}")
+                        break
+                    txt = ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content", "")
+                    if isinstance(txt, str) and txt.strip():
+                        _record_stat(pid, True, dt, model_id)
+                        res = {"ok": True, "provider": pid, "model": model_id, "latency_ms": dt, "text": txt, "cached": False}
+                        if use_cache and not images:
+                            _store_cache(cache_key, res)
+                        emit("COMPLETED", f"Provider {pid} returned a response")
+                        return res
+                    errors.append(f"{pid}: empty response")
                     _record_stat(pid, False, dt)
-                    errors.append(f"{pid}: 429 rate limited")
-                    continue
-                if r.status_code != 200:
+                    break
+                except Exception as e:
+                    all_rate_limited = False
+                    dt = round((time.perf_counter() - attempt_t0) * 1000, 1)
                     _record_stat(pid, False, dt)
-                    errors.append(f"{pid}: HTTP {r.status_code}")
-                    continue
-                txt = ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content", "")
-                if isinstance(txt, str) and txt.strip():
-                    _record_stat(pid, True, dt, meta["default_model"])
-                    res = {"ok": True, "provider": pid, "model": meta["default_model"], "latency_ms": dt, "text": txt, "cached": False}
-                    if use_cache and not images:
-                        _store_cache(cache_key, res)
-                    emit("COMPLETED", f"Provider {pid} returned a response")
-                    return res
-                errors.append(f"{pid}: empty response")
-                _record_stat(pid, False, dt)
-            except Exception as e:
-                dt = round((time.perf_counter() - t0) * 1000, 1)
-                _record_stat(pid, False, dt)
-                errors.append(f"{pid}: {type(e).__name__}")
+                    errors.append(f"{pid}: {type(e).__name__}")
+                    break
+            if last_status == 429 and all_rate_limited:
+                _cooldowns[pid] = time.monotonic() + 120.0
         finally:
             active_set.discard(pid)
 

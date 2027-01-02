@@ -694,7 +694,7 @@ def all_entries_for_ui() -> list[dict]:
     rows.sort(key=lambda r: (r["updated"] or "0000-00-00"), reverse=True)
     return rows
 
-_SECRET_MEM_RE = re.compile(r"(sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|nvapi-[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9]{16,}|vcp_[A-Za-z0-9]{16,}|gsk_[A-Za-z0-9]{16,})")
+_SECRET_MEM_RE = re.compile(r"(AQ\.[0-9A-Za-z._-]{20,}|sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|nvapi-[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9]{16,}|vcp_[A-Za-z0-9]{16,}|gsk_[A-Za-z0-9]{16,})")
 
 
 def remember(key: str, value: str, category: str = "notes") -> str:
