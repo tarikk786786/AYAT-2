@@ -143,6 +143,12 @@ def test_activepieces_and_rsshub_offline_degrade_cleanly():
 
     with (
         patch.object(ap, "load_api_keys", return_value={"activepieces_mcp_url": "http://127.0.0.1:59999/mcp"}),
+        # Offline test must use an explicitly trusted registration. Absent
+        # registration is separately exercised as a permission denial.
+        patch("core.mcp_registry.list_servers", return_value=[{
+            "name": "activepieces", "transport": "streamable-http",
+            "endpoint": "http://127.0.0.1:59999/mcp", "approved": True, "enabled": True,
+        }]),
         patch("core.mcp_registry.list_server_tools", return_value={"ok": False, "error": "Connection refused"}),
     ):
         st = ap.get_gateway_status()

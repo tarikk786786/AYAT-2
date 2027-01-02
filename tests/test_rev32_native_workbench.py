@@ -63,7 +63,9 @@ class TestRev32NativeWorkbench(unittest.TestCase):
         # Owner explicitly requested the startup-workbench redesign. Keep the
         # historical manifest unchanged and pin each reviewed replacement.
         baseline.update({
-            "gui/window.py": "ccb92636c94729dd4e893a26f1cca04144198b4e7d7601909025432083ad872d",
+            # Owner-requested bounded Earth/workbench splitter resizing; exact CRLF digest
+            # independently computed from the reviewed source, not a wildcard.
+            "gui/window.py": "dbdba903beaec9d0642b05620e9666a12a7351dc8909757462db85d628f7fb9e",
             "gui/hud.py": "f4dd835a4982a42311d6bfff7daaf4f0c11416f63b3831c2f4670ddf33b6a6e3",
             "gui/theme.py": "e410cef9dc529f58c4b33f02671a50fb52d50cdc561a919a1824bc0079cf6174",
             "gui/style.py": "101ebcdaba9ff0e44c9e631d78b0250f1a3369c62403685086fe225515bbb846",
